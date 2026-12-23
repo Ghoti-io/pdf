@@ -1,0 +1,19 @@
+# The oracles, pinned.
+#
+# One line per tool, tab-separated: <name> <image> <version> <what it answers>.
+# check.py asks each tool for its version and fails when it is not the one
+# here. veraPDF's image is its project's own, pinned by digest; the other two
+# are built from the Containerfiles beside this file (make oracle-build).
+#
+# Which of these are independent of which, per question, is in
+# documentation/design.md.
+
+qpdf	localhost/ghoti-pdf-oracle-peers:p0	12.2.0	file structure, cross-reference recovery, decryption
+mutool	localhost/ghoti-pdf-oracle-peers:p0	1.25.1	structure, repair, decryption, pixels, text
+poppler	localhost/ghoti-pdf-oracle-peers:p0	25.03.0	pixels (Cairo and Splash), text, signatures (NSS)
+ghostscript	localhost/ghoti-pdf-oracle-peers:p0	10.05.1	pixels
+pdfium	localhost/ghoti-pdf-oracle-peers:p0	161.0.8216.0	structure, repair, decryption, pixels, text
+pyhanko	localhost/ghoti-pdf-oracle-peers:p0	0.38.2	signatures, incremental-update analysis
+openssl	localhost/ghoti-pdf-oracle-peers:p0	3.5.7	CMS and digests
+pdfjs	localhost/ghoti-pdf-oracle-pdfjs:p0	6.5.438	pixels, text
+verapdf	docker.io/verapdf/cli@sha256:c41b98f5d8617c5bc160862504899be4abbbc9956d9efd1cfe0148b86443c8e3	1.30.4	PDF/A and PDF/UA conformance

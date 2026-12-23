@@ -84,3 +84,40 @@ never committed:
 
 Other PDF software is used as an oracle for its behavior only. No source of
 another implementation is read or ported.
+
+## Oracles
+
+`tools/oracle/containers/IMAGES` pins each tool. `make oracle-build` builds
+the images and `make oracle-check` checks every version. No test asks them
+anything yet.
+
+| Tool | Version | License |
+| --- | --- | --- |
+| qpdf | 12.2.0 | Apache-2.0 |
+| MuPDF (`mutool`) | 1.25.1 | AGPL-3.0 |
+| Poppler | 25.03.0 | GPL-2.0 or GPL-3.0 |
+| Ghostscript | 10.05.1 | AGPL-3.0 |
+| PDFium (through pypdfium2) | 161.0.8216.0 | BSD-3-Clause and Apache-2.0 |
+| pdf.js | 6.5.438 | Apache-2.0 |
+| pyHanko | 0.38.2 | MIT |
+| OpenSSL | 3.5.7 | Apache-2.0 |
+| veraPDF | 1.30.4 | GPL-3.0 or MPL-2.0 |
+
+Two tools that use one decoder are one opinion about what it decodes. In
+these builds:
+
+| Question | Share code | Separate |
+| --- | --- | --- |
+| Flate | every C tool uses zlib (PDFium its own copy) | pdf.js |
+| JPEG (DCT) | every C tool uses libjpeg-turbo (PDFium its own copy) | pdf.js |
+| JPEG 2000 (JPX) | MuPDF, Poppler, Ghostscript, PDFium and pdf.js all use OpenJPEG | none: another reference is needed |
+| JBIG2 | MuPDF and Ghostscript use jbig2dec; PDFium and pdf.js use PDFium's decoder | Poppler's own |
+| Glyph rasterization | MuPDF, Poppler and Ghostscript share one FreeType; PDFium builds its own copy of it | pdf.js |
+| Color management | Poppler and Ghostscript use Little CMS 2 | not checked for the others |
+| File structure, repair, decryption | none known | qpdf, MuPDF, PDFium, Poppler, pdf.js |
+| Signatures | pyHanko and the OpenSSL command both rest on OpenSSL (different releases) | Poppler's `pdfsig` uses NSS |
+
+Sharing was read from what each program links and which decoder licenses each
+package ships. A statically linked copy inside PDFium or MuPDF would not show
+that way, so "separate" means no sharing was seen. EU DSS, a second
+independent signature validator, is not pinned yet.

@@ -355,6 +355,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing
 .PHONY: fuzz-replay fuzz fuzz-clean
 .PHONY: check-no-io score check-score
+.PHONY: oracle-build oracle-check
 .PHONY: run-examples
 .PHONY: check-fp-contract check-edges check-libm check-no-x87 check-gates libver-gen
 .PHONY: check-planted test-tsan
@@ -481,6 +482,20 @@ $(SCORE_PROBE): tools/score/probe.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) |
 
 score: $(SCORE_PROBE) ## Score the pinned corpora and print the table
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PYTHON) tools/score/score.py --probe $(SCORE_PROBE) --manifests tools/corpus --corpus $(CORPUS_DIR)
+
+# The oracle images, and the check that each tool in them is the pinned
+# version. Neither is part of `make test`: they need a container program and
+# the network. ORACLE_ENGINE and ORACLE_RUN_FLAGS go to the check.
+ORACLE_ENGINE ?= $(shell command -v podman || command -v docker)
+ORACLE_BUILD_FLAGS ?=
+ORACLE_CONTAINERS := tools/oracle/containers
+
+oracle-build: ## Build the pinned oracle images
+	$(ORACLE_ENGINE) build $(ORACLE_BUILD_FLAGS) -t localhost/ghoti-pdf-oracle-peers:p0 $(ORACLE_CONTAINERS)/peers
+	$(ORACLE_ENGINE) build $(ORACLE_BUILD_FLAGS) -t localhost/ghoti-pdf-oracle-pdfjs:p0 $(ORACLE_CONTAINERS)/pdfjs
+
+oracle-check: ## Check every oracle's version and that the check can fail
+	ORACLE_ENGINE="$(ORACLE_ENGINE)" $(PYTHON) -I tools/oracle/check.py --self-test
 
 check-score: $(SCORE_PROBE) ## Fail unless the corpus score is complete and as committed (and the scorer is seen to fail)
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PYTHON) tools/score/check-score.py --probe $(SCORE_PROBE) --manifests tools/corpus --corpus $(CORPUS_DIR) --expected tools/score/expected.txt

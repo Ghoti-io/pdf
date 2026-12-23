@@ -83,7 +83,8 @@ make -C libs/pdf test PREFIX="$PWD/.local"
 ```
 
 `make score` prints how many of those files the library opens. Today it is none.
-`make help` lists everything else.
+`make oracle-build` and `make oracle-check` set up the other PDF tools it will
+be compared with, and need Podman or Docker. `make help` lists everything else.
 
 ## License
 

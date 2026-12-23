@@ -1,0 +1,33 @@
+# The PDF oracles that are programs, pinned, in one image: qpdf, MuPDF's
+# mutool, Poppler's tools, Ghostscript, OpenSSL, pyHanko, and PDFium through
+# pypdfium2. All are used by their behavior only.
+#
+# Everything the build reads is pinned: the base by digest, Debian's packages
+# by full apt version against a dated snapshot of the archive, and the Python
+# packages by wheel hash. An image built here has no digest of its own to pin,
+# so tools/oracle/check.py asks each tool for its version and fails when one
+# is not the version IMAGES names.
+ARG BASE=docker.io/library/debian@sha256:7792b1f7702a86946cd518db72b6a407302c3e9bc1635634368b878189e8221c
+ARG SNAPSHOT=20260918T000000Z
+
+FROM ${BASE}
+ARG SNAPSHOT
+RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuites: trixie trixie-updates\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n\nTypes: deb\nURIs: http://snapshot.debian.org/archive/debian-security/%s\nSuites: trixie-security\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.pgp\n' \
+      "$SNAPSHOT" "$SNAPSHOT" > /etc/apt/sources.list.d/debian.sources \
+    && printf 'Acquire::Check-Valid-Until "false";\n' > /etc/apt/apt.conf.d/99snapshot \
+    && apt-get update -qq \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates \
+      qpdf=12.2.0-1 \
+      mupdf-tools=1.25.1+ds1-6+deb13u1 \
+      poppler-utils=25.03.0-5+deb13u4 \
+      ghostscript=10.05.1~dfsg-1+deb13u1 \
+      openssl=3.5.7-1~deb13u2 \
+      python3-venv=3.13.5-1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /usr/local/share/oracle-inputs/requirements.txt
+RUN python3 -m venv /opt/oracle \
+    && /opt/oracle/bin/pip install --no-cache-dir --only-binary=:all: \
+      --require-hashes --no-deps -r /usr/local/share/oracle-inputs/requirements.txt
+ENV PATH=/opt/oracle/bin:$PATH
