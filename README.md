@@ -1,7 +1,7 @@
 # Ghoti.io PDF
 
-**This library cannot open or write a PDF file yet.** It reads the objects a
-PDF file is made of, one at a time, and decodes their streams.
+**This library reads undamaged PDF files; it cannot write or repair one yet.**
+It opens a file, finds and reads its objects, and decodes their streams.
 
 It is meant to become the part that handles a PDF file as a document: opening
 it (damaged ones too), changing it, saving it, encrypting it and signing it.
@@ -28,9 +28,14 @@ The [design](documentation/design.md) has the details, and what is left out.
 
 The library has not had its first release, so any of this can still change.
 
+- Opening a file and reading any object in it, on demand:
+  [`doc.h`](include/ghoti.io/pdf/doc.h). Cross-reference tables and streams,
+  updated and hybrid files, and object streams. The bytes come from a buffer or
+  a function you give ([`source.h`](include/ghoti.io/pdf/source.h)). A damaged
+  file is refused, since there is no repair yet. An encrypted file opens, but
+  nothing in it is decrypted.
 - Parsing one object from a buffer, direct or indirect, streams included:
-  [`object.h`](include/ghoti.io/pdf/object.h). Parsing is strict: there is no
-  repair yet.
+  [`object.h`](include/ghoti.io/pdf/object.h).
 - Building, reading, writing out and hashing objects, in the same header.
 - Decoding a stream's data: Flate, LZW, ASCII85, hexadecimal and run-length,
   with the TIFF and PNG predictors, in
@@ -39,8 +44,7 @@ The library has not had its first release, so any of this can still change.
 - What was wrong with the input and where:
   [`diag.h`](include/ghoti.io/pdf/diag.h).
 - The limits a hostile file is held to:
-  [`limits.h`](include/ghoti.io/pdf/limits.h). The object parser and the
-  filters read the ones that apply to them.
+  [`limits.h`](include/ghoti.io/pdf/limits.h).
 - A way to plug in your own memory allocator, in
   [`allocator.h`](include/ghoti.io/pdf/allocator.h).
 
@@ -102,7 +106,8 @@ sh libs/pdf/tools/corpus/fetch.sh
 make -C libs/pdf test PREFIX="$PWD/.local"
 ```
 
-`make score` prints how many of those files the library opens. Today it is none.
+`make score` prints how many of those files the library opens. Today it is
+3,740 of 3,841; the rest are damaged and wait for repair.
 `make oracle-build` and `make oracle-check` set up the other PDF tools it will
 be compared with, and need Podman or Docker. `make help` lists everything else.
 

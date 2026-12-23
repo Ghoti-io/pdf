@@ -65,6 +65,22 @@ typedef enum {
   GPDF_DIAG_FILTER_ABBREVIATION, ///< A filter goes by the short name an inline
                                  ///< image uses (8.9.7).
 
+  /* Accepted by a document, though not written as specified. */
+  GPDF_DIAG_HEADER_OFFSET,     ///< Bytes come before `%PDF-`.
+  GPDF_DIAG_XREF_SHAPE,        ///< A cross-reference section is not as specified.
+  GPDF_DIAG_XREF_BEYOND_SIZE,  ///< Objects at or above `/Size` are ignored.
+
+  /* A document refused. */
+  GPDF_DIAG_NOT_PDF,           ///< No `%PDF-` header.
+  GPDF_DIAG_NO_STARTXREF,      ///< No `startxref` and offset at the end.
+  GPDF_DIAG_XREF_BROKEN,       ///< The cross-reference chain cannot be read.
+  GPDF_DIAG_XREF_LOOP,         ///< The chain returns to a section already read.
+  GPDF_DIAG_OBJECT_MISPLACED,  ///< An entry does not lead to its object.
+  GPDF_DIAG_OBJECT_STREAM,     ///< An object stream makes no sense.
+  GPDF_DIAG_OBJECT_CYCLE,      ///< Reading an object needs the object itself.
+  GPDF_DIAG_NO_CATALOG,        ///< `/Root` does not lead to a dictionary.
+  GPDF_DIAG_ENCRYPTED,         ///< It is encrypted, and nothing decrypts it yet.
+
   /* Refused. */
   GPDF_DIAG_FILTER_DATA,       ///< Data its filter cannot decode.
   GPDF_DIAG_FILTER_PARAMETERS, ///< `/Filter` or `/DecodeParms` makes no sense.
@@ -95,6 +111,11 @@ typedef enum {
   GPDF_DIAG_LIMIT_FILTERS,       ///< `max_filters`.
   GPDF_DIAG_LIMIT_RATIO,         ///< `max_expansion_ratio`.
   GPDF_DIAG_LIMIT_TOTAL,         ///< `max_decoded_bytes`.
+
+  GPDF_DIAG_LIMIT_XREF_SECTIONS, ///< `max_xref_sections`.
+  GPDF_DIAG_LIMIT_REVISIONS,     ///< `max_revisions`.
+  GPDF_DIAG_LIMIT_OBJECT_STREAM, ///< `max_object_stream_entries`.
+  GPDF_DIAG_LIMIT_CACHE,         ///< `max_cache_bytes`.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

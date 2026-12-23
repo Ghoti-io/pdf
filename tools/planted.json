@@ -358,5 +358,167 @@
   "tests": [
    "testFilter"
   ]
+ },
+ {
+  "id": "xref-oldest-entry-wins",
+  "file": "doc/xref.c",
+  "find": "return x->order < y->order ? -1 : x->order > y->order;",
+  "replace": "return x->order > y->order ? -1 : x->order < y->order;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-size-not-applied",
+  "file": "doc/xref.c",
+  "find": "if (doc->slots[i].number >= size) {",
+  "replace": "if (doc->slots[i].number >= size + 1) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-off-by-one-table-kept",
+  "file": "doc/xref.c",
+  "find": "        first = 0;\n        odd = true;",
+  "replace": "        odd = true;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-loop-unseen",
+  "file": "doc/xref.c",
+  "find": "if (chain->seen[i] == at) {",
+  "replace": "if (chain->seen[i] == at + 1) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-hidden-stream-skipped",
+  "file": "doc/xref.c",
+  "find": "result = read_stream(chain, doc->base + hidden, &ignored);",
+  "replace": "result = GPDF_OK;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-stream-type-default",
+  "file": "doc/xref.c",
+  "find": "widths[0] ? field(&p, widths[0]) : 1;",
+  "replace": "field(&p, widths[0]);",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-revisions-unbounded",
+  "file": "doc/xref.c",
+  "find": "if (++revisions > doc->limits.max_revisions) {",
+  "replace": "if (++revisions > doc->limits.max_revisions + 1u) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-sections-unbounded",
+  "file": "doc/xref.c",
+  "find": "if (++chain->sections > chain->doc->limits.max_xref_sections) {",
+  "replace": "if (++chain->sections > chain->doc->limits.max_xref_sections + 1u) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "xref-header-base-ignored",
+  "file": "doc/xref.c",
+  "find": "at = doc->base + offset;\n  result = visit",
+  "replace": "at = offset;\n  result = visit",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-misplaced-object-accepted",
+  "file": "doc/doc.c",
+  "find": "if (parsed.ref.number != number || parsed.ref.generation != generation) {",
+  "replace": "if (parsed.ref.number != number) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-generation-ignored",
+  "file": "doc/doc.c",
+  "find": "      ref.generation != (slot->kind == GPDF_ENTRY_OFFSET ? slot->generation\n                                                         : 0)) {",
+  "replace": "      0) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-cache-unbounded",
+  "file": "doc/doc.c",
+  "find": "if (gpdf_doc_cached_bytes(doc) >= doc->limits.max_cache_bytes) {",
+  "replace": "if (gpdf_doc_cached_bytes(doc) / 2 >= doc->limits.max_cache_bytes) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-object-stream-unbounded",
+  "file": "doc/doc.c",
+  "find": "if ((uint64_t)n->as.integer > doc->limits.max_object_stream_entries) {",
+  "replace": "if ((uint64_t)n->as.integer > doc->limits.max_object_stream_entries + 1u) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-cycle-unguarded",
+  "file": "doc/doc.c",
+  "find": "if (slot->loading || doc->depth >= GPDF_RESOLVE_DEPTH) {",
+  "replace": "if (doc->depth >= GPDF_RESOLVE_DEPTH) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-window-cuts-a-stream",
+  "file": "doc/doc.c",
+  "find": "(view.length - out->consumed < 16 || unclosed(found))))) {",
+  "replace": "(view.length - out->consumed < 16)))) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-encrypted-stream-decoded",
+  "file": "doc/doc.c",
+  "find": "  if (doc->encrypted) {\n    out->failure.code = GPDF_DIAG_ENCRYPTED;",
+  "replace": "  if (!doc) {\n    out->failure.code = GPDF_DIAG_ENCRYPTED;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-file-size-unbounded",
+  "file": "doc/doc.c",
+  "find": "source->size > doc->limits.max_file_bytes) {",
+  "replace": "source->size > doc->limits.max_file_bytes + 1u) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "doc-retries-a-failed-length",
+  "file": "doc/doc.c",
+  "find": "  case GPDF_DIAG_LENGTH_UNRESOLVED:\n    return false;",
+  "replace": "  case GPDF_DIAG_LENGTH_UNRESOLVED:\n    return true;",
+  "tests": [
+   "testDoc"
+  ]
  }
 ]

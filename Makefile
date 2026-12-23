@@ -355,7 +355,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing
 .PHONY: fuzz-replay fuzz fuzz-clean
 .PHONY: check-no-io score check-score
-.PHONY: oracle-build oracle-check
+.PHONY: oracle-build oracle-check graphs graphs-check
 .PHONY: run-examples
 .PHONY: check-fp-contract check-edges check-libm check-no-x87 check-gates libver-gen
 .PHONY: check-planted test-tsan
@@ -497,6 +497,24 @@ oracle-build: ## Build the pinned oracle images
 
 oracle-check: ## Check every oracle's version and that the check can fail
 	ORACLE_ENGINE="$(ORACLE_ENGINE)" $(PYTHON) -I tools/oracle/check.py --self-test
+
+# The object graphs of the pinned corpora against qpdf's.  `graphs` writes what
+# the library reads, where it is built; `graphs-check` compares, where the
+# container program is.
+GRAPHS_DIR := build/graphs
+GRAPHS_DUMP := $(APP_DIR)/graphs/dump$(EXE_EXTENSION)
+
+$(GRAPHS_DUMP): tools/graphs/dump.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+graphs: $(GRAPHS_DUMP) ## Write every object of the pinned corpora, for graphs-check
+	@rm -rf $(GRAPHS_DIR) && mkdir -p $(GRAPHS_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(GRAPHS_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(GRAPHS_DUMP) $(GRAPHS_DIR) $(GRAPHS_DIR)/list
+
+graphs-check: ## Compare what `make graphs` wrote with qpdf, in the oracle image
+	$(ORACLE_ENGINE) run --rm --network=none $(ORACLE_RUN_FLAGS) -v "$(CURDIR):$(CURDIR):ro,z" -w "$(CURDIR)" localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/graphs/compare.py --self-test $(GRAPHS_DIR)
 
 check-score: $(SCORE_PROBE) ## Fail unless the corpus score is complete and as committed (and the scorer is seen to fail)
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PYTHON) tools/score/check-score.py --probe $(SCORE_PROBE) --manifests tools/corpus --corpus $(CORPUS_DIR) --expected tools/score/expected.txt

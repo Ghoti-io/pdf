@@ -165,6 +165,38 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "Encoded data is damaged part way";
   case GPDF_DIAG_FILTER_ABBREVIATION:
     return "A filter is named by an inline image's abbreviation";
+  case GPDF_DIAG_HEADER_OFFSET:
+    return "Bytes come before the file header";
+  case GPDF_DIAG_XREF_SHAPE:
+    return "A cross-reference section is not written as specified";
+  case GPDF_DIAG_XREF_BEYOND_SIZE:
+    return "Objects at or above the trailer Size are ignored";
+  case GPDF_DIAG_NOT_PDF:
+    return "No PDF header";
+  case GPDF_DIAG_NO_STARTXREF:
+    return "No startxref at the end of the file";
+  case GPDF_DIAG_XREF_BROKEN:
+    return "The cross-reference chain cannot be read";
+  case GPDF_DIAG_XREF_LOOP:
+    return "The cross-reference chain loops";
+  case GPDF_DIAG_OBJECT_MISPLACED:
+    return "A cross-reference entry does not lead to its object";
+  case GPDF_DIAG_OBJECT_STREAM:
+    return "An object stream cannot be read";
+  case GPDF_DIAG_OBJECT_CYCLE:
+    return "Reading an object needs the object itself";
+  case GPDF_DIAG_NO_CATALOG:
+    return "The document has no catalog";
+  case GPDF_DIAG_ENCRYPTED:
+    return "The document is encrypted";
+  case GPDF_DIAG_LIMIT_XREF_SECTIONS:
+    return "Too many cross-reference sections";
+  case GPDF_DIAG_LIMIT_REVISIONS:
+    return "Too many revisions";
+  case GPDF_DIAG_LIMIT_OBJECT_STREAM:
+    return "Too many objects in an object stream";
+  case GPDF_DIAG_LIMIT_CACHE:
+    return "The cache of objects is full";
   case GPDF_DIAG_FILTER_DATA:
     return "Data its filter cannot decode";
   case GPDF_DIAG_FILTER_PARAMETERS:

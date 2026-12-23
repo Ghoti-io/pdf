@@ -48,7 +48,7 @@ void gpdf_limits_default(GPDF_Limits * limits) {
   limits->max_stream_bytes = (uint64_t)256 * 1024 * 1024;
   limits->max_decoded_bytes = (uint64_t)1024 * 1024 * 1024;
   limits->max_expansion_ratio = 2048u;
-  limits->max_object_stream_entries = 65536u;
+  limits->max_object_stream_entries = 1048576u;
   limits->max_pages = 1048576u;
   limits->max_repair_scan_bytes = (uint64_t)256 * 1024 * 1024;
   limits->max_cache_bytes = (uint64_t)256 * 1024 * 1024;

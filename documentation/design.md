@@ -1,8 +1,8 @@
 # Design
 
 This library handles a PDF file as a document. Of what is described here, the
-object layer and the stream filters are built: no file is opened or written
-yet.
+object layer, the stream filters and the reader of undamaged files are built:
+nothing is repaired or written yet.
 
 ## What it is for
 
@@ -77,6 +77,35 @@ is handed over still encoded.
   bits (read as a real). Everything else the specification does not allow is
   refused, including a number with an exponent and an indirect object with no
   value.
+
+## Reading a file
+
+- **Read on demand.** Loading reads the header, the end of the file, the chain
+  of cross-reference sections and the catalog. Every other object is read when
+  it is first asked for.
+- **The newest entry for a number counts.** In a hybrid file a revision's table
+  comes before the stream its `XRefStm` names, except that the table's free
+  entries wait for the stream, which may hold what they hide.
+- **What is kept is kept until the caller says otherwise.** An object stays
+  valid until `gpdf_doc_trim()` or the document is freed, so nothing is taken
+  away behind a pointer. `max_cache_bytes` then refuses further objects instead
+  of evicting old ones.
+- **The input is a source, not a stream**, because in PDF a stream is a kind of
+  object. It is read at any position, and the library opens nothing.
+- **Strict about the chain.** A chain that cannot be read, or an entry that does
+  not lead to its object, is refused. Rebuilding such a file is repair's work.
+- **Accepted with a diagnostic**, because files that other readers open quietly
+  do them: bytes before the header (offsets are counted from the header, or
+  from the start of the file if only that finds a section), entries that are not
+  twenty bytes, a table said to begin at object 1 whose first entry is object
+  0's, a generation past 65535 on an entry that leads nowhere, entries at or
+  above `/Size` (ignored, as the specification says), and data after the last
+  entry of a cross-reference stream.
+- **A cross-reference stream that lists no entry for itself** is not an object
+  of the document: a reference to it is null. qpdf lists it anyway.
+- **Checked against other code:** `make graphs` and `make graphs-check` compare
+  every object of the sample files with qpdf 12.2.0. Every file qpdf reads
+  without a warning loads, and its objects are equal.
 
 ## Filters
 

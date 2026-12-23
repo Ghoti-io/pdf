@@ -32,6 +32,8 @@
 #include <ghoti.io/pdf/allocator.h>
 #include <ghoti.io/pdf/core.h>
 #include <ghoti.io/pdf/diag.h>
+#include <ghoti.io/pdf/doc.h>
+#include <ghoti.io/pdf/source.h>
 #include <ghoti.io/pdf/filter.h>
 #include <ghoti.io/pdf/libver.h>
 #include <ghoti.io/pdf/limits.h>
