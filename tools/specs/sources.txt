@@ -1,0 +1,6 @@
+# name, kind, url, commit, patterns (tab-separated); see tools/pins.py.
+iso32000-1	file	https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf	-	-
+tn5014	file	https://adobe-type-tools.github.io/font-tech-notes/pdfs/5014.CIDFont_Spec.pdf	-	-
+tn5099	file	https://adobe-type-tools.github.io/font-tech-notes/pdfs/5099.CMapResources.pdf	-	-
+arlington	git	https://github.com/pdf-association/arlington-pdf-model.git	2120429bd7cc19e9af34cf135635bb96f9e9c4ba	/LICENSE,/README.md,/tsv/latest/,/tsv/1.7/
+errata	git	https://github.com/pdf-association/pdf-issues.git	d9b2519a16d0e64f6cfc2bee48fc6b6977bbca05	/LICENSE,/README.md,/docs/32000-2-2020/,/docs/32001-2022/,/docs/32002-2022/,/docs/32003-2023/,/docs/32005-2023/

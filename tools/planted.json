@@ -1,0 +1,44 @@
+[
+ {
+  "id": "result-two-codes-one-string",
+  "file": "core/core.c",
+  "find": "return \"Password, digest or signature mismatch\";",
+  "replace": "return \"Invalid argument\";",
+  "tests": ["testCore"]
+ },
+ {
+  "id": "result-missing-code",
+  "file": "core/core.c",
+  "find": "return \"Out of memory\";",
+  "replace": "return \"Unknown error\";",
+  "tests": ["testCore"]
+ },
+ {
+  "id": "limits-caller-bytes-survive",
+  "file": "core/limits.c",
+  "find": "memset(limits, 0, sizeof *limits);",
+  "replace": "memset(limits, 0, 0);",
+  "tests": ["testLimits"]
+ },
+ {
+  "id": "limits-a-default-unset",
+  "file": "core/limits.c",
+  "find": "limits->max_diagnostics = 1000u;",
+  "replace": "limits->max_diagnostics = 0u;",
+  "tests": ["testLimits"]
+ },
+ {
+  "id": "limits-stream-above-total",
+  "file": "core/limits.c",
+  "find": "limits->max_stream_bytes = (uint64_t)256 * 1024 * 1024;",
+  "replace": "limits->max_stream_bytes = (uint64_t)2048 * 1024 * 1024;",
+  "tests": ["testLimits"]
+ },
+ {
+  "id": "version-number-is-zero",
+  "file": "pdf.c",
+  "find": "return GPDF_VERSION_NUMBER;",
+  "replace": "return GPDF_VERSION_NUMBER + 1u;",
+  "tests": ["testVersion"]
+ }
+]
