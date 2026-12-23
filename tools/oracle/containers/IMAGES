@@ -2,7 +2,7 @@
 #
 # One line per tool, tab-separated: <name> <image> <version> <what it answers>.
 # check.py asks each tool for its version and fails when it is not the one
-# here. veraPDF's image is its project's own, pinned by digest; the other two
+# here. veraPDF's image is its project's own, pinned by digest; the other three
 # are built from the Containerfiles beside this file (make oracle-build).
 #
 # Which of these are independent of which, per question, is in
@@ -17,3 +17,4 @@ pyhanko	localhost/ghoti-pdf-oracle-peers:p0	0.38.2	signatures, incremental-updat
 openssl	localhost/ghoti-pdf-oracle-peers:p0	3.5.7	CMS and digests
 pdfjs	localhost/ghoti-pdf-oracle-pdfjs:p0	6.5.438	pixels, text
 verapdf	docker.io/verapdf/cli@sha256:c41b98f5d8617c5bc160862504899be4abbbc9956d9efd1cfe0148b86443c8e3	1.30.4	PDF/A and PDF/UA conformance
+dss	localhost/ghoti-pdf-oracle-dss:p0	6.5.2	signatures

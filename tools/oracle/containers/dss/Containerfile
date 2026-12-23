@@ -1,0 +1,18 @@
+# EU DSS, the European Commission's signature validator, behind a small
+# command of our own (Validate.java). Used by its behavior only.
+#
+# Both bases are pinned by digest and every jar by the hash in jars.sha256: a
+# build that resolves a different set of jars fails.
+ARG BUILD_BASE=docker.io/library/maven@sha256:80034909d9a9f0b89d3d2c583f07f3b7650309bc4e6b886ad5b860b9e1bfa439
+
+FROM ${BUILD_BASE}
+WORKDIR /opt/oracle
+COPY pom.xml jars.sha256 Validate.java ./
+RUN mvn -B -q dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=/opt/oracle/lib \
+    && (cd lib && sha256sum -c --quiet ../jars.sha256) \
+    && test "$(ls lib | wc -l)" -eq "$(wc -l < jars.sha256)" \
+    && javac -cp 'lib/*' -d classes Validate.java \
+    && printf '#!/bin/sh\nexec java -Ddss.version=6.5.2 -cp "/opt/oracle/classes:/opt/oracle/lib/*" Validate "$@"\n' > /usr/local/bin/dss-validate \
+    && chmod 755 /usr/local/bin/dss-validate
+# The base image's entry script prepares a Maven home this image does not use.
+ENTRYPOINT []

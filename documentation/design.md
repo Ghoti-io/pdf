@@ -102,6 +102,7 @@ anything yet.
 | pyHanko | 0.38.2 | MIT |
 | OpenSSL | 3.5.7 | Apache-2.0 |
 | veraPDF | 1.30.4 | GPL-3.0 or MPL-2.0 |
+| EU DSS | 6.5.2 | LGPL-2.1 |
 
 Two tools that use one decoder are one opinion about what it decodes. In
 these builds:
@@ -115,9 +116,12 @@ these builds:
 | Glyph rasterization | MuPDF, Poppler and Ghostscript share one FreeType; PDFium builds its own copy of it | pdf.js |
 | Color management | Poppler and Ghostscript use Little CMS 2 | not checked for the others |
 | File structure, repair, decryption | none known | qpdf, MuPDF, PDFium, Poppler, pdf.js |
-| Signatures | pyHanko and the OpenSSL command both rest on OpenSSL (different releases) | Poppler's `pdfsig` uses NSS |
+| Signatures | pyHanko and the OpenSSL command both rest on OpenSSL (different releases) | Poppler's `pdfsig` uses NSS; EU DSS uses Bouncy Castle and PDFBox |
 
 Sharing was read from what each program links and which decoder licenses each
 package ships. A statically linked copy inside PDFium or MuPDF would not show
-that way, so "separate" means no sharing was seen. EU DSS, a second
-independent signature validator, is not pinned yet.
+that way, so "separate" means no sharing was seen.
+
+For the PDF 2.0 extensions ISO/TS 32003 (AES-GCM) and 32004 (integrity
+protection), pyHanko states support for both. No other implementation was found
+to state it.

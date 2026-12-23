@@ -493,6 +493,7 @@ ORACLE_CONTAINERS := tools/oracle/containers
 oracle-build: ## Build the pinned oracle images
 	$(ORACLE_ENGINE) build $(ORACLE_BUILD_FLAGS) -t localhost/ghoti-pdf-oracle-peers:p0 $(ORACLE_CONTAINERS)/peers
 	$(ORACLE_ENGINE) build $(ORACLE_BUILD_FLAGS) -t localhost/ghoti-pdf-oracle-pdfjs:p0 $(ORACLE_CONTAINERS)/pdfjs
+	$(ORACLE_ENGINE) build $(ORACLE_BUILD_FLAGS) -t localhost/ghoti-pdf-oracle-dss:p0 $(ORACLE_CONTAINERS)/dss
 
 oracle-check: ## Check every oracle's version and that the check can fail
 	ORACLE_ENGINE="$(ORACLE_ENGINE)" $(PYTHON) -I tools/oracle/check.py --self-test
