@@ -1,7 +1,7 @@
 # Ghoti.io PDF
 
-**This library does not do anything useful yet.** It builds and installs, but it
-cannot open or write a PDF file.
+**This library cannot open or write a PDF file yet.** It reads the objects a
+PDF file is made of, one at a time.
 
 It is meant to become the part that handles a PDF file as a document: opening
 it (damaged ones too), changing it, saving it, encrypting it and signing it.
@@ -26,39 +26,55 @@ The [design](documentation/design.md) has the details, and what is left out.
 
 ## What's there today
 
-Only the parts every Ghoti.io library shares. The library has not had its first
-release, so even these can still change.
+The library has not had its first release, so any of this can still change.
 
-- The version: `gpdf_version_string()` and `gpdf_version_number()` in
-  [`core.h`](include/ghoti.io/pdf/core.h).
-- Result codes and their text: `gpdf_result_string()` in
-  [`core.h`](include/ghoti.io/pdf/core.h).
-- The limits a hostile file will be held to: `gpdf_limits_default()` in
-  [`limits.h`](include/ghoti.io/pdf/limits.h). Nothing reads them yet.
+- Parsing one object from a buffer, direct or indirect, streams included:
+  [`object.h`](include/ghoti.io/pdf/object.h). Parsing is strict: there is no
+  repair yet.
+- Building, reading, writing out and hashing objects, in the same header.
+- What was wrong with the input and where:
+  [`diag.h`](include/ghoti.io/pdf/diag.h).
+- The limits a hostile file is held to:
+  [`limits.h`](include/ghoti.io/pdf/limits.h). The object parser reads the ones
+  that apply to it.
 - A way to plug in your own memory allocator, in
   [`allocator.h`](include/ghoti.io/pdf/allocator.h).
 
-This program prints the version:
+This program parses a dictionary and prints one of its values:
 
 ```c
 #include <ghoti.io/pdf/pdf.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(void) {
-  printf("%s\n", gpdf_version_string());
+  const char * text = "<< /Type /Page /Rotate 90 >>";
+  GPDF_Arena * arena;
+  GPDF_Parsed parsed;
+  int64_t angle = 0;
+
+  if (gpdf_arena_create(NULL, &arena) != GPDF_OK) {
+    return 1;
+  }
+  if (gpdf_object_parse(arena, text, strlen(text), NULL, &parsed) == GPDF_OK &&
+      gpdf_object_integer(
+          gpdf_dictionary_find(parsed.object, "Rotate"), &angle) == GPDF_OK) {
+    printf("%lld\n", (long long)angle);
+  }
+  gpdf_arena_destroy(arena);
   return 0;
 }
 ```
 
 ```
-0.0.0
+90
 ```
 
 To build it, follow the [suite's instructions](https://github.com/Ghoti-io/suite)
 to install the libraries, then run:
 
 ```bash
-cc -o version version.c $(pkg-config --cflags --libs ghoti.io-pdf-0)
+cc -o rotate rotate.c $(pkg-config --cflags --libs ghoti.io-pdf-0)
 ```
 
 ## Working on PDF

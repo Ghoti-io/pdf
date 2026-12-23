@@ -1,0 +1,166 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io PDF.
+ *
+ * Ghoti.io PDF is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Lesser General Public License version 3 as published by
+ * the Free Software Foundation.
+ *
+ * Ghoti.io PDF is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file diag.c
+ *
+ * The diagnostic collector and the codes' descriptions.
+ */
+
+#include "../object/internal.h"
+
+struct GPDF_Diagnostics {
+  const GPDF_Allocator * allocator;
+  GPDF_Diagnostic * items;
+  size_t count;
+  size_t capacity;
+  size_t dropped;
+  uint32_t max;
+};
+
+GPDF_Result gpdf_diagnostics_create(const GPDF_Allocator * allocator,
+    uint32_t max, GPDF_Diagnostics ** out) {
+  GPDF_Diagnostics * d;
+  if (!out) {
+    return GPDF_ERR_INVALID;
+  }
+  if (!allocator) {
+    allocator = gpdf_allocator_default();
+  }
+  d = allocator->calloc_fn(allocator->ctx, 1, sizeof *d);
+  if (!d) {
+    return GPDF_ERR_OOM;
+  }
+  d->allocator = allocator;
+  d->max = max;
+  *out = d;
+  return GPDF_OK;
+}
+
+void gpdf_diagnostics_destroy(GPDF_Diagnostics * diagnostics) {
+  const GPDF_Allocator * a;
+  if (!diagnostics) {
+    return;
+  }
+  a = diagnostics->allocator;
+  a->free_fn(a->ctx, diagnostics->items);
+  a->free_fn(a->ctx, diagnostics);
+}
+
+size_t gpdf_diagnostics_count(const GPDF_Diagnostics * diagnostics) {
+  return diagnostics ? diagnostics->count : 0;
+}
+
+size_t gpdf_diagnostics_dropped(const GPDF_Diagnostics * diagnostics) {
+  return diagnostics ? diagnostics->dropped : 0;
+}
+
+const GPDF_Diagnostic * gpdf_diagnostics_get(
+    const GPDF_Diagnostics * diagnostics, size_t index) {
+  if (!diagnostics || index >= diagnostics->count) {
+    return NULL;
+  }
+  return &diagnostics->items[index];
+}
+
+void gpdf_diagnostics_add(GPDF_Diagnostics * d, GPDF_DiagnosticCode code,
+    uint64_t offset) {
+  if (!d) {
+    return;
+  }
+  if (d->count >= d->max) {
+    d->dropped++;
+    return;
+  }
+  if (d->count == d->capacity) {
+    size_t grown = d->capacity ? d->capacity * 2 : 8;
+    GPDF_Diagnostic * items = d->allocator->realloc_fn(
+        d->allocator->ctx, d->items, grown * sizeof *items);
+    if (!items) {
+      d->dropped++;
+      return;
+    }
+    d->items = items;
+    d->capacity = grown;
+  }
+  d->items[d->count].code = code;
+  d->items[d->count].offset = offset;
+  d->count++;
+}
+
+const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
+  switch (code) {
+  case GPDF_DIAG_NONE:
+    return "Nothing to report";
+  case GPDF_DIAG_NAME_BAD_ESCAPE:
+    return "A name has '#' without two hexadecimal digits";
+  case GPDF_DIAG_NAME_NUL:
+    return "A name holds a zero byte";
+  case GPDF_DIAG_DUPLICATE_KEY:
+    return "A dictionary repeats a key";
+  case GPDF_DIAG_STREAM_CR:
+    return "'stream' is followed by a carriage return alone";
+  case GPDF_DIAG_MISSING_ENDOBJ:
+    return "An indirect object has no 'endobj'";
+  case GPDF_DIAG_INTEGER_AS_REAL:
+    return "An integer is too large and was read as a real";
+  case GPDF_DIAG_UNEXPECTED_END:
+    return "The input ends inside an object";
+  case GPDF_DIAG_UNEXPECTED_TOKEN:
+    return "A token stands where an object belongs";
+  case GPDF_DIAG_UNKNOWN_KEYWORD:
+    return "An unknown word";
+  case GPDF_DIAG_BAD_HEX_DIGIT:
+    return "A hexadecimal string holds another character";
+  case GPDF_DIAG_KEY_NOT_NAME:
+    return "A dictionary key is not a name";
+  case GPDF_DIAG_NUMBER_RANGE:
+    return "A number is out of range";
+  case GPDF_DIAG_BAD_OBJECT_HEADER:
+    return "Not an indirect object header";
+  case GPDF_DIAG_STREAM_KEYWORD:
+    return "'stream' is not followed by an end of line";
+  case GPDF_DIAG_STREAM_LENGTH:
+    return "A stream's length is missing or wrong";
+  case GPDF_DIAG_STREAM_END:
+    return "No 'endstream' where the length says";
+  case GPDF_DIAG_LENGTH_UNRESOLVED:
+    return "A stream's indirect length could not be followed";
+  case GPDF_DIAG_LIMIT_INPUT:
+    return "The input is larger than the limit";
+  case GPDF_DIAG_LIMIT_NESTING:
+    return "Objects are nested deeper than the limit";
+  case GPDF_DIAG_LIMIT_STRING:
+    return "A string is longer than the limit";
+  case GPDF_DIAG_LIMIT_NAME:
+    return "A name is longer than the limit";
+  case GPDF_DIAG_LIMIT_ARRAY:
+    return "An array has more items than the limit";
+  case GPDF_DIAG_LIMIT_DICT:
+    return "A dictionary has more entries than the limit";
+  case GPDF_DIAG_LIMIT_STREAM:
+    return "A stream is longer than the limit";
+  case GPDF_DIAG_LIMIT_OBJECT_NUMBER:
+    return "An object number is above the limit";
+  case GPDF_DIAG_CODE_COUNT:
+    break;
+  }
+  return "Unknown diagnostic";
+}

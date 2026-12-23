@@ -31,7 +31,9 @@
 
 #include <ghoti.io/pdf/allocator.h>
 #include <ghoti.io/pdf/core.h>
+#include <ghoti.io/pdf/diag.h>
 #include <ghoti.io/pdf/libver.h>
 #include <ghoti.io/pdf/limits.h>
+#include <ghoti.io/pdf/object.h>
 
 #endif // GHOTI_IO_GPDF_PDF_H

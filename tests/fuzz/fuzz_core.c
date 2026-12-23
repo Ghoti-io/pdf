@@ -21,8 +21,10 @@
 /**
  * @file
  *
- * The entry points that exist take no input from a file, so this drives them
- * with bytes: a result code, and limits filled over whatever was there.
+ * The object parser over arbitrary bytes.  The first byte picks the limits, so
+ * that each bound is reached; the rest is parsed as a direct object and as an
+ * indirect one.  Whatever is accepted is written out and read back, and the two
+ * must be written alike.
  */
 
 #include <ghoti.io/pdf/pdf.h>
@@ -30,39 +32,181 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int saw_known;
-static int saw_unknown;
+#define OUTCOMES 5
+static int saw[OUTCOMES]; /* accepted, stream, corrupt, limit, unsupported */
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size);
 int gpdf_fuzz_unreached(void);
 
+static GPDF_Result resolve(void * context, GPDF_Ref ref, uint64_t * length) {
+  (void)context;
+  *length = ref.number;
+  return ref.generation ? GPDF_ERR_IO : GPDF_OK;
+}
+
+static GPDF_Result data_length(void * context, GPDF_Ref ref,
+    uint64_t * length) {
+  (void)ref;
+  *length = *(size_t *)context;
+  return GPDF_OK;
+}
+
+static char * dumped(const GPDF_Object * object, size_t * length) {
+  char * text = NULL;
+  if (gpdf_object_dump(NULL, object, &text, length) != GPDF_OK) {
+    abort();
+  }
+  return text;
+}
+
+static void round_trip(const GPDF_Object * object) {
+  const GPDF_Allocator * a = gpdf_allocator_default();
+  GPDF_Arena * arena = NULL;
+  GPDF_Limits limits;
+  GPDF_ParseOptions options;
+  GPDF_Parsed again;
+  GPDF_Result result;
+  uint8_t digest[2][GPDF_OBJECT_DIGEST_BYTES];
+  size_t data_bytes = 0;
+  size_t length = 0;
+  size_t second_length = 0;
+  char * text = dumped(object, &length);
+  char * second;
+  char * whole = text;
+  size_t whole_length = length;
+  int is_stream = gpdf_object_type(object) == GPDF_OBJECT_STREAM;
+
+  gpdf_limits_default(&limits);
+  limits.max_nesting = limits.max_string_bytes = limits.max_name_bytes =
+      limits.max_array_items = limits.max_dict_entries = UINT32_MAX;
+  memset(&options, 0, sizeof options);
+  options.limits = &limits;
+  if (is_stream) {
+    const uint8_t * bytes = NULL;
+    if (gpdf_stream_data(object, &bytes, &data_bytes) != GPDF_OK) {
+      abort();
+    }
+    options.resolve_length = data_length;
+    options.resolve_context = &data_bytes;
+    whole_length = length + 8;
+    whole = malloc(whole_length);
+    if (!whole) {
+      abort();
+    }
+    memcpy(whole, "1 0 obj ", 8);
+    memcpy(whole + 8, text, length);
+  }
+  if (gpdf_arena_create(NULL, &arena) != GPDF_OK) {
+    abort();
+  }
+  result = is_stream
+      ? gpdf_indirect_object_parse(
+            arena, whole, whole_length, &options, &again)
+      : gpdf_object_parse(arena, whole, whole_length, &options, &again);
+  if (result != GPDF_OK || again.consumed != whole_length) {
+    abort();
+  }
+  second = dumped(again.object, &second_length);
+  if (second_length != length || memcmp(second, text, length)) {
+    abort();
+  }
+  if (gpdf_object_digest(NULL, object, digest[0]) != GPDF_OK ||
+      gpdf_object_digest(NULL, again.object, digest[1]) != GPDF_OK ||
+      memcmp(digest[0], digest[1], sizeof digest[0])) {
+    abort();
+  }
+  if (is_stream) {
+    free(whole);
+  }
+  a->free_fn(a->ctx, second);
+  a->free_fn(a->ctx, text);
+  gpdf_arena_destroy(arena);
+}
+
+static void one(const uint8_t * data, size_t size, const GPDF_Limits * limits,
+    int indirect) {
+  GPDF_Arena * arena = NULL;
+  GPDF_Diagnostics * diagnostics = NULL;
+  GPDF_ParseOptions options;
+  GPDF_Parsed parsed;
+  GPDF_Result result;
+
+  if (gpdf_arena_create(NULL, &arena) != GPDF_OK ||
+      gpdf_diagnostics_create(NULL, limits->max_diagnostics, &diagnostics) !=
+          GPDF_OK) {
+    abort();
+  }
+  memset(&options, 0, sizeof options);
+  options.limits = limits;
+  options.diagnostics = diagnostics;
+  options.resolve_length = size && (data[size - 1] & 1) ? resolve : NULL;
+  result = indirect
+      ? gpdf_indirect_object_parse(arena, data, size, &options, &parsed)
+      : gpdf_object_parse(arena, data, size, &options, &parsed);
+  if (result == GPDF_OK) {
+    if (!parsed.object || parsed.consumed > size ||
+        parsed.failure.code != GPDF_DIAG_NONE) {
+      abort();
+    }
+    saw[gpdf_object_type(parsed.object) == GPDF_OBJECT_STREAM] = 1;
+    round_trip(parsed.object);
+  } else {
+    /* A refusal gives no object and says why. */
+    if (parsed.object || parsed.failure.code == GPDF_DIAG_NONE ||
+        parsed.failure.offset > size) {
+      abort();
+    }
+    if (result == GPDF_ERR_CORRUPT) {
+      saw[2] = 1;
+    } else if (result == GPDF_ERR_LIMIT) {
+      saw[3] = 1;
+    } else if (result == GPDF_ERR_UNSUPPORTED) {
+      saw[4] = 1;
+    } else if (result != GPDF_ERR_IO) {
+      abort();
+    }
+  }
+  gpdf_diagnostics_destroy(diagnostics);
+  gpdf_arena_destroy(arena);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
+  GPDF_Limits limits;
   if (size < 1) {
     return 0;
   }
-  GPDF_Result result = (GPDF_Result)(data[0] % (2 * GPDF_RESULT_COUNT));
-  const char * text = gpdf_result_string(result);
-  if (!text) {
-    abort();
-  }
-  if (result < GPDF_RESULT_COUNT) {
-    saw_known = 1;
-  }
-  else {
-    saw_unknown = 1;
-  }
-  GPDF_Limits limits;
-  size_t n = size - 1 < sizeof limits ? size - 1 : sizeof limits;
-  memset(&limits, 0, sizeof limits);
-  memcpy(&limits, data + 1, n);
   gpdf_limits_default(&limits);
-  if (limits.max_objects == 0) {
-    abort();
+  if (data[0] & 0x01) {
+    limits.max_nesting = data[0] >> 6;
   }
+  if (data[0] & 0x02) {
+    limits.max_string_bytes = 4;
+    limits.max_name_bytes = 4;
+  }
+  if (data[0] & 0x04) {
+    limits.max_array_items = 3;
+    limits.max_dict_entries = 2;
+  }
+  if (data[0] & 0x08) {
+    limits.max_stream_bytes = 4;
+    limits.max_objects = 9;
+  }
+  if (data[0] & 0x10) {
+    limits.max_file_bytes = 32;
+  }
+  if (data[0] & 0x20) {
+    limits.max_diagnostics = 1;
+  }
+  one(data + 1, size - 1, &limits, 0);
+  one(data + 1, size - 1, &limits, 1);
   return 0;
 }
 
 /* The number of outcomes the inputs so far never reached. */
 int gpdf_fuzz_unreached(void) {
-  return !saw_known + !saw_unknown;
+  int missing = 0;
+  for (int i = 0; i < OUTCOMES; i++) {
+    missing += !saw[i];
+  }
+  return missing;
 }

@@ -1,7 +1,7 @@
 # Design
 
-This library handles a PDF file as a document. None of the reading or writing
-described here is built yet.
+This library handles a PDF file as a document. Of what is described here, the
+object layer is built: no file is opened or written yet.
 
 ## What it is for
 
@@ -56,6 +56,26 @@ is handed over still encoded.
 - **A signature report has four separate answers** (integrity, signature,
   trust, later changes), never one "valid". A change that cannot be classified
   is never called permitted.
+
+## Objects
+
+- **What was written is kept.** An integer and a real stay distinct, a string
+  and a name keep their decoded bytes, and a dictionary keeps every entry in
+  order, repeated keys among them.
+- **A repeated key takes its last value.** ISO 32000-1 (7.3.7) forbids the
+  repeat and does not say which counts. Probed on a page with two `/MediaBox`
+  entries, qpdf, MuPDF, Poppler, PDFium and pdf.js took the last and Ghostscript
+  the first, in the versions under [Oracles](#oracles). The repeat is reported.
+- **Objects live in an arena**, are immutable and are freed together.
+- **Nothing recurses over a file's nesting.** The parser and the writer keep
+  their own stacks, so the limit bounds depth, not the C stack.
+- **Parsing is strict.** Reading damaged files is the repair layer's work, not
+  built yet. Accepted with a diagnostic: `#` in a name without two hexadecimal
+  digits (kept as written), `#00` in a name, a repeated key, a carriage return
+  alone after `stream`, a missing `endobj`, and an integer too large for 64
+  bits (read as a real). Everything else the specification does not allow is
+  refused, including a number with an exponent and an indirect object with no
+  value.
 
 ## Hostile input
 

@@ -4,41 +4,215 @@
   "file": "core/core.c",
   "find": "return \"Password, digest or signature mismatch\";",
   "replace": "return \"Invalid argument\";",
-  "tests": ["testCore"]
+  "tests": [
+   "testCore"
+  ]
  },
  {
   "id": "result-missing-code",
   "file": "core/core.c",
   "find": "return \"Out of memory\";",
   "replace": "return \"Unknown error\";",
-  "tests": ["testCore"]
+  "tests": [
+   "testCore"
+  ]
  },
  {
   "id": "limits-caller-bytes-survive",
   "file": "core/limits.c",
   "find": "memset(limits, 0, sizeof *limits);",
   "replace": "memset(limits, 0, 0);",
-  "tests": ["testLimits"]
+  "tests": [
+   "testLimits"
+  ]
  },
  {
   "id": "limits-a-default-unset",
   "file": "core/limits.c",
   "find": "limits->max_diagnostics = 1000u;",
   "replace": "limits->max_diagnostics = 0u;",
-  "tests": ["testLimits"]
+  "tests": [
+   "testLimits"
+  ]
  },
  {
   "id": "limits-stream-above-total",
   "file": "core/limits.c",
   "find": "limits->max_stream_bytes = (uint64_t)256 * 1024 * 1024;",
   "replace": "limits->max_stream_bytes = (uint64_t)2048 * 1024 * 1024;",
-  "tests": ["testLimits"]
+  "tests": [
+   "testLimits"
+  ]
  },
  {
   "id": "version-number-is-zero",
   "file": "pdf.c",
   "find": "return GPDF_VERSION_NUMBER;",
   "replace": "return GPDF_VERSION_NUMBER + 1u;",
-  "tests": ["testVersion"]
+  "tests": [
+   "testVersion"
+  ]
+ },
+ {
+  "id": "lex-nul-is-not-space",
+  "file": "object/lex.c",
+  "find": "return c == 0x00 || c == 0x09",
+  "replace": "return c == 0x09",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "lex-comment-ignores-cr",
+  "file": "object/lex.c",
+  "find": "lexer->data[lexer->position] != 0x0A &&\n          lexer->data[lexer->position] != 0x0D",
+  "replace": "lexer->data[lexer->position] != 0x0A",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "lex-octal-two-digits",
+  "file": "object/lex.c",
+  "find": "for (int i = 0; i < 2 &&",
+  "replace": "for (int i = 0; i < 1 &&",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "lex-eol-in-string-kept",
+  "file": "object/lex.c",
+  "find": "      c = 0x0A;\n    } else if (c == '\\\\') {",
+  "replace": "      c = 0x0D;\n    } else if (c == '\\\\') {",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "lex-odd-hex-digit-dropped",
+  "file": "object/lex.c",
+  "find": "PUT_STRING(high << 4); /* A missing last digit is 0. */",
+  "replace": "",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "lex-name-escape-not-reported",
+  "file": "object/lex.c",
+  "find": "token->flaw = GPDF_DIAG_NAME_BAD_ESCAPE;",
+  "replace": "token->flaw = GPDF_DIAG_NONE;",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "lex-two-periods-a-number",
+  "file": "object/lex.c",
+  "find": "if (!digits || periods > 1) {",
+  "replace": "if (!digits) {",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "parse-generation-unbounded",
+  "file": "object/parse.c",
+  "find": "first->integer > (int64_t)UINT32_MAX || second.integer > UINT16_MAX",
+  "replace": "first->integer > (int64_t)UINT32_MAX",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "parse-nesting-off-by-one",
+  "file": "object/parse.c",
+  "find": "p->frame_count >= p->limits.max_nesting",
+  "replace": "p->frame_count > p->limits.max_nesting",
+  "tests": [
+   "testObject"
+  ]
+ },
+ {
+  "id": "parse-array-unbounded",
+  "file": "object/parse.c",
+  "find": "!frame->dictionary && held >= p->limits.max_array_items",
+  "replace": "!frame->dictionary && held > p->limits.max_array_items",
+  "tests": [
+   "testObject"
+  ]
+ },
+ {
+  "id": "parse-stream-cr-silent",
+  "file": "object/parse.c",
+  "find": "report(p, GPDF_DIAG_STREAM_CR, offset);",
+  "replace": "",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "parse-endstream-prefix",
+  "file": "object/parse.c",
+  "find": "gpdf_is_regular(data[lexer->position + 9])",
+  "replace": "0",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "parse-duplicate-silent",
+  "file": "object/parse.c",
+  "find": "report(p, GPDF_DIAG_DUPLICATE_KEY, frame.offset);",
+  "replace": "",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "object-first-duplicate-wins",
+  "file": "object/object.c",
+  "find": "return x->index < y->index ? -1 : x->index > y->index;",
+  "replace": "return x->index < y->index ? 1 : -(x->index > y->index);",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "object-null-value-is-an-entry",
+  "file": "object/object.c",
+  "find": "return value->type == GPDF_OBJECT_NULL ? NULL : value;",
+  "replace": "return value;",
+  "tests": [
+   "testParse"
+  ]
+ },
+ {
+  "id": "dump-hash-unescaped",
+  "file": "object/dump.c",
+  "find": "c != '#' && gpdf_is_regular(c)",
+  "replace": "gpdf_is_regular(c)",
+  "tests": [
+   "testObject"
+  ]
+ },
+ {
+  "id": "dump-real-loses-period",
+  "file": "object/dump.c",
+  "find": "EMIT_TEXT(\".0\");",
+  "replace": "",
+  "tests": [
+   "testObject"
+  ]
+ },
+ {
+  "id": "diag-cap-ignored",
+  "file": "core/diag.c",
+  "find": "if (d->count >= d->max) {",
+  "replace": "if (d->count > d->max) {",
+  "tests": [
+   "testObject"
+  ]
  }
 ]

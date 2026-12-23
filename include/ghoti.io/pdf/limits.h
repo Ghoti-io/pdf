@@ -23,8 +23,10 @@
  *
  * Caps on what a file can ask the library to spend.
  *
- * No function reads these yet: the library does not open a file. Each function
- * that comes to spend one of them holds to it and returns ::GPDF_ERR_LIMIT.
+ * A function that spends one of these holds to it and returns ::GPDF_ERR_LIMIT;
+ * nothing is cut short to fit.  The object parser (object.h) reads the ones
+ * that apply to one object.  The rest wait for the parts of the library that
+ * open files.
  */
 
 #ifndef GHOTI_IO_GPDF_LIMITS_H

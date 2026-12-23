@@ -1,0 +1,128 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io PDF.
+ *
+ * Ghoti.io PDF is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Lesser General Public License version 3 as published by
+ * the Free Software Foundation.
+ *
+ * Ghoti.io PDF is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file diag.h
+ *
+ * What was wrong with the input, and where.
+ *
+ * A diagnostic is a code and a byte offset.  Some report input the library
+ * accepted although the specification does not allow it; the rest say why it
+ * refused.  Nothing is dropped or repaired without one.
+ *
+ * A collector keeps the first `max` diagnostics and counts the rest.  The one
+ * that explains a refusal is also returned with the refusal itself, so a full
+ * collector never loses it.
+ */
+
+#ifndef GHOTI_IO_GPDF_DIAG_H
+#define GHOTI_IO_GPDF_DIAG_H
+
+#include <ghoti.io/pdf/allocator.h>
+#include <ghoti.io/pdf/core.h>
+#include <ghoti.io/pdf/macros.h>
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Diagnostic codes. */
+typedef enum {
+  GPDF_DIAG_NONE = 0,          ///< Nothing to report.
+
+  /* Accepted, although the specification does not allow it. */
+  GPDF_DIAG_NAME_BAD_ESCAPE,   ///< `#` in a name without two hex digits; kept as written.
+  GPDF_DIAG_NAME_NUL,          ///< A name holds `#00`; the zero byte is kept.
+  GPDF_DIAG_DUPLICATE_KEY,     ///< A dictionary repeats a key; the last one is used.
+  GPDF_DIAG_STREAM_CR,         ///< `stream` is followed by a carriage return alone.
+  GPDF_DIAG_MISSING_ENDOBJ,    ///< An indirect object has no `endobj`.
+  GPDF_DIAG_INTEGER_AS_REAL,   ///< An integer too large for 64 bits, read as a real.
+
+  /* Refused. */
+  GPDF_DIAG_UNEXPECTED_END,    ///< The input ends inside an object.
+  GPDF_DIAG_UNEXPECTED_TOKEN,  ///< A delimiter or keyword where an object belongs.
+  GPDF_DIAG_UNKNOWN_KEYWORD,   ///< A word that is not an object or a keyword.
+  GPDF_DIAG_BAD_HEX_DIGIT,     ///< A hexadecimal string holds another character.
+  GPDF_DIAG_KEY_NOT_NAME,      ///< A dictionary key is not a name.
+  GPDF_DIAG_NUMBER_RANGE,      ///< A number outside what can be held.
+  GPDF_DIAG_BAD_OBJECT_HEADER, ///< Not `number generation obj`.
+  GPDF_DIAG_STREAM_KEYWORD,    ///< `stream` is not followed by an end of line.
+  GPDF_DIAG_STREAM_LENGTH,     ///< `/Length` is absent, not a length, or past the end.
+  GPDF_DIAG_STREAM_END,        ///< No `endstream` where `/Length` says it is.
+  GPDF_DIAG_LENGTH_UNRESOLVED, ///< `/Length` is a reference that could not be followed.
+
+  /* Refused because a limit of ::GPDF_Limits was exceeded. */
+  GPDF_DIAG_LIMIT_INPUT,         ///< `max_file_bytes`.
+  GPDF_DIAG_LIMIT_NESTING,       ///< `max_nesting`.
+  GPDF_DIAG_LIMIT_STRING,        ///< `max_string_bytes`.
+  GPDF_DIAG_LIMIT_NAME,          ///< `max_name_bytes`.
+  GPDF_DIAG_LIMIT_ARRAY,         ///< `max_array_items`.
+  GPDF_DIAG_LIMIT_DICT,          ///< `max_dict_entries`.
+  GPDF_DIAG_LIMIT_STREAM,        ///< `max_stream_bytes`.
+  GPDF_DIAG_LIMIT_OBJECT_NUMBER, ///< `max_objects`.
+
+  GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
+} GPDF_DiagnosticCode;
+
+/** One diagnostic. */
+typedef struct GPDF_Diagnostic {
+  GPDF_DiagnosticCode code; ///< What.
+  uint64_t offset;          ///< The byte of the input it was found at.
+} GPDF_Diagnostic;
+
+/** A collection of diagnostics. */
+typedef struct GPDF_Diagnostics GPDF_Diagnostics;
+
+/**
+ * Create an empty collector.
+ *
+ * @param allocator The allocator, or NULL for the default.  It must outlive the
+ *   collector.
+ * @param max The most diagnostics kept, as in ::GPDF_Limits `max_diagnostics`.
+ * @param out Receives the collector.
+ * @return ::GPDF_OK, ::GPDF_ERR_INVALID or ::GPDF_ERR_OOM.
+ */
+GPDF_API GPDF_Result gpdf_diagnostics_create(const GPDF_Allocator * allocator,
+    uint32_t max, GPDF_Diagnostics ** out);
+
+/** Free a collector.  NULL is allowed. */
+GPDF_API void gpdf_diagnostics_destroy(GPDF_Diagnostics * diagnostics);
+
+/** How many diagnostics are held. */
+GPDF_API size_t gpdf_diagnostics_count(const GPDF_Diagnostics * diagnostics);
+
+/** How many were reported and not held, for the cap or for want of memory. */
+GPDF_API size_t gpdf_diagnostics_dropped(const GPDF_Diagnostics * diagnostics);
+
+/** The diagnostic at an index, or NULL past the last. */
+GPDF_API const GPDF_Diagnostic * gpdf_diagnostics_get(
+    const GPDF_Diagnostics * diagnostics, size_t index);
+
+/** A short description of a code; never NULL. */
+GPDF_API const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // GHOTI_IO_GPDF_DIAG_H
