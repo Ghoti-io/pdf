@@ -159,6 +159,28 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "A stream is longer than the limit";
   case GPDF_DIAG_LIMIT_OBJECT_NUMBER:
     return "An object number is above the limit";
+  case GPDF_DIAG_FILTER_TRUNCATED:
+    return "Encoded data ends early";
+  case GPDF_DIAG_FILTER_DAMAGED:
+    return "Encoded data is damaged part way";
+  case GPDF_DIAG_FILTER_ABBREVIATION:
+    return "A filter is named by an inline image's abbreviation";
+  case GPDF_DIAG_FILTER_DATA:
+    return "Data its filter cannot decode";
+  case GPDF_DIAG_FILTER_PARAMETERS:
+    return "The filter or its parameters make no sense";
+  case GPDF_DIAG_FILTER_UNKNOWN:
+    return "A filter that is not decoded";
+  case GPDF_DIAG_FILTER_UNRESOLVED:
+    return "A filter entry could not be followed";
+  case GPDF_DIAG_EXTERNAL_STREAM:
+    return "A stream's data is in another file";
+  case GPDF_DIAG_LIMIT_FILTERS:
+    return "A filter chain is longer than the limit";
+  case GPDF_DIAG_LIMIT_RATIO:
+    return "A stream expands more than the limit";
+  case GPDF_DIAG_LIMIT_TOTAL:
+    return "The decoded bytes exceed the limit";
   case GPDF_DIAG_CODE_COUNT:
     break;
   }

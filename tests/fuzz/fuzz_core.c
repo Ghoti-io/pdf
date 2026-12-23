@@ -21,10 +21,12 @@
 /**
  * @file
  *
- * The object parser over arbitrary bytes.  The first byte picks the limits, so
+ * The object parser and the filters over arbitrary bytes.  The first byte picks the limits, so
  * that each bound is reached; the rest is parsed as a direct object and as an
  * indirect one.  Whatever is accepted is written out and read back, and the two
- * must be written alike.
+ * must be written alike.  The same bytes are then decoded as a stream's data,
+ * through a chain the next byte picks, and what comes out is held to the
+ * limits.
  */
 
 #include <ghoti.io/pdf/pdf.h>
@@ -32,8 +34,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 5
-static int saw[OUTCOMES]; /* accepted, stream, corrupt, limit, unsupported */
+#define OUTCOMES 8
+/* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
+ * corrupt, limit. */
+static int saw[OUTCOMES];
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size);
 int gpdf_fuzz_unreached(void);
@@ -170,6 +174,77 @@ static void one(const uint8_t * data, size_t size, const GPDF_Limits * limits,
   gpdf_arena_destroy(arena);
 }
 
+static const char * const chains[] = {
+    "<</Filter /FlateDecode>>",
+    "<</Filter /LZWDecode>>",
+    "<</Filter /LZWDecode /DecodeParms <</EarlyChange 0>>>>",
+    "<</Filter /ASCII85Decode>>",
+    "<</Filter /ASCIIHexDecode>>",
+    "<</Filter /RunLengthDecode>>",
+    "<</Filter /FlateDecode /DecodeParms <</Predictor 12 /Columns 5>>>>",
+    "<</Filter /FlateDecode /DecodeParms <</Predictor 2 /Colors 3 "
+    "/BitsPerComponent 4 /Columns 5>>>>",
+    "<</Filter /LZWDecode /DecodeParms <</Predictor 2 /BitsPerComponent 16 "
+    "/Columns 3>>>>",
+    "<</Filter [/ASCII85Decode /FlateDecode]>>",
+    "<</Filter [/RunLengthDecode /RunLengthDecode /RunLengthDecode]>>",
+    "<</Filter [/ASCIIHexDecode /DCTDecode]>>",
+};
+
+static void filtered(const uint8_t * data, size_t size) {
+  GPDF_Arena * arena = NULL;
+  GPDF_Parsed parsed;
+  const GPDF_Object * stream = NULL;
+  GPDF_Limits limits;
+  GPDF_DecodeOptions options;
+  GPDF_Decoded out;
+  GPDF_Result result;
+  uint64_t total = 0;
+  const char * chain;
+
+  if (!size) {
+    return;
+  }
+  chain = chains[data[0] % (sizeof chains / sizeof *chains)];
+  if (gpdf_arena_create(NULL, &arena) != GPDF_OK ||
+      gpdf_object_parse(arena, chain, strlen(chain), NULL, &parsed) !=
+          GPDF_OK ||
+      gpdf_object_new_stream(
+          arena, parsed.object, data + 1, size - 1, &stream) != GPDF_OK) {
+    abort();
+  }
+  gpdf_limits_default(&limits);
+  limits.max_stream_bytes = data[0] & 0x80 ? 64 : 1u << 20;
+  limits.max_expansion_ratio = data[0] & 0x40 ? 4 : 2048;
+  memset(&options, 0, sizeof options);
+  options.limits = &limits;
+  options.decoded_total = &total;
+  result = gpdf_stream_decode(stream, &options, &out);
+  if (result == GPDF_OK) {
+    if (!out.data || out.data[out.length] || total != out.length ||
+        out.length > limits.max_stream_bytes ||
+        (!out.stopped &&
+            out.length > (size - 1) * limits.max_expansion_ratio)) {
+      abort();
+    }
+    saw[5] = 1;
+  } else {
+    if (out.data || out.length || total ||
+        out.failure.code == GPDF_DIAG_NONE) {
+      abort();
+    }
+    if (result == GPDF_ERR_CORRUPT) {
+      saw[6] = 1;
+    } else if (result == GPDF_ERR_LIMIT) {
+      saw[7] = 1;
+    } else {
+      abort();
+    }
+  }
+  gpdf_decoded_clear(&out, NULL);
+  gpdf_arena_destroy(arena);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   GPDF_Limits limits;
   if (size < 1) {
@@ -199,6 +274,7 @@ int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   }
   one(data + 1, size - 1, &limits, 0);
   one(data + 1, size - 1, &limits, 1);
+  filtered(data + 1, size - 1);
   return 0;
 }
 

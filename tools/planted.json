@@ -214,5 +214,149 @@
   "tests": [
    "testObject"
   ]
+ },
+ {
+  "id": "hex-odd-digit-dropped",
+  "file": "filter/ascii.c",
+  "find": "uint8_t byte = (uint8_t)(high << 4); /* A missing last digit is 0. */\n    return gpdf_buffer_append(out, &byte, 1);",
+  "replace": "return GPDF_OK;",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "a85-overflow-wraps",
+  "file": "filter/ascii.c",
+  "find": "if (value > UINT32_MAX) {",
+  "replace": "if (value > UINT64_MAX / 2) {",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "a85-partial-pads-with-zero",
+  "file": "filter/ascii.c",
+  "find": "value = value * 85 + 84;",
+  "replace": "value = value * 85;",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "runlength-repeat-off-by-one",
+  "file": "filter/ascii.c",
+  "find": "repeated, 257u - run);",
+  "replace": "repeated, 256u - run);",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "flate-truncation-lost",
+  "file": "filter/compressed.c",
+  "find": "if (result == GPDF_ERR_CORRUPT && (out->length || input.used == length)) {",
+  "replace": "if (result == GPDF_ERR_CORRUPT && input.used != length) {",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "flate-cap-ignored",
+  "file": "filter/compressed.c",
+  "find": "return window->used ? GPDF_ERR_LIMIT : GPDF_OK;",
+  "replace": "return GPDF_OK;",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "lzw-early-change-fixed",
+  "file": "filter/compressed.c",
+  "find": "options, \"lzw.early_change\", *early_change);",
+  "replace": "options, \"lzw.early_change\", true);",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "png-paeth-tie",
+  "file": "filter/predictor.c",
+  "find": "if (a <= b && a <= c) {",
+  "replace": "if (a < b && a < c) {",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "png-average-rounds-up",
+  "file": "filter/predictor.c",
+  "find": "add = (left + up) / 2;",
+  "replace": "add = (left + up + 1) / 2;",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "tiff-pads-predicted",
+  "file": "filter/predictor.c",
+  "find": "present = components; /* The rest of the last byte is padding. */",
+  "replace": "present = present + 0;",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "predictor-bits-unchecked",
+  "file": "filter/decode.c",
+  "find": "if (p > UINT32_MAX || bits > UINT32_MAX || early > 1) {",
+  "replace": "if (p > UINT32_MAX || bits > UINT32_MAX) {",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "chain-length-unbounded",
+  "file": "filter/decode.c",
+  "find": "if (count > d->limits.max_filters) {",
+  "replace": "if (count > d->limits.max_filters + 1u) {",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "chain-ratio-ignored",
+  "file": "filter/decode.c",
+  "find": "over = GPDF_DIAG_LIMIT_RATIO;",
+  "replace": "cap = d->limits.max_stream_bytes;",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "chain-total-not-counted",
+  "file": "filter/decode.c",
+  "find": "*d->options->decoded_total += out->length;",
+  "replace": "*d->options->decoded_total += 0;",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "crypt-any-name-passes",
+  "file": "filter/decode.c",
+  "find": "memcmp(which->as.text.bytes, \"Identity\", 8)",
+  "replace": "0",
+  "tests": [
+   "testFilter"
+  ]
+ },
+ {
+  "id": "external-stream-read",
+  "file": "filter/decode.c",
+  "find": "if (gpdf_dictionary_find(dictionary, \"F\")) {",
+  "replace": "if (gpdf_dictionary_find(dictionary, \"Fx\")) {",
+  "tests": [
+   "testFilter"
+  ]
  }
 ]

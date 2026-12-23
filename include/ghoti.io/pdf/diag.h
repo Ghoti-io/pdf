@@ -58,7 +58,19 @@ typedef enum {
   GPDF_DIAG_MISSING_ENDOBJ,    ///< An indirect object has no `endobj`.
   GPDF_DIAG_INTEGER_AS_REAL,   ///< An integer too large for 64 bits, read as a real.
 
+  /* Accepted by gpdf_stream_decode(): the bytes are what could be recovered. */
+  GPDF_DIAG_FILTER_TRUNCATED,  ///< The data ends before its filter says it does.
+  GPDF_DIAG_FILTER_DAMAGED,    ///< The data is damaged part way; the rest is lost.
+
+  GPDF_DIAG_FILTER_ABBREVIATION, ///< A filter goes by the short name an inline
+                                 ///< image uses (8.9.7).
+
   /* Refused. */
+  GPDF_DIAG_FILTER_DATA,       ///< Data its filter cannot decode.
+  GPDF_DIAG_FILTER_PARAMETERS, ///< `/Filter` or `/DecodeParms` makes no sense.
+  GPDF_DIAG_FILTER_UNKNOWN,    ///< A filter the library does not decode.
+  GPDF_DIAG_FILTER_UNRESOLVED, ///< A reference in them could not be followed.
+  GPDF_DIAG_EXTERNAL_STREAM,   ///< The data is in another file, which is not opened.
   GPDF_DIAG_UNEXPECTED_END,    ///< The input ends inside an object.
   GPDF_DIAG_UNEXPECTED_TOKEN,  ///< A delimiter or keyword where an object belongs.
   GPDF_DIAG_UNKNOWN_KEYWORD,   ///< A word that is not an object or a keyword.
@@ -80,6 +92,9 @@ typedef enum {
   GPDF_DIAG_LIMIT_DICT,          ///< `max_dict_entries`.
   GPDF_DIAG_LIMIT_STREAM,        ///< `max_stream_bytes`.
   GPDF_DIAG_LIMIT_OBJECT_NUMBER, ///< `max_objects`.
+  GPDF_DIAG_LIMIT_FILTERS,       ///< `max_filters`.
+  GPDF_DIAG_LIMIT_RATIO,         ///< `max_expansion_ratio`.
+  GPDF_DIAG_LIMIT_TOTAL,         ///< `max_decoded_bytes`.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

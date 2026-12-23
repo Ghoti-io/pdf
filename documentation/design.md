@@ -1,7 +1,8 @@
 # Design
 
 This library handles a PDF file as a document. Of what is described here, the
-object layer is built: no file is opened or written yet.
+object layer and the stream filters are built: no file is opened or written
+yet.
 
 ## What it is for
 
@@ -76,6 +77,29 @@ is handed over still encoded.
   bits (read as a real). Everything else the specification does not allow is
   refused, including a number with an exponent and an indirect object with no
   value.
+
+## Filters
+
+- **Decoded here:** Flate and LZW (through `compress`), ASCII85, ASCIIHex,
+  RunLength, and the TIFF and PNG predictors. **Handed over encoded:**
+  CCITTFax, DCT, JBIG2 and JPX. **Not written yet:** encoding, which comes with
+  the writer.
+- **Damaged data gives what can be recovered**, with a diagnostic, for every
+  decoded filter: data that ends early, a wrong checksum, a bad character part
+  way. Data of which nothing comes out is refused.
+- **A limit gives nothing.** What a bomb had produced when it was stopped is not
+  the stream.
+- **A chain is bounded as a whole.** Every step is held to the stream limit, to
+  the expansion ratio measured against the stored length, and to what is left of
+  the document's total.
+- **The inline-image names** (`Fl`, `A85` and the rest of Table 94) are accepted
+  on any stream and reported. The specification reserves them for inline images;
+  qpdf reads them elsewhere, and the sample files use them.
+- **Checked against other code:** the tests decode streams Ghostscript encoded
+  (`tools/filters/make_vectors.py`). Once, on the sample files, 20,521 streams
+  decoded byte for byte as qpdf 12.2.0 decodes them. One differed, in a
+  deliberately damaged file: an ASCII85 group above 2^32 - 1, which is an error
+  here and wraps around in qpdf. The bytes before it agree.
 
 ## Hostile input
 

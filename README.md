@@ -1,7 +1,7 @@
 # Ghoti.io PDF
 
 **This library cannot open or write a PDF file yet.** It reads the objects a
-PDF file is made of, one at a time.
+PDF file is made of, one at a time, and decodes their streams.
 
 It is meant to become the part that handles a PDF file as a document: opening
 it (damaged ones too), changing it, saving it, encrypting it and signing it.
@@ -32,11 +32,15 @@ The library has not had its first release, so any of this can still change.
   [`object.h`](include/ghoti.io/pdf/object.h). Parsing is strict: there is no
   repair yet.
 - Building, reading, writing out and hashing objects, in the same header.
+- Decoding a stream's data: Flate, LZW, ASCII85, hexadecimal and run-length,
+  with the TIFF and PNG predictors, in
+  [`filter.h`](include/ghoti.io/pdf/filter.h). Image data is handed over still
+  encoded. Encoding is not written yet.
 - What was wrong with the input and where:
   [`diag.h`](include/ghoti.io/pdf/diag.h).
 - The limits a hostile file is held to:
-  [`limits.h`](include/ghoti.io/pdf/limits.h). The object parser reads the ones
-  that apply to it.
+  [`limits.h`](include/ghoti.io/pdf/limits.h). The object parser and the
+  filters read the ones that apply to them.
 - A way to plug in your own memory allocator, in
   [`allocator.h`](include/ghoti.io/pdf/allocator.h).
 

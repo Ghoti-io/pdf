@@ -1,0 +1,111 @@
+v0.enc	empty.plain	<< /Filter [ /FlateDecode ] >>
+v1.enc	empty.plain	<< /Filter [ /LZWDecode ] >>
+v2.enc	empty.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /EarlyChange 0 >> ] >>
+v3.enc	empty.plain	<< /Filter [ /ASCII85Decode ] >>
+v4.enc	empty.plain	<< /Filter [ /ASCIIHexDecode ] >>
+v5.enc	empty.plain	<< /Filter [ /RunLengthDecode ] >>
+v6.enc	one.plain	<< /Filter [ /FlateDecode ] >>
+v7.enc	one.plain	<< /Filter [ /LZWDecode ] >>
+v8.enc	one.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /EarlyChange 0 >> ] >>
+v9.enc	one.plain	<< /Filter [ /ASCII85Decode ] >>
+v10.enc	one.plain	<< /Filter [ /ASCIIHexDecode ] >>
+v11.enc	one.plain	<< /Filter [ /RunLengthDecode ] >>
+v12.enc	text.plain	<< /Filter [ /FlateDecode ] >>
+v13.enc	text.plain	<< /Filter [ /LZWDecode ] >>
+v14.enc	text.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /EarlyChange 0 >> ] >>
+v15.enc	text.plain	<< /Filter [ /ASCII85Decode ] >>
+v16.enc	text.plain	<< /Filter [ /ASCIIHexDecode ] >>
+v17.enc	text.plain	<< /Filter [ /RunLengthDecode ] >>
+v18.enc	noise.plain	<< /Filter [ /FlateDecode ] >>
+v19.enc	noise.plain	<< /Filter [ /LZWDecode ] >>
+v20.enc	noise.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /EarlyChange 0 >> ] >>
+v21.enc	noise.plain	<< /Filter [ /ASCII85Decode ] >>
+v22.enc	noise.plain	<< /Filter [ /ASCIIHexDecode ] >>
+v23.enc	noise.plain	<< /Filter [ /RunLengthDecode ] >>
+v24.enc	long.plain	<< /Filter [ /FlateDecode ] >>
+v25.enc	long.plain	<< /Filter [ /LZWDecode ] >>
+v26.enc	long.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /EarlyChange 0 >> ] >>
+v27.enc	long.plain	<< /Filter [ /ASCII85Decode ] >>
+v28.enc	long.plain	<< /Filter [ /ASCIIHexDecode ] >>
+v29.enc	long.plain	<< /Filter [ /RunLengthDecode ] >>
+v30.enc	zeros.plain	<< /Filter [ /FlateDecode ] >>
+v31.enc	zeros.plain	<< /Filter [ /LZWDecode ] >>
+v32.enc	zeros.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /EarlyChange 0 >> ] >>
+v33.enc	zeros.plain	<< /Filter [ /ASCII85Decode ] >>
+v34.enc	zeros.plain	<< /Filter [ /ASCIIHexDecode ] >>
+v35.enc	zeros.plain	<< /Filter [ /RunLengthDecode ] >>
+v36.enc	rows-1-8-16.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v37.enc	rows-1-8-16.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v38.enc	rows-1-8-16.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v39.enc	rows-1-8-16.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v40.enc	rows-1-8-16.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v41.enc	rows-1-8-16.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v42.enc	rows-1-8-16.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v43.enc	rows-1-8-16.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 8 /Columns 16 >> ] >>
+v44.enc	rows-3-8-10.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v45.enc	rows-3-8-10.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v46.enc	rows-3-8-10.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v47.enc	rows-3-8-10.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v48.enc	rows-3-8-10.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v49.enc	rows-3-8-10.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v50.enc	rows-3-8-10.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v51.enc	rows-3-8-10.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 3 /BitsPerComponent 8 /Columns 10 >> ] >>
+v52.enc	rows-4-8-7.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v53.enc	rows-4-8-7.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v54.enc	rows-4-8-7.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v55.enc	rows-4-8-7.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v56.enc	rows-4-8-7.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v57.enc	rows-4-8-7.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v58.enc	rows-4-8-7.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v59.enc	rows-4-8-7.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 4 /BitsPerComponent 8 /Columns 7 >> ] >>
+v60.enc	rows-1-1-23.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v61.enc	rows-1-1-23.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v62.enc	rows-1-1-23.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v63.enc	rows-1-1-23.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v64.enc	rows-1-1-23.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v65.enc	rows-1-1-23.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v66.enc	rows-1-1-23.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v67.enc	rows-1-1-23.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 1 /Columns 23 >> ] >>
+v68.enc	rows-1-2-13.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v69.enc	rows-1-2-13.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v70.enc	rows-1-2-13.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v71.enc	rows-1-2-13.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v72.enc	rows-1-2-13.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v73.enc	rows-1-2-13.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v74.enc	rows-1-2-13.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v75.enc	rows-1-2-13.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 2 /Columns 13 >> ] >>
+v76.enc	rows-3-4-5.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v77.enc	rows-3-4-5.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v78.enc	rows-3-4-5.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v79.enc	rows-3-4-5.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v80.enc	rows-3-4-5.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v81.enc	rows-3-4-5.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v82.enc	rows-3-4-5.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v83.enc	rows-3-4-5.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 3 /BitsPerComponent 4 /Columns 5 >> ] >>
+v84.enc	rows-3-16-6.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v85.enc	rows-3-16-6.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v86.enc	rows-3-16-6.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v87.enc	rows-3-16-6.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v88.enc	rows-3-16-6.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v89.enc	rows-3-16-6.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v90.enc	rows-3-16-6.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v91.enc	rows-3-16-6.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 3 /BitsPerComponent 16 /Columns 6 >> ] >>
+v92.enc	rows-1-16-4.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v93.enc	rows-1-16-4.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v94.enc	rows-1-16-4.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v95.enc	rows-1-16-4.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v96.enc	rows-1-16-4.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v97.enc	rows-1-16-4.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v98.enc	rows-1-16-4.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v99.enc	rows-1-16-4.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 1 /BitsPerComponent 16 /Columns 4 >> ] >>
+v100.enc	rows-5-8-3.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 2 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v101.enc	rows-5-8-3.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 10 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v102.enc	rows-5-8-3.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 11 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v103.enc	rows-5-8-3.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 12 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v104.enc	rows-5-8-3.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 13 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v105.enc	rows-5-8-3.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 14 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v106.enc	rows-5-8-3.plain	<< /Filter [ /FlateDecode ] /DecodeParms [ << /Predictor 15 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v107.enc	rows-5-8-3.plain	<< /Filter [ /LZWDecode ] /DecodeParms [ << /Predictor 2 /Colors 5 /BitsPerComponent 8 /Columns 3 >> ] >>
+v108.enc	text.plain	<< /Filter [ /ASCII85Decode /FlateDecode ] >>
+v109.enc	text.plain	<< /Filter [ /ASCIIHexDecode /ASCII85Decode /LZWDecode ] >>
+v110.enc	zeros.plain	<< /Filter [ /RunLengthDecode /FlateDecode ] >>
