@@ -282,7 +282,7 @@ static GPDF_Result put_stream(
   for (size_t i = 0; result == GPDF_OK && i < dictionary->as.dictionary.count;
        i++) {
     const GPDF_Object * key = dictionary->as.dictionary.keys[i];
-    if (name_is(key, "Length") ||
+    if (name_is(key, "Length") || gpdf_dictionary_superseded(dictionary, i) ||
         (compressed &&
             (name_is(key, "Filter") || name_is(key, "DecodeParms")))) {
       continue;

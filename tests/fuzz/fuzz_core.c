@@ -766,6 +766,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     limits.max_revisions = 1;
     limits.max_xref_sections = 2;
     limits.max_object_stream_entries = 2;
+    limits.max_reread_bytes = 0;
   }
   if (flags & 0x10) {
     limits.max_file_bytes = 32;

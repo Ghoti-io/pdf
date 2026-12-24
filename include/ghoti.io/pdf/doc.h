@@ -137,7 +137,13 @@ GPDF_API bool gpdf_doc_is_encrypted(const GPDF_Doc * doc);
 /** One more than the largest object number with an entry. */
 GPDF_API uint32_t gpdf_doc_object_limit(const GPDF_Doc * doc);
 
-/** The entry for an object number; ::GPDF_ENTRY_FREE when there is none. */
+/**
+ * The entry for an object number; ::GPDF_ENTRY_FREE when there is none.
+ *
+ * This is what the file says, for looking into the file.  Changes made with
+ * edit.h do not show: gpdf_doc_resolve() gives an object as it now is, and
+ * gpdf_doc_object_limit() counts what was added.
+ */
 GPDF_API GPDF_Result gpdf_doc_entry(const GPDF_Doc * doc, uint32_t number,
     GPDF_Entry * out);
 

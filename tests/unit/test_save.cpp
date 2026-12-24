@@ -177,6 +177,35 @@ TEST(Save, KeepsTheGraphInEveryForm) {
   }
 }
 
+TEST(Save, OnlyTheLastOfARepeatedKeyIsWritten) {
+  const string source = file({"<</K (zeroth) /Type /Catalog /Pages 2 0 R /K (first)"
+                              " /K (last) /S 3 0 R>>",
+      PAGES, stream("data", "/F (one) /F null /N 1 /N 2 ")});
+  for (bool compress : {false, true}) {
+    Loaded l(source);
+    ASSERT_EQ(l.result, GPDF_OK);
+    const GPDF_SaveOptions options = with(GPDF_STRUCTURE_TABLE, compress);
+    const string out = saved(l, &options);
+    EXPECT_NE(out.find("<</Type /Catalog"), string::npos) << out;
+    EXPECT_NE(out.find("(last)"), string::npos) << out;
+    EXPECT_EQ(out.find("(first)"), string::npos) << out;
+    EXPECT_EQ(out.find("(one)"), string::npos) << out;
+    EXPECT_NE(out.find("/F null"), string::npos) << out;
+    EXPECT_NE(out.find("/N 2"), string::npos) << out;
+    EXPECT_EQ(out.find("/N 1"), string::npos) << out;
+  }
+  /* The dump of an object shows it as written. */
+  Loaded l(source);
+  const GPDF_Object * object = nullptr;
+  ASSERT_EQ(gpdf_doc_resolve(l.doc, {1, 0}, &object), GPDF_OK);
+  char * text = nullptr;
+  size_t length = 0;
+  ASSERT_EQ(gpdf_object_dump(nullptr, object, &text, &length), GPDF_OK);
+  EXPECT_NE(string(text, length).find("(first)"), string::npos);
+  gpdf_allocator_default()->free_fn(gpdf_allocator_default()->ctx, text);
+  kept(source, with(GPDF_STRUCTURE_AUTO, false), "repeated");
+}
+
 TEST(Save, NumbersWhatIsReachedAndWritesNothingElse) {
   Loaded l(everything());
   const GPDF_SaveOptions table = with(GPDF_STRUCTURE_TABLE);

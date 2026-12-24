@@ -192,6 +192,7 @@ static GPDF_Result emit_leaf(Emit emit, void * context,
 typedef struct Step {
   const GPDF_Object * object;
   size_t next; /* The part to write next. */
+  bool wrote;  /* A dictionary entry has been written. */
 } Step;
 
 typedef struct Walk {
@@ -229,6 +230,7 @@ static GPDF_Result enter(Walk * walk, Emit emit, void * context,
   }
   walk->steps[walk->depth].object = object;
   walk->steps[walk->depth].next = 0;
+  walk->steps[walk->depth].wrote = false;
   walk->depth++;
   if (object->type == GPDF_OBJECT_ARRAY) {
     EMIT_TEXT("[");
@@ -255,14 +257,19 @@ static GPDF_Result advance(Walk * walk, Emit emit, void * context,
       *part = holder->as.array.items[step->next++];
     }
   } else if (holder->type == GPDF_OBJECT_DICTIONARY) {
+    while (walk->reference && step->next < holder->as.dictionary.count &&
+        gpdf_dictionary_superseded(holder, step->next)) {
+      step->next++;
+    }
     if (step->next == holder->as.dictionary.count) {
       walk->depth--;
       EMIT_TEXT(">>");
     } else {
       GPDF_Result result;
-      if (step->next) {
+      if (step->wrote) {
         EMIT_TEXT(" ");
       }
+      step->wrote = true;
       result =
           emit_name(emit, context, holder->as.dictionary.keys[step->next]);
       if (result != GPDF_OK) {

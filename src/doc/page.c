@@ -241,9 +241,21 @@ static GPDF_Result walk_tree(GPDF_Doc * doc, gpdf_Features * f) {
   }
   if (gpdf_object_type(kids) != GPDF_OBJECT_ARRAY) {
     result = gpdf_doc_fault(doc, GPDF_DIAG_PAGE_TREE);
-    /* A page named where the tree belongs is the one page. */
+    /* A page named where the tree belongs is the one page, and so is one
+     * that `/Kids` names without an array around it. */
     if (result == GPDF_OK && is_type(root, "Page")) {
       result = add_node(doc, f, &node, true);
+    } else if (result == GPDF_OK &&
+        gpdf_object_type(kids) == GPDF_OBJECT_DICTIONARY &&
+        !is_type(kids, "Pages") && !gpdf_dictionary_find(kids, "Kids")) {
+      gpdf_PageNode kid = {{0, 0}, 0, 0, 1};
+      if (gpdf_object_reference(gpdf_dictionary_find(root, "Kids"),
+              &kid.ref) == GPDF_OK) {
+        result = add_node(doc, f, &node, false);
+        if (result == GPDF_OK) {
+          result = add_node(doc, f, &kid, true);
+        }
+      }
     }
     return result != GPDF_OK ? result : index_pages(doc, f);
   }

@@ -25,7 +25,10 @@
  * trailer for what was found.
  *
  * The last definition of a number counts, and an object inside an object
- * stream is defined where its stream is.
+ * stream is defined where its stream is.  A cross-reference section that can
+ * still be read, and comes after that definition, deletes it when it lists the
+ * number free at the next generation: that is what an update writes, and what
+ * the free entries of a hybrid file or a table of nonsense do not.
  */
 
 #include "doc.h"
@@ -41,6 +44,13 @@
 #define COST_PER_BYTE 4
 #define COST_FLOOR 65536
 
+/* A cross-reference section says that an object is gone. */
+typedef struct Deletion {
+  uint32_t number;
+  uint16_t generation; /* The one the number would be used with next. */
+  uint32_t order;      /* Where the section is, as for definitions. */
+} Deletion;
+
 typedef struct Scan {
   GPDF_Doc * doc;
   const uint8_t * data;
@@ -52,6 +62,10 @@ typedef struct Scan {
   size_t stream_count;
   size_t stream_capacity;
   size_t trailer_capacity;
+  Deletion * deletions;
+  size_t deletion_count;
+  size_t deletion_capacity;
+  uint64_t xref_decoded;
   uint64_t cost;
   uint32_t order;
 } Scan;
@@ -144,6 +158,185 @@ static bool number_before(
   return true;
 }
 
+static GPDF_Result deletion(
+    Scan * scan, uint64_t number, uint64_t generation, uint32_t order) {
+  const GPDF_Allocator * a = scan->doc->allocator;
+  Deletion * items;
+  /* Generation 65535 is for numbers never to be used, not for one deleted. */
+  if (!number || number > scan->doc->limits.max_objects || !generation ||
+      generation >= UINT16_MAX) {
+    return GPDF_OK;
+  }
+  /* A section may repeat itself; the file's size bounds how often. */
+  items = grown(a, scan->deletions, &scan->deletion_capacity,
+      scan->deletion_count, sizeof *items);
+  if (!items) {
+    return GPDF_ERR_OOM;
+  }
+  scan->deletions = items;
+  items[scan->deletion_count].number = (uint32_t)number;
+  items[scan->deletion_count].generation = (uint16_t)generation;
+  items[scan->deletion_count++].order = order;
+  return GPDF_OK;
+}
+
+/* `xref` at byte `at`: note what the table lists as free, as far as it reads. */
+static GPDF_Result keyword_xref(Scan * scan, size_t at, size_t * next) {
+  GPDF_Doc * doc = scan->doc;
+  const uint32_t order = scan->order++;
+  gpdf_Lexer lexer;
+  gpdf_Token token;
+  GPDF_Result result = GPDF_OK;
+  uint64_t number = 0;
+  uint64_t left = 0;
+  uint64_t first = 0;
+  unsigned held = 0; /* Integers read of an entry or a subsection's start. */
+
+  gpdf_lexer_init(&lexer, scan->data + at + 4, scan->length - at - 4,
+      doc->allocator, &doc->limits);
+  while (result == GPDF_OK) {
+    /* Only what a table is made of is read, so that no `xref` costs more than
+     * its own table: a string or a comment could run to the end of the file. */
+    size_t start = at + 4 + lexer.position;
+    GPDF_Result read;
+    while (start < scan->length && gpdf_is_space(scan->data[start])) {
+      start++;
+    }
+    if (start == scan->length ||
+        !((scan->data[start] >= '0' && scan->data[start] <= '9') ||
+            scan->data[start] == 'n' || scan->data[start] == 'f')) {
+      break;
+    }
+    read = gpdf_lex(&lexer, &token);
+    if (read == GPDF_ERR_OOM) {
+      result = read;
+    } else if (read != GPDF_OK) {
+      break;
+    } else if (token.type == GPDF_TOKEN_INTEGER && token.integer >= 0 &&
+        held < 2) {
+      if (!held++) {
+        first = (uint64_t)token.integer;
+      } else if (!left) {
+        number = first;
+        left = (uint64_t)token.integer;
+        held = 0;
+      } else {
+        first = (uint64_t)token.integer; /* The generation. */
+      }
+    } else if (held == 2 && left &&
+        (gpdf_token_is(&token, "n") || gpdf_token_is(&token, "f"))) {
+      if (gpdf_token_is(&token, "f")) {
+        result = deletion(scan, number, first, order);
+      }
+      number++;
+      left--;
+      held = 0;
+    } else {
+      break;
+    }
+    *next = at + 4 + lexer.position;
+  }
+  gpdf_lexer_clear(&lexer);
+  return result;
+}
+
+/* Note what a cross-reference stream lists as free. */
+static GPDF_Result freed_by_stream(
+    Scan * scan, const GPDF_Object * object, uint32_t order) {
+  GPDF_Doc * doc = scan->doc;
+  const GPDF_Object * dictionary = object->as.stream.dictionary;
+  const GPDF_Object * w = gpdf_dictionary_find(dictionary, "W");
+  const GPDF_Object * index = gpdf_dictionary_find(dictionary, "Index");
+  const GPDF_Object * size = gpdf_dictionary_find(dictionary, "Size");
+  GPDF_DecodeOptions options;
+  GPDF_Decoded decoded;
+  unsigned widths[3];
+  size_t width = 0;
+  size_t used = 0;
+  size_t pairs = 1;
+  GPDF_Result result;
+
+  if (gpdf_array_count(w) != 3) {
+    return GPDF_OK;
+  }
+  for (unsigned i = 0; i < 3; i++) {
+    const GPDF_Object * one = gpdf_array_get(w, i);
+    if (one->type != GPDF_OBJECT_INTEGER || one->as.integer < 0 ||
+        one->as.integer > 8) {
+      return GPDF_OK;
+    }
+    widths[i] = (unsigned)one->as.integer;
+    width += widths[i];
+  }
+  if (index && index->type == GPDF_OBJECT_ARRAY) {
+    pairs = gpdf_array_count(index) / 2;
+  }
+  memset(&options, 0, sizeof options);
+  options.allocator = doc->allocator;
+  options.limits = &doc->limits;
+  options.decoded_total = &scan->xref_decoded;
+  result = gpdf_stream_decode(object, &options, &decoded);
+  if (result != GPDF_OK) {
+    return result == GPDF_ERR_OOM ? result : GPDF_OK;
+  }
+  for (size_t pair = 0; result == GPDF_OK && width && pair < pairs; pair++) {
+    const GPDF_Object * a = index && index->type == GPDF_OBJECT_ARRAY
+        ? gpdf_array_get(index, pair * 2)
+        : NULL;
+    const GPDF_Object * b = a ? gpdf_array_get(index, pair * 2 + 1) : size;
+    uint64_t first;
+    uint64_t count;
+    if ((a && (a->type != GPDF_OBJECT_INTEGER || a->as.integer < 0)) || !b ||
+        b->type != GPDF_OBJECT_INTEGER || b->as.integer < 0) {
+      break;
+    }
+    first = a ? (uint64_t)a->as.integer : 0;
+    count = (uint64_t)b->as.integer;
+    for (uint64_t n = 0;
+         result == GPDF_OK && n < count && used + width <= decoded.length;
+         n++) {
+      uint64_t fields[3] = {widths[0] ? 0 : 1, 0, 0};
+      for (unsigned i = 0; i < 3; i++) {
+        for (unsigned k = 0; k < widths[i]; k++) {
+          fields[i] = fields[i] << 8 | decoded.data[used++];
+        }
+      }
+      if (!fields[0]) {
+        result = deletion(scan, first + n, fields[2], order);
+      }
+    }
+  }
+  gpdf_decoded_clear(&decoded, doc->allocator);
+  return result;
+}
+
+/* Take out what was deleted after its last definition. */
+static void apply_deletions(Scan * scan) {
+  for (size_t i = 0; i < scan->deletion_count; i++) {
+    const Deletion * gone = &scan->deletions[i];
+    size_t low = 0;
+    size_t high = scan->count;
+    while (low < high) {
+      size_t middle = low + (high - low) / 2;
+      if (scan->found[middle].number < gone->number) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (low < scan->count && scan->found[low].number == gone->number) {
+      gpdf_Slot * slot = &scan->found[low];
+      const unsigned generation =
+          slot->kind == GPDF_ENTRY_OFFSET ? slot->generation : 0;
+      if (slot->kind != GPDF_ENTRY_FREE && slot->order < gone->order &&
+          gone->generation == generation + 1) {
+        slot->kind = GPDF_ENTRY_FREE;
+        slot->generation = gone->generation;
+      }
+    }
+  }
+}
+
 /*
  * `obj` at byte `at`: record the definition, and set `*next` to where the scan
  * goes on.
@@ -212,6 +405,9 @@ static GPDF_Result object_at(Scan * scan, size_t at, size_t * next) {
             gpdf_dictionary_find(parsed.object, "Type");
         if (is_name(type, "XRef")) {
           result = trailer_at(scan, start);
+          if (result == GPDF_OK) {
+            result = freed_by_stream(scan, parsed.object, slot.order);
+          }
         } else if (is_name(type, "ObjStm")) {
           uint32_t * streams = grown(doc->allocator, scan->streams,
               &scan->stream_capacity, scan->stream_count, sizeof *streams);
@@ -276,6 +472,9 @@ static GPDF_Result read_all(Scan * scan) {
         !memcmp(data + at, "trailer", 7) &&
         (length - at == 7 || !gpdf_is_regular(data[at + 7]))) {
       result = keyword_trailer(scan, at, &next);
+    } else if (starts && length - at > 4 && !memcmp(data + at, "xref", 4) &&
+        gpdf_is_space(data[at + 4])) {
+      result = keyword_xref(scan, at, &next);
     }
     if (result != GPDF_OK) {
       return result;
@@ -468,6 +667,7 @@ GPDF_Result gpdf_doc_scan(GPDF_Doc * doc) {
     }
   }
   if (result == GPDF_OK) {
+    apply_deletions(&scan);
     doc->found = scan.found;
     doc->found_count = scan.count;
     doc->scanned = true;
@@ -477,6 +677,7 @@ GPDF_Result gpdf_doc_scan(GPDF_Doc * doc) {
   }
   doc->allocator->free_fn(doc->allocator->ctx, holders);
   doc->allocator->free_fn(doc->allocator->ctx, scan.streams);
+  doc->allocator->free_fn(doc->allocator->ctx, scan.deletions);
   gpdf_view_release(&view, doc->allocator);
   return result;
 }
@@ -494,9 +695,13 @@ static GPDF_Result gather(GPDF_Doc * doc, const GPDF_Object ** values) {
     GPDF_ParseOptions options;
     GPDF_Parsed parsed;
     uint64_t at = doc->trailers[i];
+    /* A trailer ends before the next begins, so all of them are read once. */
+    uint64_t end = i + 1 < doc->trailer_count && doc->trailers[i + 1] > at
+        ? doc->trailers[i + 1]
+        : doc->source->size;
     bool indirect;
     GPDF_Result result = gpdf_source_view(
-        doc->source, doc->allocator, at, doc->source->size - at, &view);
+        doc->source, doc->allocator, at, end - at, &view);
 
     if (result != GPDF_OK) {
       return result;
@@ -569,8 +774,20 @@ static GPDF_Result root_of(GPDF_Doc * doc, const GPDF_Object * root,
     return result;
   }
   if (result == GPDF_OK && object->type == GPDF_OBJECT_DICTIONARY) {
+    const GPDF_Object * type = gpdf_dictionary_find(object, "Type");
+    const GPDF_Object * pages = gpdf_dictionary_find(object, "Pages");
     *dictionary = true;
-    *catalog = is_name(gpdf_dictionary_find(object, "Type"), "Catalog");
+    *catalog = is_name(type, "Catalog");
+    /* One that says no type, and has the page tree, is one too. */
+    if (!type && pages && pages->type == GPDF_OBJECT_REFERENCE) {
+      result = gpdf_doc_resolve(doc, pages->as.ref, &pages);
+      if (result == GPDF_ERR_OOM || result == GPDF_ERR_IO ||
+          result == GPDF_ERR_LIMIT) {
+        return result;
+      }
+      *catalog = result == GPDF_OK && pages->type == GPDF_OBJECT_DICTIONARY &&
+          is_name(gpdf_dictionary_find(pages, "Type"), "Pages");
+    }
   }
   return GPDF_OK;
 }

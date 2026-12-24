@@ -250,16 +250,45 @@ TEST(Edit, OnlyWhatIsNamedCanBeChanged) {
       GPDF_ERR_UNSUPPORTED);
   EXPECT_EQ(gpdf_doc_add(encrypted.doc, make("1"), &ref),
       GPDF_ERR_UNSUPPORTED);
+}
 
-  /* Nor the stream that others are kept in. */
-  Loaded packed(streamed({CATALOG, PAGES}));
-  ASSERT_EQ(packed.result, GPDF_OK);
-  GPDF_Entry entry = {};
-  ASSERT_EQ(gpdf_doc_entry(packed.doc, 1, &entry), GPDF_OK);
-  ASSERT_EQ(entry.kind, GPDF_ENTRY_COMPRESSED);
-  EXPECT_EQ(gpdf_doc_set(packed.doc, {entry.stream, 0}, make("1")),
-      GPDF_ERR_INVALID);
-  EXPECT_EQ(gpdf_doc_delete(packed.doc, {entry.stream, 0}), GPDF_ERR_INVALID);
+TEST(Edit, AStreamThatKeepsObjectsChangesAndTheyStay) {
+  const char * catalog = nullptr;
+  const string source = streamed(
+      {"<</Type /Catalog /Pages 2 0 R /Extra 3 0 R /More 4 0 R>>", PAGES,
+          "(kept)", "(gone)"});
+  catalog = "<</Type /Catalog /Pages 2 0 R /Extra 3 0 R /More 4 0 R>>";
+  for (bool deleted : {false, true}) {
+    Loaded packed(source);
+    ASSERT_EQ(packed.result, GPDF_OK);
+    Make make;
+    GPDF_Entry entry = {};
+    ASSERT_EQ(gpdf_doc_entry(packed.doc, 3, &entry), GPDF_OK);
+    ASSERT_EQ(entry.kind, GPDF_ENTRY_COMPRESSED);
+    const GPDF_Ref holder = {entry.stream, 0};
+    /* One of them already changed keeps its change. */
+    const char * pages = "<</Type /Pages /Kids [] /Count 0 /Now 1>>";
+    ASSERT_EQ(gpdf_doc_set(packed.doc, {2, 0}, make(pages)), GPDF_OK);
+    /* One deleted stays deleted, and is not made an object that is null. */
+    ASSERT_EQ(gpdf_doc_delete(packed.doc, {4, 0}), GPDF_OK);
+    if (deleted) {
+      ASSERT_EQ(gpdf_doc_delete(packed.doc, holder), GPDF_OK);
+    }
+    else {
+      ASSERT_EQ(gpdf_doc_set(packed.doc, holder, make("(other)")), GPDF_OK);
+    }
+    const string out = appended(packed);
+    Loaded back(out, true);
+    ASSERT_EQ(back.result, GPDF_OK);
+    EXPECT_EQ(resolved(back, holder.number), deleted ? "null" : "(other)");
+    EXPECT_EQ(resolved(back, 1), dumped(make(catalog)));
+    EXPECT_EQ(resolved(back, 2), dumped(make(pages)));
+    EXPECT_EQ(resolved(back, 3), "(kept)");
+    ASSERT_EQ(gpdf_doc_entry(back.doc, 4, &entry), GPDF_OK);
+    EXPECT_EQ(entry.kind, GPDF_ENTRY_FREE);
+    ASSERT_EQ(gpdf_doc_entry(back.doc, 3, &entry), GPDF_OK);
+    EXPECT_EQ(entry.kind, GPDF_ENTRY_OFFSET);
+  }
 }
 
 TEST(Edit, NestingIsBounded) {

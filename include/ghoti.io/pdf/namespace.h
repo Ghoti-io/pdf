@@ -150,6 +150,7 @@
 #define gpdf_encode_png_predictor GHOTIIO_PDF(gpdf_encode_png_predictor)
 #define gpdf_predict_png GHOTIIO_PDF(gpdf_predict_png)
 #define gpdf_text_append GHOTIIO_PDF(gpdf_text_append)
+#define gpdf_dictionary_superseded GHOTIIO_PDF(gpdf_dictionary_superseded)
 #define gpdf_write_object GHOTIIO_PDF(gpdf_write_object)
 #define gpdf_Text GHOTIIO_PDF(gpdf_Text)
 #define gpdf_decoded_clear GHOTIIO_PDF(gpdf_decoded_clear)

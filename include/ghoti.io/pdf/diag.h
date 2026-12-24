@@ -137,6 +137,7 @@ typedef enum {
   GPDF_DIAG_SAVE_OBJECT_LOST,    ///< Unreadable, and written as null.
   GPDF_DIAG_SAVE_REPAIRED,       ///< Repaired, so nothing can be appended.
   GPDF_DIAG_COLLISION,           ///< An import refused for a shared name.
+  GPDF_DIAG_LIMIT_REREAD,        ///< `max_reread_bytes`.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

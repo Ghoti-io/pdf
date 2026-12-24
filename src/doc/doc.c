@@ -73,6 +73,12 @@ static bool may_be_cut(const GPDF_Diagnostic * failure, size_t length) {
   }
 }
 
+/* Whether what has been read for nothing is past what is allowed. */
+static bool reread_spent(const GPDF_Doc * doc) {
+  return doc->reread > doc->limits.max_reread_bytes &&
+      (doc->reread - doc->limits.max_reread_bytes) / 2 > doc->source->size;
+}
+
 GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
     uint64_t offset, GPDF_LengthResolver resolve, bool may_repair,
     GPDF_Parsed * out) {
@@ -101,13 +107,6 @@ GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
     options.diagnostics = found;
     options.resolve_length = resolve;
     options.resolve_context = doc;
-    /* A memory source gives everything at once. */
-    if (!view.at_end && !view.owned) {
-      gpdf_view_release(&view, doc->allocator);
-      want = doc->source->size;
-      gpdf_diagnostics_destroy(found);
-      continue;
-    }
     result = gpdf_parse_flagged(arena, view.data, view.length, &options,
         flags | (view.at_end ? 0 : GPDF_PARSE_PARTIAL), true, out);
     /* What stops within a few bytes of the window's end may have been cut; so
@@ -117,13 +116,19 @@ GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
              may_be_cut(&out->failure, view.length)) ||
             (result == GPDF_OK &&
                 (view.length - out->consumed < 16 || unclosed(found))))) {
+      doc->reread += view.length;
       gpdf_diagnostics_destroy(found);
       gpdf_view_release(&view, doc->allocator);
+      if (reread_spent(doc)) {
+        return gpdf_doc_refuse(
+            doc, GPDF_ERR_LIMIT, GPDF_DIAG_LIMIT_REREAD, offset);
+      }
       want *= 4;
       continue;
     }
     if (may_repair && !flags &&
         (result == GPDF_ERR_CORRUPT || result == GPDF_ERR_UNSUPPORTED)) {
+      doc->reread += view.length;
       gpdf_diagnostics_destroy(found);
       gpdf_view_release(&view, doc->allocator);
       flags = GPDF_PARSE_REPAIR;
@@ -135,6 +140,7 @@ GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
       gpdf_diagnostics_add(doc->diagnostics, one->code, offset + one->offset);
     }
     if (result != GPDF_OK && result != GPDF_ERR_OOM) {
+      doc->reread += view.length;
       doc->failure.code = out->failure.code;
       doc->failure.offset = offset + out->failure.offset;
     }
@@ -458,7 +464,7 @@ static GPDF_Result relocate(GPDF_Doc * doc, const gpdf_Slot * slot,
   found = low < doc->found_count && doc->found[low].number == ref.number
       ? &doc->found[low]
       : NULL;
-  if (!found ||
+  if (!found || found->kind == GPDF_ENTRY_FREE ||
       ref.generation !=
           (found->kind == GPDF_ENTRY_OFFSET ? found->generation : 0)) {
     gpdf_diagnostics_add(
@@ -651,6 +657,7 @@ GPDF_Result gpdf_doc_trim(GPDF_Doc * doc) {
   forget(doc);
   doc->cache = fresh;
   doc->decoded_total = 0;
+  doc->reread = 0;
   return GPDF_OK;
 }
 

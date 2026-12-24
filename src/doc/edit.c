@@ -49,7 +49,7 @@ static GPDF_Result ready(GPDF_Doc * doc) {
   return doc->edits ? GPDF_OK : gpdf_arena_create(doc->allocator, &doc->edits);
 }
 
-/* Note which slots hold other objects: those stay as the file has them. */
+/* Note which slots hold other objects: see detach(). */
 static void mark_holders(GPDF_Doc * doc) {
   if (doc->holders_marked) {
     return;
@@ -74,8 +74,45 @@ static GPDF_Result target(GPDF_Doc * doc, GPDF_Ref ref, size_t * out) {
   }
   mark_holders(doc);
   *out = gpdf_doc_named(doc, ref);
-  return *out == doc->slot_count || doc->slots[*out].holds ? GPDF_ERR_INVALID
-                                                          : GPDF_OK;
+  return *out == doc->slot_count ? GPDF_ERR_INVALID : GPDF_OK;
+}
+
+/*
+ * An object stream may be changed like any other object.  The objects the file
+ * keeps in it are read from it, so they are first made changes themselves,
+ * each as it is, and no longer depend on it.
+ */
+static GPDF_Result detach(GPDF_Doc * doc, size_t at) {
+  const uint32_t holder = doc->slots[at].number;
+  GPDF_Result result = GPDF_OK;
+
+  if (!doc->slots[at].holds) {
+    return GPDF_OK;
+  }
+  for (size_t i = 0; result == GPDF_OK && i < doc->slot_count; i++) {
+    const GPDF_Object * object = NULL;
+    const GPDF_Object * copy = NULL;
+    GPDF_Ref member = {doc->slots[i].number, 0};
+
+    if (doc->slots[i].kind != GPDF_ENTRY_COMPRESSED ||
+        doc->slots[i].where != holder || doc->slots[i].edited) {
+      continue;
+    }
+    result = gpdf_doc_resolve(doc, member, &object);
+    if (result == GPDF_OK) {
+      result = gpdf_object_copy(
+          doc->edits, object, doc->limits.max_nesting, &copy);
+    }
+    if (result == GPDF_OK) {
+      doc->slots[i].edit = copy;
+      doc->slots[i].edited = GPDF_EDIT_SET;
+      changed(doc);
+    }
+  }
+  if (result == GPDF_OK) {
+    doc->slots[at].holds = 0;
+  }
+  return result;
 }
 
 GPDF_Result gpdf_doc_set(
@@ -91,6 +128,9 @@ GPDF_Result gpdf_doc_set(
   if (result == GPDF_OK) {
     result = gpdf_object_copy(
         doc->edits, object, doc->limits.max_nesting, &copy);
+  }
+  if (result == GPDF_OK) {
+    result = detach(doc, at);
   }
   if (result == GPDF_OK) {
     doc->slots[at].edit = copy;
@@ -163,6 +203,9 @@ GPDF_Result gpdf_doc_delete(GPDF_Doc * doc, GPDF_Ref ref) {
     return GPDF_ERR_INVALID;
   }
   result = target(doc, ref, &at);
+  if (result == GPDF_OK) {
+    result = detach(doc, at);
+  }
   if (result == GPDF_OK) {
     doc->slots[at].edit = doc->null;
     doc->slots[at].edited = GPDF_EDIT_DELETED;

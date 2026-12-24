@@ -426,20 +426,12 @@ const GPDF_Object * gpdf_dictionary_value(const GPDF_Object * dictionary,
   return dictionary->as.dictionary.values[index];
 }
 
-const GPDF_Object * gpdf_dictionary_find_bytes(const GPDF_Object * dictionary,
-    const void * key, size_t length) {
-  const gpdf_KeyIndex * order;
-  const GPDF_Object * value;
+/* The last entry of a dictionary with a key, or its count for none. */
+static size_t last_with(
+    const GPDF_Object * dictionary, const void * key, size_t length) {
+  const gpdf_KeyIndex * order = dictionary->as.dictionary.order;
   size_t low = 0;
-  size_t high;
-  if (is(dictionary, GPDF_OBJECT_STREAM)) {
-    dictionary = dictionary->as.stream.dictionary;
-  }
-  if (!is(dictionary, GPDF_OBJECT_DICTIONARY) || (!key && length)) {
-    return NULL;
-  }
-  order = dictionary->as.dictionary.order;
-  high = dictionary->as.dictionary.count;
+  size_t high = dictionary->as.dictionary.count;
   /* The first entry above the key: the one before it is the last with it. */
   while (low < high) {
     size_t mid = low + (high - low) / 2;
@@ -453,9 +445,32 @@ const GPDF_Object * gpdf_dictionary_find_bytes(const GPDF_Object * dictionary,
   if (!low ||
       gpdf_bytes_compare(
           order[low - 1].bytes, order[low - 1].length, key, length)) {
+    return dictionary->as.dictionary.count;
+  }
+  return order[low - 1].index;
+}
+
+bool gpdf_dictionary_superseded(
+    const GPDF_Object * dictionary, size_t index) {
+  const GPDF_Object * key = dictionary->as.dictionary.keys[index];
+  return last_with(dictionary, key->as.text.bytes, key->as.text.length) != index;
+}
+
+const GPDF_Object * gpdf_dictionary_find_bytes(const GPDF_Object * dictionary,
+    const void * key, size_t length) {
+  const GPDF_Object * value;
+  size_t at;
+  if (is(dictionary, GPDF_OBJECT_STREAM)) {
+    dictionary = dictionary->as.stream.dictionary;
+  }
+  if (!is(dictionary, GPDF_OBJECT_DICTIONARY) || (!key && length)) {
     return NULL;
   }
-  value = dictionary->as.dictionary.values[order[low - 1].index];
+  at = last_with(dictionary, key, length);
+  if (at == dictionary->as.dictionary.count) {
+    return NULL;
+  }
+  value = dictionary->as.dictionary.values[at];
   return value->type == GPDF_OBJECT_NULL ? NULL : value;
 }
 

@@ -400,6 +400,25 @@ TEST(Pages, APageWhereTheTreeBelongs) {
   EXPECT_EQ(gpdf_doc_page_count(strict.doc, &count), GPDF_ERR_CORRUPT);
 }
 
+TEST(Pages, OnePageNamedWithoutAnArray) {
+  const string content = file({CATALOG,
+      "<</Type /Pages /Kids 3 0 R /MediaBox [0 0 5 6]>>", "<</Parent 2 0 R>>"});
+  Loaded l(content);
+  ASSERT_EQ(l.pages(), 1u);
+  EXPECT_EQ(l.page(0).ref.number, 3u);
+  rect(l.page(0).media, 0, 0, 5, 6);
+  EXPECT_TRUE(l.reported(GPDF_DIAG_PAGE_TREE));
+  Loaded strict(content, true);
+  size_t count = 0;
+  EXPECT_EQ(gpdf_doc_page_count(strict.doc, &count), GPDF_ERR_CORRUPT);
+  /* Not a node, and not something written where it stands. */
+  for (const char * kids : {"<</Type /Pages /Kids 3 0 R>>",
+           "<</Type /Pages /Kids << /A 1 >>>>"}) {
+    Loaded none(file({CATALOG, kids, "<</Type /Pages>>"}));
+    EXPECT_EQ(none.pages(), 0u) << kids;
+  }
+}
+
 TEST(Pages, ARootThatIsNoCatalogIsLookedPast) {
   const string content =
       file({"<</Producer (x)>>", "<</Type /Catalog /Pages 3 0 R>>",

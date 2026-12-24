@@ -56,8 +56,11 @@ extern "C" {
 /**
  * Replace the object a reference names.
  *
- * @return ::GPDF_OK; ::GPDF_ERR_INVALID for a reference that names nothing, or
- *   names an object stream the file's other objects are kept in;
+ * An object stream other objects are kept in may be replaced like any other:
+ * those objects are first copied into the change set, so they stay.
+ *
+ * @return ::GPDF_OK; ::GPDF_ERR_INVALID for a reference that names nothing;
+ *   an error of gpdf_doc_resolve() when such an object cannot be read;
  *   ::GPDF_ERR_UNSUPPORTED for an encrypted document; ::GPDF_ERR_LIMIT for an
  *   object nested past `max_nesting`; ::GPDF_ERR_OOM.
  */

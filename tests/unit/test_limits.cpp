@@ -58,6 +58,7 @@ TEST(Limits, EveryDefaultIsSet) {
   EXPECT_GT(limits.max_object_stream_entries, 0u);
   EXPECT_GT(limits.max_pages, 0u);
   EXPECT_GT(limits.max_repair_scan_bytes, 0u);
+  EXPECT_GT(limits.max_reread_bytes, 0u);
   EXPECT_GT(limits.max_cache_bytes, 0u);
   EXPECT_GT(limits.max_signature_bytes, 0u);
   EXPECT_GT(limits.max_certificates, 0u);

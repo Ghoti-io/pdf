@@ -693,6 +693,7 @@ struct Reader {
   size_t most = 7;
   long calls = 0;
   long fail_at = -1;
+  uint64_t given = 0;
   static GPDF_Result read(void * context, uint64_t offset, void * buffer,
       size_t size, size_t * got) {
     Reader * r = static_cast<Reader *>(context);
@@ -703,6 +704,7 @@ struct Reader {
         std::min(size, r->most), r->bytes.size() - offset));
     memcpy(buffer, r->bytes.data() + offset, n);
     *got = n;
+    r->given += n;
     return GPDF_OK;
   }
 };
@@ -1138,6 +1140,62 @@ TEST(Repair, AChainOfFailingStreamsIsNotReadOverAndOver) {
   gpdf_source_destroy(source);
 }
 
+TEST(Source, WhatIsReadForNothingIsBoundedOverAllObjects) {
+  /* Every one of them runs on to the end of the file. */
+  Builder b;
+  b.object(1, CATALOG);
+  b.object(2, PAGES);
+  std::vector<unsigned> numbers = {0, 1, 2};
+  for (unsigned n = 3; n < 43; n++) {
+    b.object(n, "(");
+    numbers.push_back(n);
+  }
+  b.object(43, "(" + string(200000, 'x') + ")");
+  numbers.push_back(43);
+  b.table(numbers, "/Size 44 /Root 1 0 R");
+
+  GPDF_Limits limits;
+  gpdf_limits_default(&limits);
+  limits.max_reread_bytes = 0;
+  GPDF_LoadOptions options = {};
+  options.limits = &limits;
+  options.strict = true;
+  for (bool memory : {false, true}) {
+    Reader reader{b.out, b.out.size()};
+    reader.most = b.out.size();
+    GPDF_Source * source = nullptr;
+    GPDF_Doc * doc = nullptr;
+    ASSERT_EQ(memory ? gpdf_source_create_memory(nullptr, reader.bytes.data(),
+                           reader.bytes.size(), &source)
+                     : gpdf_source_create_callbacks(nullptr, Reader::read,
+                           &reader, reader.bytes.size(), &source),
+        GPDF_OK);
+    ASSERT_EQ(gpdf_doc_load(nullptr, source, &options, &doc), GPDF_OK);
+    const GPDF_Object * object = nullptr;
+    reader.given = 0;
+    size_t corrupt = 0;
+    size_t refused = 0;
+    for (uint32_t n = 3; n < 43; n++) {
+      GPDF_Result result = gpdf_doc_resolve(doc, {n, 0}, &object);
+      corrupt += result == GPDF_ERR_CORRUPT;
+      refused += result == GPDF_ERR_LIMIT;
+      EXPECT_TRUE(result == GPDF_ERR_CORRUPT || result == GPDF_ERR_LIMIT);
+    }
+    EXPECT_GE(corrupt, 1u);
+    EXPECT_GE(refused, 30u);
+    EXPECT_LT(reader.given, 5 * reader.bytes.size());
+    /* What the first few kilobytes hold is still read, and what is larger
+     * is not. */
+    EXPECT_EQ(gpdf_doc_resolve(doc, {1, 0}, &object), GPDF_OK);
+    EXPECT_EQ(gpdf_doc_resolve(doc, {43, 0}, &object), GPDF_ERR_LIMIT);
+    /* A trim counts from zero again. */
+    ASSERT_EQ(gpdf_doc_trim(doc), GPDF_OK);
+    EXPECT_EQ(gpdf_doc_resolve(doc, {43, 0}, &object), GPDF_OK);
+    gpdf_doc_free(doc);
+    gpdf_source_destroy(source);
+  }
+}
+
 TEST(Source, CallbacksGiveWhatMemoryGives) {
   for (const string & file : {large(), modern(true).out, minimal().out}) {
     GPDF_Source * memory = nullptr;
@@ -1158,6 +1216,15 @@ TEST(Source, CallbacksGiveWhatMemoryGives) {
     gpdf_source_destroy(memory);
     gpdf_source_destroy(callbacks);
   }
+}
+
+TEST(Source, AWindowDoesNotCutWhatItHolds) {
+  /* Both read through windows, so agreeing would not be enough. */
+  Loaded l(large());
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_NE(l.show(40).find("stream\nabc\nendstream"), string::npos);
+  EXPECT_EQ(l.show(39), "(" + string(4096 - 20 - 39, 'w') + ")");
+  EXPECT_EQ(l.show(3), "(" + string(9000, 'y') + ")");
 }
 
 TEST(Source, AFailureTheWindowDidNotCauseIsNotReadAgain) {
@@ -1343,4 +1410,66 @@ TEST(AllocationFailure, EveryOneIsReportedAndNothingLeaks) {
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
+}
+
+/* ---- Repair and deleted objects ---------------------------------------- */
+
+/* three(), then an update that lists object 3 free at a generation. */
+string updated(unsigned generation) {
+  Builder b = three();
+  const size_t at = b.out.size();
+  b.out += "xref\n0 1\n" + Builder::entry(3, 65535, 'f') + "3 1\n" +
+      Builder::entry(0, generation, 'f') + "trailer\n<</Size 4 /Root 1 0 R>>\n";
+  b.startxref(at);
+  return b.out;
+}
+
+TEST(Repair, WhatAnUpdateDeletedStaysDeleted) {
+  for (unsigned generation : {0u, 1u, 2u, 65535u}) {
+    Repaired damaged(replaced(replaced(updated(generation), "startxref",
+                                  "startxrex"),
+        "startxref", "startxrex"));
+    ASSERT_EQ(damaged.result, GPDF_OK) << generation;
+    EXPECT_EQ(damaged.show(3), generation == 1 ? "null" : "(third)")
+        << generation;
+    EXPECT_EQ(gpdf_doc_object_limit(damaged.doc), 4u);
+  }
+}
+
+TEST(Repair, ADefinitionAfterTheDeletionStands) {
+  Builder b;
+  b.out = updated(1);
+  b.object(3, "(again)");
+  Repaired l(replaced(replaced(b.out, "startxref", "startxrex"), "startxref",
+      "startxrex"));
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_EQ(l.show(3), "(again)");
+}
+
+TEST(Repair, ADeletionInACrossReferenceStream) {
+  Builder b = three();
+  const string rows = row(0, 0, 65535) + row(0, 0, 1);
+  b.stream(4, "/Type /XRef /W [1 4 2] /Index [0 1 3 1] /Size 5 /Root 1 0 R",
+      rows);
+  Repaired l(replaced(b.out, "startxref", "startxrex"));
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_EQ(l.show(3), "null");
+  EXPECT_NE(l.show(1).find("/Catalog"), string::npos);
+}
+
+TEST(Repair, ACatalogThatSaysNoTypeIsKnownByItsPageTree) {
+  Builder b;
+  b.object(1, "<</Pages 2 0 R>>");
+  b.object(2, PAGES);
+  /* Neither is one: a type of its own, and no page tree behind it. */
+  b.object(3, "<</Type /Other /Pages 2 0 R>>");
+  b.object(4, "<</Pages 3 0 R>>");
+  Repaired l(b.out);
+  ASSERT_EQ(l.result, GPDF_OK);
+  const GPDF_Object * root =
+      gpdf_dictionary_find(gpdf_doc_trailer(l.doc), "Root");
+  ASSERT_NE(root, nullptr);
+  GPDF_Ref ref = {};
+  ASSERT_EQ(gpdf_object_reference(root, &ref), GPDF_OK);
+  EXPECT_EQ(ref.number, 1u);
 }

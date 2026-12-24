@@ -1251,10 +1251,19 @@
   ]
  },
  {
-  "id": "edit-holder-allowed",
+  "id": "edit-holder-forgets-its-objects",
   "file": "doc/edit.c",
-  "find": "doc->slots[*out].holds ? GPDF_ERR_INVALID",
-  "replace": "false ? GPDF_ERR_INVALID",
+  "find": "      doc->slots[i].edited = GPDF_EDIT_SET;",
+  "replace": "      doc->slots[i].edited = 0;",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-holder-overwrites-a-change",
+  "file": "doc/edit.c",
+  "find": "        doc->slots[i].where != holder || doc->slots[i].edited) {",
+  "replace": "        doc->slots[i].where != holder) {",
   "tests": [
    "testEdit"
   ]
@@ -1644,6 +1653,114 @@
   "replace": "    if (entry->value[i] && !entry->own[i]) {\n      keys[count] = gpdf_inheritable[i];\n      values[count++] = NULL;",
   "tests": [
    "testAssemble"
+  ]
+ },
+ {
+  "id": "repair-deletions-ignored",
+  "file": "doc/repair.c",
+  "find": "    apply_deletions(&scan);",
+  "replace": "    (void)apply_deletions;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-deletion-at-any-generation",
+  "file": "doc/repair.c",
+  "find": "          gone->generation == generation + 1) {",
+  "replace": "          gone->generation != generation + 100) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-deletion-over-a-later-definition",
+  "file": "doc/repair.c",
+  "find": "slot->order < gone->order &&",
+  "replace": "slot->order != gone->order &&",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-xref-stream-frees-nothing",
+  "file": "doc/repair.c",
+  "find": "      if (!fields[0]) {",
+  "replace": "      if (fields[0] == 9) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "reread-unbounded",
+  "file": "doc/doc.c",
+  "find": "  return doc->reread > doc->limits.max_reread_bytes &&",
+  "replace": "  return false && doc->reread > doc->limits.max_reread_bytes &&",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "reread-failures-not-counted",
+  "file": "doc/doc.c",
+  "find": "      doc->reread += view.length;\n      doc->failure.code",
+  "replace": "      doc->failure.code",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-catalog-needs-its-type",
+  "file": "doc/repair.c",
+  "find": "    if (!type && pages &&",
+  "replace": "    if (!type && !pages &&",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-catalog-of-any-type",
+  "file": "doc/repair.c",
+  "find": "    if (!type && pages &&",
+  "replace": "    if (pages &&",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "pages-lone-kid-dropped",
+  "file": "doc/page.c",
+  "find": "          result = add_node(doc, f, &kid, true);",
+  "replace": "          result = GPDF_OK;",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "pages-lone-kid-may-be-a-node",
+  "file": "doc/page.c",
+  "find": "        !is_type(kids, \"Pages\") && !gpdf_dictionary_find(kids, \"Kids\")) {",
+  "replace": "        !gpdf_dictionary_find(kids, \"Kids\")) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "save-writes-repeated-keys",
+  "file": "object/dump.c",
+  "find": "    while (walk->reference && step->next < holder->as.dictionary.count &&",
+  "replace": "    while (!walk->reference && step->next < holder->as.dictionary.count &&",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-writes-repeated-stream-keys",
+  "file": "doc/save.c",
+  "find": "    if (name_is(key, \"Length\") || gpdf_dictionary_superseded(dictionary, i) ||",
+  "replace": "    if (name_is(key, \"Length\") ||",
+  "tests": [
+   "testSave"
   ]
  }
 ]

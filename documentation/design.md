@@ -67,7 +67,8 @@ is handed over still encoded.
 - **A repeated key takes its last value.** ISO 32000-1 (7.3.7) forbids the
   repeat and does not say which counts. Probed on a page with two `/MediaBox`
   entries, qpdf, MuPDF, Poppler, PDFium and pdf.js took the last and Ghostscript
-  the first, in the versions under [Oracles](#oracles). The repeat is reported.
+  the first, in the versions under [Oracles](#oracles). The repeat is reported,
+  and a saved file has only the last.
 - **Objects live in an arena**, are immutable and are freed together.
 - **Nothing recurses over a file's nesting.** The parser and the writer keep
   their own stacks, so the limit bounds depth, not the C stack.
@@ -119,8 +120,10 @@ specification says.
   found nothing. Either way the answer depends on the file alone, never on the
   order objects are asked for.
 - **The last definition wins**, and an object in an object stream is defined
-  where its stream is. A scan cannot know what an update deleted, so a deleted
-  object can come back.
+  where its stream is. It is deleted when a cross-reference section that can
+  still be read, further on, lists its number free at the next generation,
+  which is what an update writes. Where no section says so, because it was
+  lost or was written at another generation, a deleted object comes back.
 - **The scan steps over stream data it can delimit**, so that a PDF stored
   inside a PDF does not replace the outer file's objects.
 - **The trailer is made from the ones found**, a later one winning; where none
@@ -136,23 +139,34 @@ specification says.
 - **Lenient parsing** reads an empty object and an unknown word as null, skips
   a key that is not a name and a delimiter that closes nothing, drops a key
   with no value, and splits a number run into `endobj`.
-- **Entries at or above `/Size` are kept**, as qpdf and pdf.js keep them: files
-  understate it, and what it would hide is in use.
+- **Entries at or above `/Size` are kept**, as pdf.js keeps them: files
+  understate it, and what it would hide is in use. qpdf 12 reads them as null,
+  which in one sample file takes away two layers.
+- **A catalog that says no `/Type`** is taken for one where its `/Pages` leads
+  to a page tree and nothing else gives a catalog.
 - **A file with no header** is a PDF if repair finds a catalog in it.
 - **Work is bounded.** The scan is held to `max_repair_scan_bytes`, a file
   whose failing objects would cost several times its size to read is refused,
   and an object that could not be repaired is not tried again.
+- **Reading objects is bounded across them.** Each read that gives nothing, one
+  too small to hold its object or one that does not parse, is counted. Past
+  `max_reread_bytes` and twice the file's size, an object is read only where
+  the first few kilobytes hold it, until `gpdf_doc_trim()`.
 
 `make check-faults` damages every sample file that loads strictly, one way at a
 time, and compares each object with the original's. All come back from junk
 before the header, a lost header, a missing or wrong `startxref`, a garbled
 cross-reference section, shifted offsets and wrong table entries. Nearly all
 come back from a lost tail or missing `endobj`. A wrong `/Length` costs the
-cases above, about one file in twenty.
+cases above, about one file in twenty. The six files that lose an object with
+their tail are not damaged by it: cut there, each is a whole earlier revision
+that lists the object free, and qpdf reads null too.
 
 Where qpdf and this library both read a damaged file, they mostly agree; where
 they differ, it is on guesses (qpdf keeps the end of line before `endstream`
-as data, and reads `59endobj` as a string).
+as data, and reads `59endobj` as a string), on `/Size` above, and in one hybrid
+file whose last `startxref` is wrong, where qpdf's recovery leaves out the
+objects in object streams and with them the structure tree.
 
 ## Pages and what is built on them
 
@@ -163,7 +177,8 @@ as data, and reads `59endobj` as a string).
   page listed twice is two pages.
 - **What cannot be read is passed over** and reported; `strict` refuses a cycle
   or a kid that is no page. A catalog that names a page where the tree belongs
-  has one page, and a `/Root` that leads to a dictionary that is no catalog is
+  has one page, as has a root whose `/Kids` is one reference to a page with no
+  array around it; a `/Root` that leads to a dictionary that is no catalog is
   repaired.
 - **Boxes** are cut to the media box, and a box that cannot be used takes its
   default. A page with no usable media box is US Letter.
@@ -184,10 +199,18 @@ as data, and reads `59endobj` as a string).
 
 `make pages` and `make pages-check` compare all of this with PDFium and pdf.js
 over the sample files. Of the 3,806 to 3,813 files compared on each point, the
-answers differ from both readers in none but these: four page counts (a tree
-with a cycle, where both believe `/Count`; three files with no page to be
-found, which both count as one) and one layer, `ON` through `/AS`, which pdf.js
-does not apply. PDFium tells no layer states, so layers rest on pdf.js.
+answers differ from both readers in none but these: three page counts (a tree
+with a cycle, where both believe `/Count` though only one page object exists; a
+catalog with no page tree, and a page whose generation is past 65535, which
+both count as one page) and one layer, `ON` through `/AS`, which pdf.js does
+not apply. PDFium tells no layer states, so layers rest on pdf.js.
+
+Where the two readers differ from each other, the answer here is one of theirs,
+and each case is one of these: an empty crop box takes its default, which
+PDFium does not do; a control character in a title is kept, where PDFium gives
+a space; an outline item with no `/Dest` or `/A`, or a destination that is no
+page of this document, has no page, where one reader or the other gives the
+first; and a page one of them cannot read still has its values here.
 
 ## Changing a document
 
@@ -196,7 +219,9 @@ the object's number, and everything that resolves references sees it; reading
 the file itself (object streams, an indirect `/Length`) does not. A new object
 takes the number after the highest in use. Objects given are copied, so the
 document depends on nothing of the caller's. A stream that holds other objects
-cannot be changed, since an appended file would still point into it.
+may be changed like any other: those objects are first copied into the changes,
+so that none depends on it. `gpdf_doc_entry()` goes on saying what the file
+says.
 
 ## Appending a change
 
@@ -241,7 +266,11 @@ rewritten.
 `make rewrite-check` shows them to qpdf, PDFium and pdf.js. Of 3,841 files,
 3,794 are rewritten, 29 are refused as encrypted and 13 as signed, and 5 do not
 load. All 3,794 keep their object graph. Every one of the 3,146 that qpdf checks
-clean is still clean; of the other 648, 624 are clean after. PDFium and pdf.js
+clean is still clean; of the other 648, 627 are clean after. What qpdf still
+faults in the other 21 is content, which a rewrite keeps as it is: stream data
+that does not decode, strings in a content stream that are not hexadecimal, a
+page tree that loops, has no `/Kids` array or has no page to it, a catalog with
+no `/Type`, and a page with no `/MediaBox`. PDFium and pdf.js
 read the same pages, boxes, labels, outlines, destinations and layers, but for
 the three files listed in `tools/rewrite/expected.txt`.
 

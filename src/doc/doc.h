@@ -87,6 +87,7 @@ struct GPDF_Doc {
   gpdf_ObjectStream * streams;
   uint64_t stream_bytes; /* Held by `streams`. */
   uint64_t decoded_total;
+  uint64_t reread; /* Bytes parsed and thrown away; see max_reread_bytes. */
   const GPDF_Object * trailer;
   const GPDF_Object * null;
   bool encrypted;

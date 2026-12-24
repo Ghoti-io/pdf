@@ -72,12 +72,17 @@ struct GPDF_Object {
 typedef GPDF_Result (*gpdf_Emit)(void * context, const void * bytes,
     size_t length);
 
+/** Whether a later entry of the dictionary has this entry's key. */
+bool gpdf_dictionary_superseded(
+    const GPDF_Object * dictionary, size_t index);
+
 /** Write what stands where a reference does. */
 typedef GPDF_Result (*gpdf_EmitReference)(void * context, GPDF_Ref ref);
 
 /**
- * The canonical text of an object.  With `reference`, references are its to
- * write, and a string of mostly unprintable bytes is written in hexadecimal.
+ * The canonical text of an object.  With `reference`, the text is for a file:
+ * only the last entry of a repeated key is written (7.3.7 allows one),
+ * references are its to write, and a string of mostly unprintable bytes is written in hexadecimal.
  */
 GPDF_Result gpdf_write_object(const GPDF_Allocator * allocator,
     const GPDF_Object * object, gpdf_Emit emit, gpdf_EmitReference reference,

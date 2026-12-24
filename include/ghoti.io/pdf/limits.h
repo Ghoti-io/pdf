@@ -84,6 +84,14 @@ typedef struct GPDF_Limits {
    * the objects that fail to parse cost several times the file's size.
    */
   uint64_t max_repair_scan_bytes;
+  /**
+   * The bytes that parsing objects may read and then throw away, on top of
+   * twice the file's size: a read too small to hold its object, or an object
+   * that does not parse.  gpdf_doc_trim() counts from zero again.  Past it an
+   * object is still read where the first few kilobytes hold it, and is
+   * ::GPDF_ERR_LIMIT where they do not.
+   */
+  uint64_t max_reread_bytes;
   /** Most bytes of parsed objects kept for reuse. */
   uint64_t max_cache_bytes;
   /** Largest signature value (CMS or certificate) read. */

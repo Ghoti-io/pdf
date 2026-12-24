@@ -104,12 +104,32 @@ static inline bool gpdf_same_null(const GPDF_Object * object) {
   return !object || gpdf_object_type(object) == GPDF_OBJECT_NULL;
 }
 
+/* Whether a later entry has this one's key: a file is written without it. */
+static inline bool gpdf_same_repeated(
+    const GPDF_Object * dictionary, size_t i) {
+  const uint8_t * one = NULL;
+  size_t one_length = 0;
+  size_t j;
+  gpdf_object_name(gpdf_dictionary_key(dictionary, i), &one, &one_length);
+  for (j = i + 1; j < gpdf_dictionary_count(dictionary); j++) {
+    const uint8_t * other = NULL;
+    size_t other_length = 0;
+    gpdf_object_name(
+        gpdf_dictionary_key(dictionary, j), &other, &other_length);
+    if (one_length == other_length && !memcmp(one, other, one_length)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /* The next entry of a stream's dictionary that is compared. */
 static inline size_t gpdf_same_entry(
     const GPDF_Object * dictionary, size_t i, bool stream, bool recoded) {
   for (; i < gpdf_dictionary_count(dictionary); i++) {
     const GPDF_Object * key = gpdf_dictionary_key(dictionary, i);
-    if (!(stream && gpdf_same_name(key, "Length")) &&
+    if (!gpdf_same_repeated(dictionary, i) &&
+        !(stream && gpdf_same_name(key, "Length")) &&
         !(recoded &&
             (gpdf_same_name(key, "Filter") ||
                 gpdf_same_name(key, "DecodeParms")))) {
