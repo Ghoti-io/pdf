@@ -79,7 +79,10 @@ typedef struct GPDF_Limits {
   uint32_t max_object_stream_entries;
   /** Most pages in one document. */
   uint32_t max_pages;
-  /** Most bytes scanned to rebuild a damaged file. */
+  /**
+   * Largest damaged file scanned for its objects.  A scan also gives up where
+   * the objects that fail to parse cost several times the file's size.
+   */
   uint64_t max_repair_scan_bytes;
   /** Most bytes of parsed objects kept for reuse. */
   uint64_t max_cache_bytes;

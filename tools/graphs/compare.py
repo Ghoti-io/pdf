@@ -7,13 +7,14 @@
 """Hold every object dump.c wrote against what qpdf reads from the same file.
 
 A file is intact when qpdf reads it without a warning.  Every intact file must
-have loaded, and every object must be equal.  Two differences are expected and
+have loaded without repairing anything, and every object must be equal.  Two differences are expected and
 counted: qpdf leaves out a dictionary key whose value refers to null or to
 nothing, which the comparison does too; and it lists a cross-reference stream
 that has no entry for itself, which by 7.5.8.3 it should have.
 
-A file that is not intact is only counted.  Run it where qpdf is, from the
-library's directory:  compare.py [--self-test] DUMP-DIRECTORY
+A file that is not intact is counted, by how far the two readers agree on it;
+nothing there fails the run, since each repairs by guessing.  Run it where qpdf is, from the
+library's directory:  compare.py [--self-test] [--damaged] DUMP-DIRECTORY
 """
 import base64, concurrent.futures, json, os, pathlib, re, subprocess, sys, tempfile
 PDFDOC = dict(zip(range(0x18,0x20),'\u02d8\u02c7\u02c6\u02d9\u02dd\u02db\u02da\u02dc'))
@@ -60,6 +61,9 @@ def same(o,q):
             if w: return '/%s: %s'%(k.decode('latin-1'),w)
         return None
     return 'unknown'
+def alike(ours,theirs,intact):
+    """Data equal; or, with a guessed end, theirs keeping the end of line."""
+    return ours==theirs or not intact and theirs in (ours+b'\n',ours+b'\r\n',ours+b'\r')
 def one(path):
     lines=path.read_text().split('\n'); src=lines[0]
     r=subprocess.run(['qpdf','--json-output=2','--json-stream-data=inline','--decode-level=none',src],capture_output=True,timeout=300)
@@ -68,9 +72,10 @@ def one(path):
     if lines[1].startswith('L '): out['load']=lines[1][2:]; out['qerr']=r.stderr[:200]; return out
     encrypted=lines[1]=='E 1'
     try: q=json.loads(r.stdout)['qpdf'][1]
-    except Exception: out['bad']=[('qpdf','no output')] if intact else []; return out
-    if not intact: return out
+    except Exception:
+        out['silent']=True; out['bad']=[('qpdf','no output')] if intact else []; return out
     seen=set()
+    if intact and lines[-2:]==['P 1','']: out['bad'].append(('repaired','an intact file'))
     # qpdf writes null for a reference to nothing, and leaves such a key out.
     there={tuple(l.split(' ',3)[1:3]) for l in lines[2:] if l.startswith(('X ','O '))}
     nulls={tuple(l.split(' ',3)[1:3]) for l in lines[2:] if l.startswith('O ') and l.split(' ',3)[3]=='null'}
@@ -99,7 +104,7 @@ def one(path):
                 if encrypted: continue
                 w=same(mine,theirs)
                 if w: out['bad'].append(('differs',f'{n}: {w}'))
-                elif bytes.fromhex(o['data'])!=base64.b64decode(s.get('data','')): out['bad'].append(('data',f'{n}: {len(o["data"])//2} vs {len(base64.b64decode(s.get("data","")))}'))
+                elif not alike(bytes.fromhex(o['data']),base64.b64decode(s.get('data','')),intact): out['bad'].append(('data',f'{n}: {len(o["data"])//2} vs {len(base64.b64decode(s.get("data","")))}'))
             else:
                 if encrypted: continue
                 w=same(o,e.get('value')) if 'value' in e else 'stream vs not'
@@ -134,7 +139,7 @@ def altered(directory, results):
     return False
 
 def main():
-    args = [a for a in sys.argv[1:] if a != '--self-test']
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
     if len(args) != 1:
         sys.exit('usage: compare.py [--self-test] DUMP-DIRECTORY')
     paths = sorted(pathlib.Path(args[0]).glob('*.graph'))
@@ -145,9 +150,26 @@ def main():
     print('intact and equal: %d' % sum(1 for r in intact if not r['load'] and not r['bad']))
     print('intact with no entry for an xref stream: %d' % sum(
         1 for r in intact if r['bad'] and all(k == EXPECTED for k, _ in r['bad'])))
+    damaged = [r for r in results if not r['intact']]
+    read = [r for r in damaged if not r['load'] and not r.get('silent')]
     print('not intact: %d loaded, %d refused' % (
-        sum(1 for r in results if not r['intact'] and not r['load']),
-        sum(1 for r in results if not r['intact'] and r['load'])))
+        sum(1 for r in damaged if not r['load']),
+        sum(1 for r in damaged if r['load'])))
+    print('  both read it: %d equal, %d only in objects qpdf alone lists, %d otherwise' % (
+        sum(1 for r in read if all(k == EXPECTED for k, _ in r['bad'])),
+        sum(1 for r in read if any(k == 'qpdf only' for k, _ in r['bad'])
+            and all(k in (EXPECTED, 'qpdf only') for k, _ in r['bad'])),
+        sum(1 for r in read if any(k not in (EXPECTED, 'qpdf only') for k, _ in r['bad']))))
+    print('  qpdf alone read it: %d; we alone: %d' % (
+        sum(1 for r in damaged if r['load'] and not r.get('silent')),
+        sum(1 for r in damaged if not r['load'] and r.get('silent'))))
+    if '--damaged' in sys.argv:
+        for r in damaged:
+            if r['load']:
+                print('D refused%s\t%s\t%s' % (' (qpdf too)' if r.get('silent') else '', r['load'], r['src']))
+            for kind, what in r['bad'][:3]:
+                if kind != EXPECTED:
+                    print('D %s\t%s\t%s' % (kind, what[:150], r['src']))
     bad = failures(results)
     for src, why in bad[:30]:
         print('graphs: %s: %s' % (src, why[:200]), file=sys.stderr)

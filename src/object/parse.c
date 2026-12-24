@@ -49,6 +49,7 @@ typedef struct Parser {
   size_t frame_count;
   size_t frame_capacity;
   GPDF_Diagnostic failure;
+  unsigned flags;
 } Parser;
 
 static void report(Parser * p, GPDF_DiagnosticCode code, size_t offset) {
@@ -65,9 +66,60 @@ static GPDF_Result refuse(Parser * p, GPDF_Result result,
   return result;
 }
 
+static bool repairing(const Parser * p) {
+  return p->flags & GPDF_PARSE_REPAIR;
+}
+
+/* A keyword that shapes the file, which repair never reads past. */
+static bool structural(const gpdf_Token * token) {
+  static const char * const words[] = {"obj", "endobj", "stream",
+      "endstream", "xref", "trailer", "startxref"};
+  for (size_t i = 0; i < sizeof words / sizeof *words; i++) {
+    if (gpdf_token_is(token, words[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* `59endobj`: give the number, and leave the keyword to be read next. */
+static GPDF_Result unglue(Parser * p, gpdf_Token * token) {
+  size_t digits;
+  size_t length = p->lexer.length;
+  GPDF_Result result;
+  if (token->type != GPDF_TOKEN_KEYWORD || token->length <= 6 ||
+      memcmp(token->bytes + token->length - 6, "endobj", 6)) {
+    return GPDF_OK;
+  }
+  digits = token->length - 6;
+  for (size_t i = 0; i < digits; i++) {
+    if (!strchr("0123456789+-.", token->bytes[i])) {
+      return GPDF_OK;
+    }
+  }
+  report(p, GPDF_DIAG_UNEXPECTED_TOKEN, token->offset);
+  p->lexer.position = token->offset;
+  p->lexer.length = token->offset + digits;
+  result = gpdf_lex(&p->lexer, token);
+  p->lexer.length = length;
+  return result;
+}
+
 /** Read a token and report what was wrong with it, if anything. */
 static GPDF_Result take(Parser * p, gpdf_Token * token) {
-  GPDF_Result result = gpdf_lex(&p->lexer, token);
+  GPDF_Result result;
+  for (;;) {
+    result = gpdf_lex(&p->lexer, token);
+    /* A `)` or `>` that closes nothing: the lexer is already past it. */
+    if (result == GPDF_OK || !repairing(p) ||
+        p->lexer.error != GPDF_DIAG_UNEXPECTED_TOKEN) {
+      break;
+    }
+    report(p, p->lexer.error, p->lexer.error_offset);
+  }
+  if (result == GPDF_OK && repairing(p)) {
+    result = unglue(p, token);
+  }
   if (result != GPDF_OK) {
     if (p->lexer.error == GPDF_DIAG_NONE) {
       return result;
@@ -156,8 +208,12 @@ static GPDF_Result close_frame(Parser * p, const GPDF_Object ** out) {
   }
   if (count % 2) {
     /* A key with no value. */
-    return refuse(
-        p, GPDF_ERR_CORRUPT, GPDF_DIAG_UNEXPECTED_TOKEN, frame.offset);
+    if (!repairing(p)) {
+      return refuse(
+          p, GPDF_ERR_CORRUPT, GPDF_DIAG_UNEXPECTED_TOKEN, frame.offset);
+    }
+    report(p, GPDF_DIAG_UNEXPECTED_TOKEN, frame.offset);
+    count--;
   }
   entries = count / 2;
   if (entries) {
@@ -207,12 +263,24 @@ static GPDF_Result value(Parser * p, const GPDF_Object ** out) {
         token.type == GPDF_TOKEN_DICT_CLOSE) {
       if (!frame ||
           frame->dictionary != (token.type == GPDF_TOKEN_DICT_CLOSE)) {
+        if (repairing(p)) {
+          report(p, GPDF_DIAG_UNEXPECTED_TOKEN, token.offset);
+          continue;
+        }
         return refuse(
             p, GPDF_ERR_CORRUPT, GPDF_DIAG_UNEXPECTED_TOKEN, token.offset);
       }
       result = close_frame(p, &object);
     } else {
       if (key_wanted && token.type != GPDF_TOKEN_NAME) {
+        if (repairing(p) &&
+            (token.type == GPDF_TOKEN_INTEGER ||
+                token.type == GPDF_TOKEN_REAL ||
+                token.type == GPDF_TOKEN_STRING ||
+                (token.type == GPDF_TOKEN_KEYWORD && !structural(&token)))) {
+          report(p, GPDF_DIAG_KEY_NOT_NAME, token.offset);
+          continue;
+        }
         return refuse(
             p, GPDF_ERR_CORRUPT, GPDF_DIAG_KEY_NOT_NAME, token.offset);
       }
@@ -278,6 +346,15 @@ static GPDF_Result value(Parser * p, const GPDF_Object ** out) {
               p->arena, token.bytes[0] == 't', &object);
         } else if (gpdf_token_is(&token, "null")) {
           result = gpdf_object_new_null(p->arena, &object);
+        } else if (repairing(p) && !frame &&
+            gpdf_token_is(&token, "endobj")) {
+          /* `obj endobj`: the keyword is left to be read again. */
+          report(p, GPDF_DIAG_UNEXPECTED_TOKEN, token.offset);
+          p->lexer.position = token.offset;
+          result = gpdf_object_new_null(p->arena, &object);
+        } else if (repairing(p) && !structural(&token)) {
+          report(p, GPDF_DIAG_UNKNOWN_KEYWORD, token.offset);
+          result = gpdf_object_new_null(p->arena, &object);
         } else {
           return refuse(
               p, GPDF_ERR_CORRUPT, GPDF_DIAG_UNKNOWN_KEYWORD, token.offset);
@@ -307,28 +384,74 @@ static GPDF_Result value(Parser * p, const GPDF_Object ** out) {
   }
 }
 
-/** The length of a stream, from its dictionary. */
+/**
+ * The length of a stream, from its dictionary.  Nothing is reported: on failure
+ * `*why` says what was wrong.
+ */
 static GPDF_Result stream_length(Parser * p, const GPDF_Object * dictionary,
-    size_t offset, uint64_t * length) {
+    uint64_t * length, GPDF_DiagnosticCode * why) {
   const GPDF_Object * entry = gpdf_dictionary_find(dictionary, "Length");
   if (entry && entry->type == GPDF_OBJECT_REFERENCE) {
-    GPDF_Result result;
+    *why = GPDF_DIAG_LENGTH_UNRESOLVED;
     if (!p->options || !p->options->resolve_length) {
-      return refuse(
-          p, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_LENGTH_UNRESOLVED, offset);
+      return GPDF_ERR_UNSUPPORTED;
     }
-    result = p->options->resolve_length(
+    return p->options->resolve_length(
         p->options->resolve_context, entry->as.ref, length);
-    if (result != GPDF_OK) {
-      return refuse(p, result, GPDF_DIAG_LENGTH_UNRESOLVED, offset);
-    }
-    return GPDF_OK;
   }
   if (!entry || entry->type != GPDF_OBJECT_INTEGER || entry->as.integer < 0) {
-    return refuse(p, GPDF_ERR_CORRUPT, GPDF_DIAG_STREAM_LENGTH, offset);
+    *why = GPDF_DIAG_STREAM_LENGTH;
+    return GPDF_ERR_CORRUPT;
   }
   *length = (uint64_t)entry->as.integer;
   return GPDF_OK;
+}
+
+/* Whether `endstream` comes at a byte, white space allowed before it. */
+static bool ends_at(const gpdf_Lexer * lexer, size_t * position) {
+  size_t at = *position;
+  while (at < lexer->length && gpdf_is_space(lexer->data[at])) {
+    at++;
+  }
+  *position = at;
+  if (lexer->length - at < 9 || memcmp(lexer->data + at, "endstream", 9) ||
+      (lexer->length - at > 9 && gpdf_is_regular(lexer->data[at + 9]))) {
+    return false;
+  }
+  *position = at + 9;
+  return true;
+}
+
+/* The data runs to the first `endstream`, less the end of line before it. */
+static GPDF_Result recover(Parser * p, const GPDF_Object * dictionary,
+    size_t start, size_t offset, const GPDF_Object ** out) {
+  const uint8_t * data = p->lexer.data;
+  size_t at = start;
+  size_t end;
+
+  while (p->lexer.length - at >= 9 && memcmp(data + at, "endstream", 9)) {
+    at++;
+  }
+  if (p->lexer.length - at < 9) {
+    return refuse(p, GPDF_ERR_CORRUPT,
+        p->flags & GPDF_PARSE_PARTIAL ? GPDF_DIAG_UNEXPECTED_END
+                                      : GPDF_DIAG_STREAM_END,
+        p->lexer.length);
+  }
+  end = at;
+  if (end > start && data[end - 1] == 0x0A) {
+    end--;
+  }
+  if (end > start && data[end - 1] == 0x0D) {
+    end--;
+  }
+  if (end - start > p->limits.max_stream_bytes) {
+    return refuse(p, GPDF_ERR_LIMIT, GPDF_DIAG_LIMIT_STREAM, offset);
+  }
+  report(p, GPDF_DIAG_STREAM_RECOVERED, offset);
+  p->lexer.position = at + 9;
+  return gpdf_object_new_stream(
+      p->arena, dictionary, data + start, end - start, out);
 }
 
 /** After the keyword `stream`: the bytes and `endstream` (7.3.8). */
@@ -336,10 +459,22 @@ static GPDF_Result stream(Parser * p, const GPDF_Object * dictionary,
     size_t offset, const GPDF_Object ** out) {
   gpdf_Lexer * lexer = &p->lexer;
   const uint8_t * data = lexer->data;
+  GPDF_DiagnosticCode why = GPDF_DIAG_NONE;
   uint64_t length = 0;
   size_t start;
+  size_t after;
   GPDF_Result result;
 
+  if (repairing(p)) {
+    size_t at = lexer->position;
+    while (at < lexer->length && (data[at] == ' ' || data[at] == '\t')) {
+      at++;
+    }
+    if (at != lexer->position) {
+      report(p, GPDF_DIAG_STREAM_KEYWORD, offset);
+      lexer->position = at;
+    }
+  }
   if (lexer->position < lexer->length && data[lexer->position] == 0x0A) {
     lexer->position++;
   } else if (lexer->position < lexer->length && data[lexer->position] == 0x0D) {
@@ -349,33 +484,39 @@ static GPDF_Result stream(Parser * p, const GPDF_Object * dictionary,
     } else {
       report(p, GPDF_DIAG_STREAM_CR, offset);
     }
+  } else if (repairing(p)) {
+    report(p, GPDF_DIAG_STREAM_KEYWORD, offset);
   } else {
     return refuse(p, GPDF_ERR_CORRUPT, GPDF_DIAG_STREAM_KEYWORD, offset);
   }
-  result = stream_length(p, dictionary, offset, &length);
-  if (result != GPDF_OK) {
-    return result;
-  }
   start = lexer->position;
+  result = stream_length(p, dictionary, &length, &why);
+  if (result != GPDF_OK) {
+    if (repairing(p) &&
+        (result == GPDF_ERR_CORRUPT || result == GPDF_ERR_UNSUPPORTED)) {
+      return recover(p, dictionary, start, offset, out);
+    }
+    return refuse(p, result, why, offset);
+  }
   if (length > lexer->length - start) {
+    if (repairing(p) && !(p->flags & GPDF_PARSE_PARTIAL)) {
+      return recover(p, dictionary, start, offset, out);
+    }
     return refuse(p, GPDF_ERR_CORRUPT, GPDF_DIAG_STREAM_LENGTH, offset);
   }
   if (length > p->limits.max_stream_bytes) {
     return refuse(p, GPDF_ERR_LIMIT, GPDF_DIAG_LIMIT_STREAM, offset);
   }
-  lexer->position = start + (size_t)length;
-  while (lexer->position < lexer->length &&
-      gpdf_is_space(data[lexer->position])) {
-    lexer->position++;
+  after = start + (size_t)length;
+  if (!ends_at(lexer, &after)) {
+    /* A window can end just where `endstream` would be. */
+    if (repairing(p) &&
+        !((p->flags & GPDF_PARSE_PARTIAL) && lexer->length - after < 10)) {
+      return recover(p, dictionary, start, offset, out);
+    }
+    return refuse(p, GPDF_ERR_CORRUPT, GPDF_DIAG_STREAM_END, after);
   }
-  if (lexer->length - lexer->position < 9 ||
-      memcmp(data + lexer->position, "endstream", 9) ||
-      (lexer->length - lexer->position > 9 &&
-          gpdf_is_regular(data[lexer->position + 9]))) {
-    return refuse(
-        p, GPDF_ERR_CORRUPT, GPDF_DIAG_STREAM_END, lexer->position);
-  }
-  lexer->position += 9;
+  lexer->position = after;
   return gpdf_object_new_stream(
       p->arena, dictionary, data + start, (size_t)length, out);
 }
@@ -440,8 +581,9 @@ static GPDF_Result indirect(Parser * p, GPDF_Ref * ref,
   return GPDF_OK;
 }
 
-static GPDF_Result parse(GPDF_Arena * arena, const void * data, size_t length,
-    const GPDF_ParseOptions * options, GPDF_Parsed * out, bool is_indirect) {
+GPDF_Result gpdf_parse_flagged(GPDF_Arena * arena, const void * data,
+    size_t length, const GPDF_ParseOptions * options, unsigned flags,
+    bool is_indirect, GPDF_Parsed * out) {
   Parser p;
   GPDF_Result result;
   const GPDF_Object * object = NULL;
@@ -457,6 +599,7 @@ static GPDF_Result parse(GPDF_Arena * arena, const void * data, size_t length,
   memset(&p, 0, sizeof p);
   p.arena = arena;
   p.options = options;
+  p.flags = flags;
   p.allocator = gpdf_arena_allocator(arena);
   if (options && options->limits) {
     p.limits = *options->limits;
@@ -480,6 +623,8 @@ static GPDF_Result parse(GPDF_Arena * arena, const void * data, size_t length,
 
   if (result != GPDF_OK) {
     out->failure = p.failure;
+    /* What a repair spent on it, for the scan to count. */
+    out->consumed = flags ? p.lexer.position : 0;
     return result;
   }
   out->object = object;
@@ -490,10 +635,10 @@ static GPDF_Result parse(GPDF_Arena * arena, const void * data, size_t length,
 
 GPDF_Result gpdf_object_parse(GPDF_Arena * arena, const void * data,
     size_t length, const GPDF_ParseOptions * options, GPDF_Parsed * out) {
-  return parse(arena, data, length, options, out, false);
+  return gpdf_parse_flagged(arena, data, length, options, 0, false, out);
 }
 
 GPDF_Result gpdf_indirect_object_parse(GPDF_Arena * arena, const void * data,
     size_t length, const GPDF_ParseOptions * options, GPDF_Parsed * out) {
-  return parse(arena, data, length, options, out, true);
+  return gpdf_parse_flagged(arena, data, length, options, 0, true, out);
 }

@@ -237,7 +237,7 @@ TESTFLAGS := `PKG_CONFIG_PATH=$(PKG_CONFIG_LOOKUP_PATH) pkg-config --libs --cfla
 # check-symbols is right to reject in a shipping library.
 PLANT_JOBS ?= 4
 
-TEST_GATES ?= check-symbols check-aliasing check-stamps check-arch-flags check-fp-contract check-edges check-libm check-no-x87 check-no-io check-gates check-planted check-score fuzz-replay run-examples check-sanitizer-build
+TEST_GATES ?= check-symbols check-aliasing check-stamps check-arch-flags check-fp-contract check-edges check-libm check-no-x87 check-no-io check-gates check-planted check-score check-faults fuzz-replay run-examples check-sanitizer-build
 
 VALGRIND_FLAGS := --leak-check=full --show-leak-kinds=definite,indirect,possible --track-origins=yes --error-exitcode=1
 
@@ -355,7 +355,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: clean cloc docs docs-pdf examples coverage check-symbols check-stamps check-aliasing
 .PHONY: fuzz-replay fuzz fuzz-clean
 .PHONY: check-no-io score check-score
-.PHONY: oracle-build oracle-check graphs graphs-check
+.PHONY: oracle-build oracle-check graphs graphs-check faults check-faults
 .PHONY: run-examples
 .PHONY: check-fp-contract check-edges check-libm check-no-x87 check-gates libver-gen
 .PHONY: check-planted test-tsan
@@ -497,6 +497,27 @@ oracle-build: ## Build the pinned oracle images
 
 oracle-check: ## Check every oracle's version and that the check can fail
 	ORACLE_ENGINE="$(ORACLE_ENGINE)" $(PYTHON) -I tools/oracle/check.py --self-test
+
+# The planted-fault gate: every good file of the corpora, damaged one way at a
+# time (tools/faults/faults.c).  `faults` prints the counts, and `check-faults`
+# fails unless they are the committed ones.
+FAULTS_BIN := $(APP_DIR)/faults/faults$(EXE_EXTENSION)
+FAULTS_DIR := build/faults
+
+$(FAULTS_BIN): tools/faults/faults.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+faults: $(FAULTS_BIN) ## Damage every good corpus file, and count what comes back
+	@mkdir -p $(FAULTS_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(FAULTS_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(FAULTS_BIN) $(FAULTS_DIR)/list
+
+check-faults: $(FAULTS_BIN) ## Fail unless every planted fault is recovered as committed
+	@mkdir -p $(FAULTS_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(FAULTS_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(FAULTS_BIN) $(FAULTS_DIR)/list > $(FAULTS_DIR)/result
+	@diff tools/faults/expected.txt $(FAULTS_DIR)/result && printf 'check-faults: every fault recovered as expected\n'
 
 # The object graphs of the pinned corpora against qpdf's.  `graphs` writes what
 # the library reads, where it is built; `graphs-check` compares, where the

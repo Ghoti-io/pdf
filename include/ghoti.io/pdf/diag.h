@@ -69,6 +69,11 @@ typedef enum {
   GPDF_DIAG_HEADER_OFFSET,     ///< Bytes come before `%PDF-`.
   GPDF_DIAG_XREF_SHAPE,        ///< A cross-reference section is not as specified.
   GPDF_DIAG_XREF_BEYOND_SIZE,  ///< Objects at or above `/Size` are ignored.
+  /* Repaired. */
+  GPDF_DIAG_XREF_REBUILT,      ///< The cross-reference was rebuilt by scanning.
+  GPDF_DIAG_OBJECT_RELOCATED,  ///< An object was found by scanning.
+  GPDF_DIAG_OBJECT_MISSING,    ///< An entry's object is nowhere; it reads as null.
+  GPDF_DIAG_STREAM_RECOVERED,  ///< A stream's end was taken from `endstream`.
 
   /* A document refused. */
   GPDF_DIAG_NOT_PDF,           ///< No `%PDF-` header.
@@ -116,6 +121,7 @@ typedef enum {
   GPDF_DIAG_LIMIT_REVISIONS,     ///< `max_revisions`.
   GPDF_DIAG_LIMIT_OBJECT_STREAM, ///< `max_object_stream_entries`.
   GPDF_DIAG_LIMIT_CACHE,         ///< `max_cache_bytes`.
+  GPDF_DIAG_LIMIT_REPAIR,        ///< `max_repair_scan_bytes`.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

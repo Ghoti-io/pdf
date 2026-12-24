@@ -1,7 +1,7 @@
 # Ghoti.io PDF
 
-**This library reads undamaged PDF files; it cannot write or repair one yet.**
-It opens a file, finds and reads its objects, and decodes their streams.
+**This library reads PDF files, damaged ones included; it cannot write one
+yet.** It opens a file, finds and reads its objects, and decodes their streams.
 
 It is meant to become the part that handles a PDF file as a document: opening
 it (damaged ones too), changing it, saving it, encrypting it and signing it.
@@ -10,8 +10,7 @@ It is written in C17, works from C++, and is part of the
 
 ## What's planned
 
-- Reading and repairing files, and saving them by full rewrite or by adding to
-  the end.
+- Saving files by full rewrite or by adding to the end.
 - Merging, splitting and reordering pages; forms, annotations and attachments.
 - Passwords and encryption.
 - Signing, and checking signatures.
@@ -31,9 +30,10 @@ The library has not had its first release, so any of this can still change.
 - Opening a file and reading any object in it, on demand:
   [`doc.h`](include/ghoti.io/pdf/doc.h). Cross-reference tables and streams,
   updated and hybrid files, and object streams. The bytes come from a buffer or
-  a function you give ([`source.h`](include/ghoti.io/pdf/source.h)). A damaged
-  file is refused, since there is no repair yet. An encrypted file opens, but
-  nothing in it is decrypted.
+  a function you give ([`source.h`](include/ghoti.io/pdf/source.h)). An
+  encrypted file opens, but nothing in it is decrypted.
+- Repairing a damaged file as it is read, and saying that it did. It is on
+  unless you ask for strict loading.
 - Parsing one object from a buffer, direct or indirect, streams included:
   [`object.h`](include/ghoti.io/pdf/object.h).
 - Building, reading, writing out and hashing objects, in the same header.
@@ -107,7 +107,7 @@ make -C libs/pdf test PREFIX="$PWD/.local"
 ```
 
 `make score` prints how many of those files the library opens. Today it is
-3,740 of 3,841; the rest are damaged and wait for repair.
+3,836 of 3,841.
 `make oracle-build` and `make oracle-check` set up the other PDF tools it will
 be compared with, and need Podman or Docker. `make help` lists everything else.
 

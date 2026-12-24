@@ -155,7 +155,7 @@
  {
   "id": "parse-endstream-prefix",
   "file": "object/parse.c",
-  "find": "gpdf_is_regular(data[lexer->position + 9])",
+  "find": "gpdf_is_regular(lexer->data[at + 9])",
   "replace": "0",
   "tests": [
    "testParse"
@@ -517,6 +517,168 @@
   "file": "doc/doc.c",
   "find": "  case GPDF_DIAG_LENGTH_UNRESOLVED:\n    return false;",
   "replace": "  case GPDF_DIAG_LENGTH_UNRESOLVED:\n    return true;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-first-definition-wins",
+  "file": "doc/repair.c",
+  "find": "return x->order > y->order ? -1 : 1;",
+  "replace": "return x->order < y->order ? -1 : 1;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-stream-members-ignored",
+  "file": "doc/repair.c",
+  "find": "    result = add(scan, &slot);\n  }\n  gpdf_doc_free_stream",
+  "replace": "    result = GPDF_OK;\n  }\n  gpdf_doc_free_stream",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-catalog-not-searched",
+  "file": "doc/repair.c",
+  "find": "result == GPDF_OK && !catalog && i-- > 0;",
+  "replace": "result == GPDF_OK && !catalog && i-- > doc->slot_count;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-root-not-checked",
+  "file": "doc/repair.c",
+  "find": "for (i = doc->slot_count; result",
+  "replace": "catalog = catalog || values[0];\n  for (i = doc->slot_count; result",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-encryption-lost",
+  "file": "doc/repair.c",
+  "find": "static const char * const keys[] = {\"Root\", \"Info\", \"Encrypt\", \"ID\"};",
+  "replace": "static const char * const keys[] = {\"Root\", \"Info\", \"Encrypz\", \"ID\"};",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-scan-unbounded",
+  "file": "doc/repair.c",
+  "find": "if (doc->source->size > doc->limits.max_repair_scan_bytes) {",
+  "replace": "if (doc->source->size > doc->limits.max_repair_scan_bytes + 1u) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-high-number-skipped",
+  "file": "doc/repair.c",
+  "find": "  if (number > doc->limits.max_objects) {\n    return gpdf_doc_refuse(",
+  "replace": "  if (number > doc->limits.max_objects) {\n    return GPDF_OK;\n    (void)gpdf_doc_refuse(",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-strict-ignored",
+  "file": "doc/doc.c",
+  "find": "if (result == GPDF_ERR_CORRUPT && !doc->strict) {\n      result = gpdf_doc_trim(doc);",
+  "replace": "if (result == GPDF_ERR_CORRUPT) {\n      result = gpdf_doc_trim(doc);",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-no-relocation",
+  "file": "doc/doc.c",
+  "find": "result = relocate(doc, slot, ref, &object);",
+  "replace": "(void)relocate;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-failure-retried",
+  "file": "doc/doc.c",
+  "find": "slot->failed = (uint8_t)doc->failure.code;",
+  "replace": "slot->failed = 0;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-headerless-loads-anything",
+  "file": "doc/doc.c",
+  "find": "    } else if (result != GPDF_ERR_OOM && result != GPDF_ERR_IO) {",
+  "replace": "    } else if (result == GPDF_ERR_INTERNAL) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-stale-startxref-believed",
+  "file": "doc/xref.c",
+  "find": "more_follows(view.data + i + 9, view.length - i - 9)) {",
+  "replace": "!view.data) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-size-still-hides",
+  "file": "doc/xref.c",
+  "find": "      if (doc->strict) {\n        continue;\n      }",
+  "replace": "      continue;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-recovery-keeps-eol",
+  "file": "object/parse.c",
+  "find": "  if (end > start && data[end - 1] == 0x0A) {\n    end--;",
+  "replace": "  if (end > start && data[end - 1] == 0x0A) {\n    (void)0;",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-unknown-word-refused",
+  "file": "object/parse.c",
+  "find": "        } else if (repairing(p) && !structural(&token)) {",
+  "replace": "        } else if (repairing(p) && !structural(&token) && frame == NULL) {",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-key-not-skipped",
+  "file": "object/parse.c",
+  "find": "          report(p, GPDF_DIAG_KEY_NOT_NAME, token.offset);\n          continue;",
+  "replace": "          report(p, GPDF_DIAG_KEY_NOT_NAME, token.offset);",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-empty-object-refused",
+  "file": "object/parse.c",
+  "find": "        } else if (repairing(p) && !frame &&\n",
+  "replace": "        } else if (repairing(p) && frame &&\n",
+  "tests": [
+   "testDoc"
+  ]
+ },
+ {
+  "id": "repair-cost-unbounded",
+  "file": "doc/repair.c",
+  "find": "  if (scan->cost / COST_PER_BYTE > scan->length + COST_FLOOR) {\n",
+  "replace": "  if (false) {\n",
   "tests": [
    "testDoc"
   ]

@@ -26,8 +26,16 @@
  *
  * Loading reads the header, the end of the file, the chain of cross-reference
  * sections and the catalog.  Every other object is read when it is first asked
- * for, and kept.  A file whose chain cannot be read, or whose entries do not
- * lead to their objects, is refused: nothing here repairs one.
+ * for, and kept.
+ *
+ * A damaged file is repaired unless GPDF_LoadOptions says `strict`.  Where the
+ * chain of cross-reference sections cannot be read, or leads to no catalog, the
+ * whole file is scanned for objects and a trailer is made for them: the last
+ * definition of a number counts.  Where one entry does not lead to its object,
+ * the object is looked for the same way, and is null if it is nowhere.  An
+ * object that does not parse is read again leniently.  Every repair is reported
+ * through gpdf_doc_diagnostics() and gpdf_doc_is_repaired().  A repair is a
+ * guess: what it yields need not be what the writer of the file meant.
  *
  * Encrypted files load, and their cross-reference sections and the objects
  * outside object streams can be read, but nothing is decrypted: their strings
@@ -65,6 +73,8 @@ typedef struct GPDF_LoadOptions {
   const GPDF_Limits * limits; ///< NULL for gpdf_limits_default().
   /** Receives why a load failed, its offset a byte of the file; may be NULL. */
   GPDF_Diagnostic * failure;
+  /** Refuse a damaged file instead of repairing it. */
+  bool strict;
 } GPDF_LoadOptions;
 
 /** What the cross-reference sections say of an object number. */
@@ -95,7 +105,8 @@ typedef struct GPDF_Entry {
  * @return ::GPDF_OK; ::GPDF_ERR_FORMAT for bytes with no `%PDF-` header;
  *   ::GPDF_ERR_CORRUPT; ::GPDF_ERR_LIMIT; ::GPDF_ERR_OOM; ::GPDF_ERR_IO;
  *   ::GPDF_ERR_UNSUPPORTED for a cross-reference stream whose filter is not
- *   decoded; ::GPDF_ERR_INVALID.
+ *   decoded; ::GPDF_ERR_INVALID.  A file with no header that repair can make
+ *   nothing of is ::GPDF_ERR_FORMAT.
  */
 GPDF_API GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
     GPDF_Source * source, const GPDF_LoadOptions * options, GPDF_Doc ** out);
@@ -106,6 +117,12 @@ GPDF_API void gpdf_doc_free(GPDF_Doc * doc);
 /** What has been reported of this document so far; NULL for NULL.  Offsets are
  * bytes of the file. */
 GPDF_API const GPDF_Diagnostics * gpdf_doc_diagnostics(const GPDF_Doc * doc);
+
+/**
+ * Whether anything had to be repaired so far.  Objects are read on demand, so a
+ * damaged one is only known once it has been asked for.  False for NULL.
+ */
+GPDF_API bool gpdf_doc_is_repaired(const GPDF_Doc * doc);
 
 /** The version the header states, such as 1 and 7. */
 GPDF_API GPDF_Result gpdf_doc_header_version(const GPDF_Doc * doc,

@@ -162,7 +162,7 @@ static void objects(FILE * out, GPDF_Doc * doc) {
   }
   fputs("T ", out);
   value(out, gpdf_doc_trailer(doc));
-  fputc('\n', out);
+  fprintf(out, "\nP %d\n", gpdf_doc_is_repaired(doc));
 }
 
 static int one(const char * path, FILE * out) {

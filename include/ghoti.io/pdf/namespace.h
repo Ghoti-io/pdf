@@ -145,6 +145,7 @@
 #define gpdf_doc_header_version GHOTIIO_PDF(gpdf_doc_header_version)
 #define gpdf_doc_trailer GHOTIIO_PDF(gpdf_doc_trailer)
 #define gpdf_doc_is_encrypted GHOTIIO_PDF(gpdf_doc_is_encrypted)
+#define gpdf_doc_is_repaired GHOTIIO_PDF(gpdf_doc_is_repaired)
 #define gpdf_doc_object_limit GHOTIIO_PDF(gpdf_doc_object_limit)
 #define gpdf_doc_entry GHOTIIO_PDF(gpdf_doc_entry)
 #define gpdf_doc_resolve GHOTIIO_PDF(gpdf_doc_resolve)
@@ -155,6 +156,11 @@
 #define gpdf_doc_trim GHOTIIO_PDF(gpdf_doc_trim)
 #define gpdf_doc_refuse GHOTIIO_PDF(gpdf_doc_refuse)
 #define gpdf_doc_parse_at GHOTIIO_PDF(gpdf_doc_parse_at)
+#define gpdf_doc_index_stream GHOTIIO_PDF(gpdf_doc_index_stream)
+#define gpdf_doc_free_stream GHOTIIO_PDF(gpdf_doc_free_stream)
+#define gpdf_doc_scan GHOTIIO_PDF(gpdf_doc_scan)
+#define gpdf_doc_rebuild GHOTIIO_PDF(gpdf_doc_rebuild)
+#define gpdf_parse_flagged GHOTIIO_PDF(gpdf_parse_flagged)
 #define gpdf_doc_read_xref GHOTIIO_PDF(gpdf_doc_read_xref)
 
 #endif // GHOTI_IO_GPDF_NAMESPACE_H

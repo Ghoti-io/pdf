@@ -1,8 +1,8 @@
 # Design
 
 This library handles a PDF file as a document. Of what is described here, the
-object layer, the stream filters and the reader of undamaged files are built:
-nothing is repaired or written yet.
+object layer, the stream filters and the reader, repair included, are built:
+nothing is written yet.
 
 ## What it is for
 
@@ -92,20 +92,66 @@ is handed over still encoded.
   of evicting old ones.
 - **The input is a source, not a stream**, because in PDF a stream is a kind of
   object. It is read at any position, and the library opens nothing.
-- **Strict about the chain.** A chain that cannot be read, or an entry that does
-  not lead to its object, is refused. Rebuilding such a file is repair's work.
 - **Accepted with a diagnostic**, because files that other readers open quietly
   do them: bytes before the header (offsets are counted from the header, or
   from the start of the file if only that finds a section), entries that are not
   twenty bytes, a table said to begin at object 1 whose first entry is object
   0's, a generation past 65535 on an entry that leads nowhere, entries at or
-  above `/Size` (ignored, as the specification says), and data after the last
-  entry of a cross-reference stream.
+  above `/Size` (see [Repair](#repair)), and data after the last entry of a
+  cross-reference stream.
 - **A cross-reference stream that lists no entry for itself** is not an object
   of the document: a reference to it is null. qpdf lists it anyway.
 - **Checked against other code:** `make graphs` and `make graphs-check` compare
   every object of the sample files with qpdf 12.2.0. Every file qpdf reads
   without a warning loads, and its objects are equal.
+
+## Repair
+
+`GPDF_LoadOptions.strict` turns all of it off, and then the file is read as the
+specification says.
+
+- **Strict first.** Repair runs only where a strict read has failed, so an
+  undamaged file is read the same way with or without it.
+- **Two levels.** A chain that cannot be read, or leads to no catalog, is
+  replaced by a scan of the whole file. One entry that does not lead to its
+  object is replaced by what the scan found for that number, and by null if it
+  found nothing. Either way the answer depends on the file alone, never on the
+  order objects are asked for.
+- **The last definition wins**, and an object in an object stream is defined
+  where its stream is. A scan cannot know what an update deleted, so a deleted
+  object can come back.
+- **The scan steps over stream data it can delimit**, so that a PDF stored
+  inside a PDF does not replace the outer file's objects.
+- **The trailer is made from the ones found**, a later one winning; where none
+  gives a catalog, the objects are searched for one.
+- **A wrong `/Length`** is replaced by the distance to the first `endstream`,
+  less one end of line. Data that itself ends in an end of line, with none
+  written before `endstream`, loses it: nothing in the file tells the two
+  apart. A wrong length that happens to end exactly at a later `endstream` is
+  taken at its word.
+- **Objects or a trailer after the last `startxref`** mean the newest revision
+  lost its end, and the `startxref` found is an older one's: the file is
+  scanned.
+- **Lenient parsing** reads an empty object and an unknown word as null, skips
+  a key that is not a name and a delimiter that closes nothing, drops a key
+  with no value, and splits a number run into `endobj`.
+- **Entries at or above `/Size` are kept**, as qpdf and pdf.js keep them: files
+  understate it, and what it would hide is in use.
+- **A file with no header** is a PDF if repair finds a catalog in it.
+- **Work is bounded.** The scan is held to `max_repair_scan_bytes`, a file
+  whose failing objects would cost several times its size to read is refused,
+  and an object that could not be repaired is not tried again.
+
+`make check-faults` damages every sample file that loads strictly, one way at a
+time, and compares each object with the original's. All come back from junk
+before the header, a lost header, a missing or wrong `startxref`, a garbled
+cross-reference section, shifted offsets and wrong table entries. Nearly all
+come back from a lost tail or missing `endobj`. A wrong `/Length` costs the
+cases above, about one file in twenty.
+
+Where qpdf and this library both read a damaged file, they mostly agree; where
+they differ, it is on guesses (qpdf keeps the end of line before `endstream`
+as data, and reads `59endobj` as a string).
 
 ## Filters
 

@@ -30,6 +30,8 @@
 #include <ghoti.io/pdf/macros.h>
 #include <ghoti.io/pdf/object.h>
 
+#include <stdbool.h>
+
 /** A dictionary entry's key and place, in key order, for lookup. */
 typedef struct gpdf_KeyIndex {
   const uint8_t * bytes;
@@ -79,5 +81,18 @@ int gpdf_bytes_compare(const uint8_t * a, size_t a_length, const uint8_t * b,
 /** Report a diagnostic; `diagnostics` may be NULL. */
 void gpdf_diagnostics_add(GPDF_Diagnostics * diagnostics,
     GPDF_DiagnosticCode code, uint64_t offset);
+
+/* How gpdf_parse_flagged() may bend. */
+#define GPDF_PARSE_REPAIR 1u  /* Read past what is wrong, and report it. */
+#define GPDF_PARSE_PARTIAL 2u /* The bytes given are not all there are. */
+
+/**
+ * gpdf_object_parse() and gpdf_indirect_object_parse() with flags.  Under
+ * ::GPDF_PARSE_PARTIAL a stream is never cut short to fit what was given.
+ * With any flag, a failure sets `consumed` to how far it read.
+ */
+GPDF_Result gpdf_parse_flagged(GPDF_Arena * arena, const void * data,
+    size_t length, const GPDF_ParseOptions * options, unsigned flags,
+    bool indirect, GPDF_Parsed * out);
 
 #endif // GHOTI_IO_GPDF_SRC_OBJECT_INTERNAL_H

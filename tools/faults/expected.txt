@@ -1,0 +1,13 @@
+fault             files  whole refused
+good files: 3696 of 3841
+junk-before        3696   3696       0
+header-gone        3696   3696       0
+startxref-gone     3696   3696       0
+startxref-wrong    3696   3696       0
+section-garbled    3696   3696       0
+offsets-shifted    3696   3696       0
+entries-wrong      2948   2948       0
+tail-gone          3522   3515       1
+lengths-long       3670   3474       0
+lengths-short      3668   3538       0
+endobj-gone        3696   3682       0

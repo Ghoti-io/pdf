@@ -169,6 +169,16 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "Bytes come before the file header";
   case GPDF_DIAG_XREF_SHAPE:
     return "A cross-reference section is not written as specified";
+  case GPDF_DIAG_XREF_REBUILT:
+    return "the cross-reference was rebuilt by scanning";
+  case GPDF_DIAG_OBJECT_RELOCATED:
+    return "an object was found by scanning";
+  case GPDF_DIAG_OBJECT_MISSING:
+    return "an entry's object is nowhere in the file";
+  case GPDF_DIAG_STREAM_RECOVERED:
+    return "a stream's end was taken from endstream";
+  case GPDF_DIAG_LIMIT_REPAIR:
+    return "max_repair_scan_bytes exceeded";
   case GPDF_DIAG_XREF_BEYOND_SIZE:
     return "Objects at or above the trailer Size are ignored";
   case GPDF_DIAG_NOT_PDF:

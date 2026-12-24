@@ -73,8 +73,10 @@ static bool may_be_cut(const GPDF_Diagnostic * failure, size_t length) {
 }
 
 GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
-    uint64_t offset, GPDF_LengthResolver resolve, GPDF_Parsed * out) {
+    uint64_t offset, GPDF_LengthResolver resolve, bool may_repair,
+    GPDF_Parsed * out) {
   uint64_t want = FIRST_WINDOW;
+  unsigned flags = 0;
 
   for (;;) {
     gpdf_View view;
@@ -105,8 +107,8 @@ GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
       gpdf_diagnostics_destroy(found);
       continue;
     }
-    result = gpdf_indirect_object_parse(
-        arena, view.data, view.length, &options, out);
+    result = gpdf_parse_flagged(arena, view.data, view.length, &options,
+        flags | (view.at_end ? 0 : GPDF_PARSE_PARTIAL), true, out);
     /* What stops within a few bytes of the window's end may have been cut; so
      * may an object with no `endobj`, however far before it the value ends. */
     if (!view.at_end &&
@@ -119,6 +121,14 @@ GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
       want *= 4;
       continue;
     }
+    if (may_repair && !flags &&
+        (result == GPDF_ERR_CORRUPT || result == GPDF_ERR_UNSUPPORTED)) {
+      gpdf_diagnostics_destroy(found);
+      gpdf_view_release(&view, doc->allocator);
+      flags = GPDF_PARSE_REPAIR;
+      want = FIRST_WINDOW;
+      continue;
+    }
     for (i = 0; i < gpdf_diagnostics_count(found); i++) {
       const GPDF_Diagnostic * one = gpdf_diagnostics_get(found, i);
       gpdf_diagnostics_add(doc->diagnostics, one->code, offset + one->offset);
@@ -126,6 +136,9 @@ GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
     if (result != GPDF_OK && result != GPDF_ERR_OOM) {
       doc->failure.code = out->failure.code;
       doc->failure.offset = offset + out->failure.offset;
+    }
+    if (result == GPDF_OK && flags) {
+      doc->repaired = true;
     }
     gpdf_diagnostics_destroy(found);
     gpdf_view_release(&view, doc->allocator);
@@ -175,21 +188,18 @@ static GPDF_Result resolve_value(
   return gpdf_doc_resolve(context, ref, out);
 }
 
-static GPDF_Result at_offset(
-    GPDF_Doc * doc, const gpdf_Slot * slot, const GPDF_Object ** out) {
+/* The object `number generation` written at a byte of the file. */
+static GPDF_Result at_offset(GPDF_Doc * doc, uint32_t number,
+    uint16_t generation, uint64_t where, const GPDF_Object ** out) {
   GPDF_Parsed parsed;
-  uint64_t where = slot->where;
-  uint32_t number = slot->number;
-  uint16_t generation = slot->generation;
   GPDF_Result result;
 
-  if (where >= doc->source->size - doc->base) {
+  if (where >= doc->source->size) {
     return gpdf_doc_refuse(
         doc, GPDF_ERR_CORRUPT, GPDF_DIAG_OBJECT_MISPLACED, where);
   }
-  where += doc->base;
-  result =
-      gpdf_doc_parse_at(doc, doc->cache, where, resolve_length, &parsed);
+  result = gpdf_doc_parse_at(
+      doc, doc->cache, where, resolve_length, !doc->strict, &parsed);
   if (result != GPDF_OK) {
     return result;
   }
@@ -201,7 +211,7 @@ static GPDF_Result at_offset(
   return GPDF_OK;
 }
 
-static void free_stream(GPDF_Doc * doc, gpdf_ObjectStream * stream) {
+void gpdf_doc_free_stream(GPDF_Doc * doc, gpdf_ObjectStream * stream) {
   const GPDF_Allocator * a = doc->allocator;
   a->free_fn(a->ctx, stream->data);
   a->free_fn(a->ctx, stream->numbers);
@@ -214,8 +224,7 @@ static GPDF_Result bad_stream(GPDF_Doc * doc, uint64_t offset) {
       doc, GPDF_ERR_CORRUPT, GPDF_DIAG_OBJECT_STREAM, offset);
 }
 
-/* The pairs at the start of a decoded object stream. */
-static GPDF_Result index_stream(
+GPDF_Result gpdf_doc_index_stream(
     GPDF_Doc * doc, gpdf_ObjectStream * stream, uint64_t offset) {
   const GPDF_Allocator * a = doc->allocator;
   gpdf_Lexer lexer;
@@ -321,9 +330,9 @@ static GPDF_Result object_stream(
   stream->length = decoded.length;
   stream->first = (size_t)first->as.integer;
   stream->count = (uint32_t)n->as.integer;
-  result = index_stream(doc, stream, offset);
+  result = gpdf_doc_index_stream(doc, stream, offset);
   if (result != GPDF_OK) {
-    free_stream(doc, stream);
+    gpdf_doc_free_stream(doc, stream);
     return result;
   }
   stream->next = doc->streams;
@@ -334,11 +343,8 @@ static GPDF_Result object_stream(
   return GPDF_OK;
 }
 
-static GPDF_Result compressed(
-    GPDF_Doc * doc, const gpdf_Slot * slot, const GPDF_Object ** out) {
-  uint32_t number = slot->number;
-  uint32_t index = slot->index;
-  uint32_t holder = (uint32_t)slot->where;
+static GPDF_Result compressed(GPDF_Doc * doc, uint32_t number,
+    uint32_t holder, uint32_t index, const GPDF_Object ** out) {
   gpdf_ObjectStream * stream = NULL;
   GPDF_ParseOptions options;
   GPDF_Parsed parsed;
@@ -371,6 +377,12 @@ static GPDF_Result compressed(
   options.limits = &doc->limits;
   result = gpdf_object_parse(doc->cache, stream->data + at,
       stream->length - at, &options, &parsed);
+  if (result == GPDF_ERR_CORRUPT && !doc->strict) {
+    options.diagnostics = doc->diagnostics;
+    result = gpdf_parse_flagged(doc->cache, stream->data + at,
+        stream->length - at, &options, GPDF_PARSE_REPAIR, false, &parsed);
+    doc->repaired = doc->repaired || result == GPDF_OK;
+  }
   if (result == GPDF_ERR_OOM) {
     return result;
   }
@@ -379,6 +391,70 @@ static GPDF_Result compressed(
   }
   *out = parsed.object;
   return GPDF_OK;
+}
+
+/* Read an object from where an entry puts it, `base` bytes on. */
+static GPDF_Result from_slot(GPDF_Doc * doc, const gpdf_Slot * slot,
+    uint64_t base, const GPDF_Object ** out) {
+  if (slot->kind == GPDF_ENTRY_COMPRESSED) {
+    return compressed(
+        doc, slot->number, (uint32_t)slot->where, slot->index, out);
+  }
+  return at_offset(doc, slot->number, slot->generation,
+      slot->where > UINT64_MAX - base ? UINT64_MAX : slot->where + base, out);
+}
+
+/*
+ * The entry did not lead to its object: take what the scan found instead.  This
+ * depends on the file alone, so no answer depends on what was asked before.
+ */
+static GPDF_Result relocate(GPDF_Doc * doc, const gpdf_Slot * slot,
+    GPDF_Ref ref, const GPDF_Object ** out) {
+  GPDF_Diagnostic failure = doc->failure;
+  size_t low = 0;
+  size_t high;
+  const gpdf_Slot * found;
+  GPDF_Result result = gpdf_doc_scan(doc);
+
+  if (result != GPDF_OK) {
+    return result;
+  }
+  high = doc->found_count;
+  while (low < high) {
+    size_t middle = low + (high - low) / 2;
+    if (doc->found[middle].number < ref.number) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  found = low < doc->found_count && doc->found[low].number == ref.number
+      ? &doc->found[low]
+      : NULL;
+  if (!found ||
+      ref.generation !=
+          (found->kind == GPDF_ENTRY_OFFSET ? found->generation : 0)) {
+    gpdf_diagnostics_add(
+        doc->diagnostics, GPDF_DIAG_OBJECT_MISSING, failure.offset);
+    doc->repaired = true;
+    *out = doc->null;
+    return GPDF_OK;
+  }
+  /* The same place again would fail the same way. */
+  if (found->kind == slot->kind && found->index == slot->index &&
+      found->where ==
+          slot->where +
+              (slot->kind == GPDF_ENTRY_OFFSET ? doc->base : 0)) {
+    doc->failure = failure;
+    return GPDF_ERR_CORRUPT;
+  }
+  result = from_slot(doc, found, 0, out);
+  if (result == GPDF_OK) {
+    gpdf_diagnostics_add(
+        doc->diagnostics, GPDF_DIAG_OBJECT_RELOCATED, failure.offset);
+    doc->repaired = true;
+  }
+  return result;
 }
 
 GPDF_Result gpdf_doc_resolve(
@@ -410,8 +486,22 @@ GPDF_Result gpdf_doc_resolve(
   }
   slot->loading = 1;
   doc->depth++;
-  result = slot->kind == GPDF_ENTRY_OFFSET ? at_offset(doc, slot, &object)
-                                           : compressed(doc, slot, &object);
+  if (slot->failed != GPDF_DIAG_NONE) {
+    doc->failure.code = (GPDF_DiagnosticCode)slot->failed;
+    doc->failure.offset = 0;
+    result = GPDF_ERR_CORRUPT;
+  } else {
+    result = from_slot(doc, slot, doc->base, &object);
+    if (result == GPDF_ERR_CORRUPT && !doc->strict && !doc->rebuilt &&
+        doc->failure.code != GPDF_DIAG_OBJECT_CYCLE) {
+      result = relocate(doc, slot, ref, &object);
+    }
+    /* Repairing tries more than one way, so a failure is not tried twice. */
+    if (result == GPDF_ERR_CORRUPT && !doc->strict &&
+        doc->failure.code != GPDF_DIAG_OBJECT_CYCLE) {
+      slot->failed = (uint8_t)doc->failure.code;
+    }
+  }
   doc->depth--;
   slot->loading = 0;
   if (result == GPDF_OK) {
@@ -489,12 +579,13 @@ static void forget(GPDF_Doc * doc) {
   size_t i;
   while (doc->streams) {
     gpdf_ObjectStream * next = doc->streams->next;
-    free_stream(doc, doc->streams);
+    gpdf_doc_free_stream(doc, doc->streams);
     doc->streams = next;
   }
   doc->stream_bytes = 0;
   for (i = 0; i < doc->slot_count; i++) {
     doc->slots[i].object = NULL;
+    doc->slots[i].failed = 0;
   }
   gpdf_arena_destroy(doc->cache);
   doc->cache = NULL;
@@ -524,6 +615,8 @@ void gpdf_doc_free(GPDF_Doc * doc) {
   gpdf_arena_destroy(doc->fixed);
   gpdf_diagnostics_destroy(doc->diagnostics);
   doc->allocator->free_fn(doc->allocator->ctx, doc->slots);
+  doc->allocator->free_fn(doc->allocator->ctx, doc->found);
+  doc->allocator->free_fn(doc->allocator->ctx, doc->trailers);
   doc->allocator->free_fn(doc->allocator->ctx, doc);
 }
 
@@ -567,6 +660,11 @@ static GPDF_Result catalog(GPDF_Doc * doc) {
   GPDF_Result result;
 
   doc->encrypted = encrypt && encrypt->type != GPDF_OBJECT_NULL;
+  /* The catalog written in the trailer itself, where a reference belongs. */
+  if (root && root->type == GPDF_OBJECT_DICTIONARY && !doc->strict) {
+    doc->repaired = true;
+    return GPDF_OK;
+  }
   if (!root || root->type != GPDF_OBJECT_REFERENCE) {
     return gpdf_doc_refuse(doc, GPDF_ERR_CORRUPT, GPDF_DIAG_NO_CATALOG, 0);
   }
@@ -585,6 +683,7 @@ GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
     GPDF_Source * source, const GPDF_LoadOptions * options, GPDF_Doc ** out) {
   GPDF_Doc * doc;
   GPDF_Result result;
+  bool headerless = false;
 
   if (options && options->failure) {
     memset(options->failure, 0, sizeof *options->failure);
@@ -601,6 +700,7 @@ GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
   }
   doc->allocator = allocator;
   doc->source = source;
+  doc->strict = options && options->strict;
   if (options && options->limits) {
     doc->limits = *options->limits;
   } else {
@@ -622,12 +722,36 @@ GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
   }
   if (result == GPDF_OK) {
     result = header(doc);
+    /* Without one, only what repair can make a document of is one. */
+    if (result == GPDF_ERR_FORMAT && !doc->strict) {
+      headerless = true;
+      result = GPDF_OK;
+    }
   }
   if (result == GPDF_OK) {
     result = gpdf_doc_read_xref(doc);
+    if (result == GPDF_OK) {
+      result = catalog(doc);
+    }
+    /* A chain that cannot be read, or that leads to no catalog. */
+    if (result == GPDF_ERR_CORRUPT && !doc->strict) {
+      result = gpdf_doc_trim(doc);
+      if (result == GPDF_OK) {
+        result = gpdf_doc_rebuild(doc);
+      }
+      if (result == GPDF_OK) {
+        result = catalog(doc);
+      }
+    }
   }
-  if (result == GPDF_OK) {
-    result = catalog(doc);
+  if (headerless) {
+    if (result == GPDF_OK) {
+      doc->repaired = true;
+    } else if (result != GPDF_ERR_OOM && result != GPDF_ERR_IO) {
+      doc->failure.code = GPDF_DIAG_NOT_PDF;
+      doc->failure.offset = 0;
+      result = GPDF_ERR_FORMAT;
+    }
   }
   if (result != GPDF_OK) {
     if (options && options->failure && result != GPDF_ERR_OOM) {
@@ -656,6 +780,10 @@ GPDF_Result gpdf_doc_header_version(
 
 const GPDF_Object * gpdf_doc_trailer(const GPDF_Doc * doc) {
   return doc ? doc->trailer : NULL;
+}
+
+bool gpdf_doc_is_repaired(const GPDF_Doc * doc) {
+  return doc && doc->repaired;
 }
 
 bool gpdf_doc_is_encrypted(const GPDF_Doc * doc) {

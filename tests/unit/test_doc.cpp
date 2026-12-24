@@ -160,7 +160,9 @@ struct Loaded {
   GPDF_Diagnostic failure = {};
   string bytes;
 
-  explicit Loaded(const string & file, const GPDF_Limits * limits = nullptr)
+  /* Strict unless said otherwise, so that what is wrong is seen. */
+  explicit Loaded(const string & file, const GPDF_Limits * limits = nullptr,
+      bool strict = true)
       : bytes(file) {
     EXPECT_EQ(gpdf_source_create_memory(
                   nullptr, bytes.data(), bytes.size(), &source),
@@ -168,6 +170,7 @@ struct Loaded {
     GPDF_LoadOptions options = {};
     options.limits = limits;
     options.failure = &failure;
+    options.strict = strict;
     result = gpdf_doc_load(nullptr, source, &options, &doc);
   }
   Loaded(const Loaded &) = delete;
@@ -753,6 +756,387 @@ string large() {
 
 } // namespace
 
+namespace {
+
+/* Loaded as a caller loads by default: what is damaged is repaired. */
+struct Repaired : Loaded {
+  explicit Repaired(const string & file, const GPDF_Limits * limits = nullptr)
+      : Loaded(file, limits, false) {}
+  bool repaired() { return gpdf_doc_is_repaired(doc); }
+};
+
+/* A catalog, a page tree, a string, and a table of them. */
+Builder three() {
+  Builder b;
+  b.object(1, CATALOG);
+  b.object(2, PAGES);
+  b.object(3, "(third)");
+  b.table({0, 1, 2, 3}, "/Size 4 /Root 1 0 R /Info 3 0 R");
+  return b;
+}
+
+/* The one value in object 3 of a document whose body it is. */
+string lenient(const string & body, GPDF_DiagnosticCode code) {
+  Builder b;
+  b.object(1, CATALOG);
+  b.object(2, PAGES);
+  b.offsets[3] = b.out.size();
+  b.out += body;
+  b.object(4, "4");
+  b.table({0, 1, 2, 3, 4}, "/Size 5 /Root 1 0 R");
+  Loaded strict(b.out);
+  EXPECT_EQ(strict.result, GPDF_OK) << body;
+  Repaired l(b.out);
+  EXPECT_EQ(l.result, GPDF_OK) << body;
+  EXPECT_FALSE(l.repaired()) << body;
+  const string shown = l.show(3);
+  EXPECT_EQ(l.show(4), "4") << body;
+  EXPECT_EQ(l.reported(code), true) << body;
+  return shown;
+}
+
+} // namespace
+
+TEST(Repair, AnUndamagedFileIsNotRepaired) {
+  for (const string & file :
+      {minimal().out, modern(true).out, three().out}) {
+    Repaired l(file);
+    ASSERT_EQ(l.result, GPDF_OK);
+    for (uint32_t n = 1; n < gpdf_doc_object_limit(l.doc); n++) {
+      l.show(n);
+    }
+    EXPECT_FALSE(l.repaired());
+    EXPECT_EQ(l.diagnostics(), 0u);
+  }
+  EXPECT_FALSE(gpdf_doc_is_repaired(nullptr));
+}
+
+TEST(Repair, AChainThatCannotBeReadIsRebuilt) {
+  const string good = three().out;
+  const size_t xref = good.find("xref\n0 1");
+  const string damaged[] = {
+      replaced(good, "startxref", "startxrex"),
+      replaced(good, "startxref\n" + std::to_string(xref), "startxref\n9"),
+      replaced(good, "startxref\n" + std::to_string(xref),
+          "startxref\n99999999"),
+      replaced(good, "xref\n0 1", "@@@@\n0 1"),
+      good.substr(0, xref),
+      replaced(good, "trailer\n<<", "trailer\n<</Prev " +
+          std::to_string(xref) + " "),
+  };
+  for (const string & file : damaged) {
+    Loaded strict(file);
+    EXPECT_NE(strict.result, GPDF_OK) << file;
+    Repaired l(file);
+    ASSERT_EQ(l.result, GPDF_OK) << file;
+    EXPECT_TRUE(l.repaired()) << file;
+    EXPECT_TRUE(l.reported(GPDF_DIAG_XREF_REBUILT)) << file;
+    EXPECT_EQ(l.show(1), "<</Type /Catalog /Pages 2 0 R>>") << file;
+    EXPECT_EQ(l.show(3), "(third)") << file;
+    EXPECT_EQ(gpdf_doc_object_limit(l.doc), 4u) << file;
+  }
+}
+
+TEST(Repair, TheTrailerIsRebuilt) {
+  const string good = three().out;
+  const size_t xref = good.find("xref\n0 1");
+  const auto entry = [](Repaired & l, const char * key) {
+    const GPDF_Object * value =
+        gpdf_dictionary_find(gpdf_doc_trailer(l.doc), key);
+    GPDF_Ref ref = {0, 0};
+    return gpdf_object_reference(value, &ref) == GPDF_OK ? ref.number : 0u;
+  };
+  /* Kept, where a trailer survives. */
+  Repaired kept(replaced(good, "startxref", "startxrex"));
+  ASSERT_EQ(kept.result, GPDF_OK);
+  EXPECT_EQ(entry(kept, "Info"), 3u);
+  EXPECT_EQ(entry(kept, "Root"), 1u);
+  /* Found again, where it does not. */
+  Repaired lost(good.substr(0, xref));
+  ASSERT_EQ(lost.result, GPDF_OK);
+  EXPECT_EQ(entry(lost, "Root"), 1u);
+  EXPECT_EQ(entry(lost, "Info"), 0u);
+  /* A root that leads nowhere gives way to the catalog. */
+  Repaired wrong(replaced(good, "/Root 1 0 R", "/Root 9 0 R"));
+  ASSERT_EQ(wrong.result, GPDF_OK);
+  EXPECT_EQ(entry(wrong, "Root"), 1u);
+  /* Encryption is not lost with the chain. */
+  Repaired locked(replaced(replaced(good, "startxref", "startxrex"),
+      "/Info 3 0 R", "/Encrypt 3 0 R"));
+  ASSERT_EQ(locked.result, GPDF_OK);
+  EXPECT_TRUE(gpdf_doc_is_encrypted(locked.doc));
+  /* With no catalog anywhere there is no document. */
+  Loaded none(replaced(good.substr(0, xref), "/Catalog", "/Catalof"), nullptr,
+      false);
+  EXPECT_EQ(none.result, GPDF_ERR_CORRUPT);
+  EXPECT_EQ(none.failure.code, GPDF_DIAG_NO_CATALOG);
+}
+
+TEST(Repair, TheLastDefinitionCounts) {
+  Builder b = minimal();
+  b.object(3, "(first)");
+  b.object(3, "(second)");
+  b.object(4, "4", 2);
+  Repaired l(replaced(b.out, "startxref", "startxrex"));
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_EQ(l.show(3), "(second)");
+  EXPECT_EQ(l.show(4, 2), "4");
+  EXPECT_EQ(l.show(4), "null");
+}
+
+TEST(Repair, ObjectStreamsAreRead) {
+  for (bool compress : {false, true}) {
+    Builder b = modern(compress);
+    Repaired l(replaced(b.out, "startxref", "startxrex"));
+    ASSERT_EQ(l.result, GPDF_OK);
+    EXPECT_EQ(l.show(1), CATALOG);
+    EXPECT_EQ(l.show(5), "(five)");
+    /* A later definition of its own wins over the one in the stream. */
+    Builder later = modern(compress);
+    later.object(5, "(newer)");
+    Repaired n(replaced(later.out, "startxref", "startxrex"));
+    ASSERT_EQ(n.result, GPDF_OK);
+    EXPECT_EQ(n.show(5), "(newer)");
+  }
+}
+
+TEST(Repair, AnObjectThatIsNotWhereItIsSaidToBeIsFound) {
+  Builder b = three();
+  const string shifted = replaced(b.out, "%PDF-1.7\n", "%PDF-1.7\n%more\n");
+  /* The table still starts where it says once `startxref` is corrected. */
+  const size_t xref = b.out.find("xref\n0 1");
+  const string file = replaced(shifted,
+      "startxref\n" + std::to_string(xref),
+      "startxref\n" + std::to_string(xref + 6));
+  for (bool backwards : {false, true}) {
+    Repaired l(file);
+    ASSERT_EQ(l.result, GPDF_OK);
+    const uint32_t first = backwards ? 3 : 2;
+    const uint32_t second = backwards ? 2 : 3;
+    l.show(first);
+    l.show(second);
+    EXPECT_EQ(l.show(2), PAGES);
+    EXPECT_EQ(l.show(3), "(third)");
+    EXPECT_TRUE(l.repaired());
+    EXPECT_TRUE(l.reported(GPDF_DIAG_OBJECT_RELOCATED));
+    EXPECT_FALSE(l.reported(GPDF_DIAG_XREF_REBUILT));
+  }
+}
+
+TEST(Repair, AnObjectThatIsNowhereIsNull) {
+  Builder b = three();
+  Repaired l(replaced(b.out, "3 0 obj", "3 0 obk"));
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_FALSE(l.repaired());
+  EXPECT_EQ(l.show(3), "null");
+  EXPECT_TRUE(l.repaired());
+  EXPECT_TRUE(l.reported(GPDF_DIAG_OBJECT_MISSING));
+}
+
+TEST(Repair, ObjectsAfterTheLastStartxrefAreAnUpdateCutOff) {
+  Builder b = three();
+  b.object(3, "(updated)");
+  /* The table and trailer of the update never written. */
+  Repaired l(b.out);
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_EQ(l.show(3), "(updated)");
+  EXPECT_TRUE(l.repaired());
+  Loaded strict(b.out);
+  EXPECT_EQ(strict.show(3), "(third)");
+  /* A trailer alone says the same. */
+  Builder c = three();
+  c.out += "xrex\n0 0\ntrailer\n<</Size 4 /Root 1 0 R>>\n";
+  Repaired t(c.out);
+  EXPECT_TRUE(t.reported(GPDF_DIAG_XREF_REBUILT));
+  /* Anything else after the end is left alone. */
+  Repaired junk(three().out + "\0\0 trailing 12 0 objects\n"s);
+  EXPECT_FALSE(junk.repaired());
+}
+
+TEST(Repair, AStreamThatLiesAboutItsLength) {
+  const struct {
+    const char * body;
+    const char * data;
+  } cases[] = {
+      {"<</Length 1>>\nstream\nabc\nendstream", "abc"},
+      {"<</Length 999999>>\nstream\nabc\r\nendstream", "abc"},
+      {"<<>>\nstream\nabc\rendstream", "abc"},
+      {"<</Length /Three>>\nstream\nabcendstream", "abc"},
+      {"<</Length 9 0 R>>\nstream\nabc\n\nendstream", "abc\n"},
+      {"<</Length 3 0 R>>\nstream\nabc\nendstream", "abc"},
+      {"<</Length 3>>\nstream  \nabc\nendstream", "abc"},
+  };
+  for (const auto & c : cases) {
+    Builder b;
+    b.object(1, CATALOG);
+    b.object(2, PAGES);
+    b.object(3, c.body);
+    b.table({0, 1, 2, 3}, "/Size 4 /Root 1 0 R");
+    Loaded strict(b.out);
+    EXPECT_NE(strict.show(3).find("Corrupt"), string::npos) << c.body;
+    Repaired l(b.out);
+    const GPDF_Object * object = nullptr;
+    ASSERT_EQ(gpdf_doc_resolve(l.doc, {3, 0}, &object), GPDF_OK) << c.body;
+    const uint8_t * data = nullptr;
+    size_t length = 0;
+    ASSERT_EQ(gpdf_stream_data(object, &data, &length), GPDF_OK) << c.body;
+    EXPECT_EQ(string((const char *)data, length), c.data) << c.body;
+    EXPECT_TRUE(l.repaired()) << c.body;
+  }
+  /* With no `endstream` there is nothing to recover. */
+  Builder b = three();
+  b.object(4, "<</Length 99999>>\nstream\nabc");
+  b.table({0, 1, 2, 3, 4}, "/Size 5 /Root 1 0 R");
+  Repaired l(b.out);
+  EXPECT_EQ(l.show(4).find("<<"), string::npos);
+}
+
+TEST(Repair, WhatOtherReadersForgive) {
+  const auto in = [](const string & value) {
+    return "3 0 obj\n" + value + "\nendobj\n";
+  };
+  EXPECT_EQ(lenient("3 0 obj endobj\n", GPDF_DIAG_UNEXPECTED_TOKEN), "null");
+  EXPECT_EQ(
+      lenient("3 0 obj 59endobj\n", GPDF_DIAG_UNEXPECTED_TOKEN), "59");
+  EXPECT_EQ(lenient(in("<</A tru /B 2>>"), GPDF_DIAG_UNKNOWN_KEYWORD),
+      "<</A null /B 2>>");
+  EXPECT_EQ(lenient(in("[1 R 2]"), GPDF_DIAG_UNKNOWN_KEYWORD), "[1 null 2]");
+  EXPECT_EQ(lenient(in("<</A 1 2 (x) oops /B 3>>"), GPDF_DIAG_KEY_NOT_NAME),
+      "<</A 1 /B 3>>");
+  EXPECT_EQ(lenient(in("<</A 1 /B>>"), GPDF_DIAG_UNEXPECTED_TOKEN),
+      "<</A 1>>");
+  EXPECT_EQ(lenient(in("[1 > 2 ) 3 >> 4]"), GPDF_DIAG_UNEXPECTED_TOKEN),
+      "[1 2 3 4]");
+  EXPECT_EQ(lenient(in("<</A 1 ] /B 2>>"), GPDF_DIAG_UNEXPECTED_TOKEN),
+      "<</A 1 /B 2>>");
+}
+
+TEST(Repair, WhatIsNotForgiven) {
+  for (const char * body : {"<</A 1 endobj", "[1 2 obj]", "<<[1] 2>>",
+           "(open", "[1 stream]"}) {
+    Builder b;
+    b.object(1, CATALOG);
+    b.object(2, PAGES);
+    b.object(3, body);
+    b.table({0, 1, 2, 3}, "/Size 4 /Root 1 0 R");
+    Repaired l(b.out);
+    ASSERT_EQ(l.result, GPDF_OK) << body;
+    EXPECT_NE(l.show(3).find("Corrupt"), string::npos) << body;
+    /* Asked again it answers alike. */
+    EXPECT_NE(l.show(3).find("Corrupt"), string::npos) << body;
+  }
+}
+
+TEST(Repair, EntriesAtOrAboveSizeAreKept) {
+  Builder b = three();
+  Repaired l(replaced(b.out, "/Size 4", "/Size 3"));
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_EQ(l.show(3), "(third)");
+  EXPECT_TRUE(l.repaired());
+  EXPECT_TRUE(l.reported(GPDF_DIAG_XREF_BEYOND_SIZE));
+}
+
+TEST(Repair, AHeaderThatIsMissing) {
+  const string good = three().out;
+  Repaired l("     " + good.substr(5));
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_TRUE(l.repaired());
+  EXPECT_EQ(l.show(3), "(third)");
+  unsigned major = 9;
+  unsigned minor = 9;
+  EXPECT_EQ(gpdf_doc_header_version(l.doc, &major, &minor), GPDF_OK);
+  EXPECT_EQ(major + minor, 0u);
+  /* Bytes that repair makes nothing of are not a PDF. */
+  for (const string & other : {string("just some text"), string(""),
+           string("1 0 obj 5 endobj")}) {
+    Loaded n(other, nullptr, false);
+    EXPECT_EQ(n.result, GPDF_ERR_FORMAT) << other;
+    EXPECT_EQ(n.failure.code, GPDF_DIAG_NOT_PDF) << other;
+  }
+}
+
+TEST(Repair, ACatalogWrittenInTheTrailer) {
+  const string good = three().out;
+  const string file =
+      replaced(good, "/Root 1 0 R", "/Root <</Pages 2 0 R>>");
+  EXPECT_EQ(Loaded(file).result, GPDF_ERR_CORRUPT);
+  Repaired l(file);
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_TRUE(l.repaired());
+}
+
+TEST(Repair, TheScanIsBounded) {
+  const string file = replaced(three().out, "startxref", "startxrex");
+  GPDF_Limits l = defaults();
+  l.max_repair_scan_bytes = file.size();
+  EXPECT_EQ(Repaired(file, &l).result, GPDF_OK);
+  l.max_repair_scan_bytes--;
+  Repaired over(file, &l);
+  EXPECT_EQ(over.result, GPDF_ERR_LIMIT);
+  EXPECT_EQ(over.failure.code, GPDF_DIAG_LIMIT_REPAIR);
+  /* The limits on what a scan finds hold too. */
+  l = defaults();
+  l.max_objects = 2;
+  EXPECT_EQ(Repaired(file, &l).result, GPDF_ERR_LIMIT);
+  l = defaults();
+  l.max_object_stream_entries = 2;
+  Repaired stream(replaced(modern().out, "startxref", "startxrex"), &l);
+  EXPECT_EQ(stream.result, GPDF_ERR_LIMIT);
+  EXPECT_EQ(stream.failure.code, GPDF_DIAG_LIMIT_OBJECT_STREAM);
+}
+
+TEST(Repair, BrokenObjectsAreNotReadWithoutEnd) {
+  /* Each would be read to the end of the file. */
+  for (unsigned count : {20u, 4000u}) {
+    Builder b = minimal();
+    for (unsigned n = 3; n < count; n++) {
+      b.out += std::to_string(n) + " 0 obj <\n";
+    }
+    b.out += "%" + string(1000, '-') + "\n";
+    for (unsigned n = 3; n < count; n++) {
+      b.out += std::to_string(n) + " 0 obj (\n";
+    }
+    b.object(count, "(last)");
+    Repaired l(replaced(b.out, "startxref", "startxrex"));
+    if (count == 20) {
+      ASSERT_EQ(l.result, GPDF_OK);
+      EXPECT_EQ(l.show(count), "(last)");
+    } else {
+      EXPECT_EQ(l.result, GPDF_ERR_LIMIT);
+      EXPECT_EQ(l.failure.code, GPDF_DIAG_LIMIT_REPAIR);
+    }
+  }
+}
+
+TEST(Repair, AChainOfFailingStreamsIsNotReadOverAndOver) {
+  /* Each needs the next one's length, and none has an end. */
+  Builder b;
+  b.object(1, CATALOG);
+  b.object(2, PAGES);
+  std::vector<unsigned> numbers = {0, 1, 2};
+  for (unsigned n = 3; n < 33; n++) {
+    b.object(n, "<</Length " + std::to_string(n + 1) + " 0 R>>\nstream\nx");
+    numbers.push_back(n);
+  }
+  b.table(numbers, "/Size 33 /Root 1 0 R");
+  Reader reader{b.out, b.out.size()};
+  GPDF_Source * source = nullptr;
+  GPDF_Doc * doc = nullptr;
+  ASSERT_EQ(gpdf_source_create_callbacks(nullptr, Reader::read, &reader,
+                reader.bytes.size(), &source),
+      GPDF_OK);
+  ASSERT_EQ(gpdf_doc_load(nullptr, source, nullptr, &doc), GPDF_OK);
+  const GPDF_Object * object = nullptr;
+  reader.calls = 0;
+  EXPECT_EQ(gpdf_doc_resolve(doc, {3, 0}, &object), GPDF_ERR_CORRUPT);
+  EXPECT_LE(reader.calls, 200);
+  reader.calls = 0;
+  EXPECT_EQ(gpdf_doc_resolve(doc, {3, 0}, &object), GPDF_ERR_CORRUPT);
+  EXPECT_EQ(reader.calls, 0);
+  gpdf_doc_free(doc);
+  gpdf_source_destroy(source);
+}
+
 TEST(Source, CallbacksGiveWhatMemoryGives) {
   for (const string & file : {large(), modern(true).out, minimal().out}) {
     GPDF_Source * memory = nullptr;
@@ -799,7 +1183,9 @@ TEST(Source, AFailureTheWindowDidNotCauseIsNotReadAgain) {
   ASSERT_EQ(gpdf_source_create_callbacks(nullptr, Reader::read, &reader,
                 reader.bytes.size(), &source),
       GPDF_OK);
-  ASSERT_EQ(gpdf_doc_load(nullptr, source, nullptr, &doc), GPDF_OK);
+  GPDF_LoadOptions strict = {};
+  strict.strict = true;
+  ASSERT_EQ(gpdf_doc_load(nullptr, source, &strict, &doc), GPDF_OK);
   const struct {
     uint32_t number;
     long most; /* Reads it may take. */
@@ -917,8 +1303,11 @@ struct Failing {
 } // namespace
 
 TEST(AllocationFailure, EveryOneIsReportedAndNothingLeaks) {
-  Builder hybrid = minimal();
-  for (const string & file : {modern(true).out, hybrid.out}) {
+  const string lost = replaced(modern(true).out, "startxref", "startxrex");
+  const string moved = replaced(three().out, "3 0 obj", " 3 0 obj");
+  const string cut = three().out.substr(0, three().out.find("xref"));
+  for (const string & file :
+      {modern(true).out, minimal().out, lost, moved, cut}) {
     Reader reader{file, 4096};
     for (bool callbacks : {false, true}) {
       auto run = [&](Failing & f) {

@@ -42,6 +42,7 @@ typedef struct gpdf_Slot {
   uint16_t generation;
   uint8_t kind; /* GPDF_EntryKind */
   uint8_t loading;
+  uint8_t failed; /* The GPDF_DiagnosticCode it could not be read for. */
   uint32_t index;
   uint64_t where; /* Offset as written, or object stream number. */
   const GPDF_Object * object; /* Once read. */
@@ -82,6 +83,15 @@ struct GPDF_Doc {
   const GPDF_Object * null;
   bool encrypted;
   unsigned depth;
+
+  bool strict;
+  bool repaired;
+  bool rebuilt; /* `slots` are what a scan found. */
+  bool scanned;
+  gpdf_Slot * found; /* By number; `where` of an offset is from the start. */
+  size_t found_count;
+  uint64_t * trailers; /* Where the scan found each, in file order. */
+  size_t trailer_count;
 };
 
 /* Record why something was refused, and return `result`. */
@@ -90,10 +100,23 @@ GPDF_Result gpdf_doc_refuse(GPDF_Doc * doc, GPDF_Result result,
 
 /*
  * Parse the indirect object at a byte of the file, reading as much of the source
- * as it takes.  `resolve` follows an indirect `/Length`.
+ * as it takes.  `resolve` follows an indirect `/Length`.  With `may_repair`, an
+ * object that does not parse is read again, leniently.
  */
 GPDF_Result gpdf_doc_parse_at(GPDF_Doc * doc, GPDF_Arena * arena,
-    uint64_t offset, GPDF_LengthResolver resolve, GPDF_Parsed * out);
+    uint64_t offset, GPDF_LengthResolver resolve, bool may_repair,
+    GPDF_Parsed * out);
+
+/* Read the pairs at the start of a decoded object stream. */
+GPDF_Result gpdf_doc_index_stream(
+    GPDF_Doc * doc, gpdf_ObjectStream * stream, uint64_t offset);
+void gpdf_doc_free_stream(GPDF_Doc * doc, gpdf_ObjectStream * stream);
+
+/* Find every object by reading the whole file, once. */
+GPDF_Result gpdf_doc_scan(GPDF_Doc * doc);
+
+/* Take the slots from the scan, and make a trailer. */
+GPDF_Result gpdf_doc_rebuild(GPDF_Doc * doc);
 
 /* Read the chain of cross-reference sections into the slots and trailer. */
 GPDF_Result gpdf_doc_read_xref(GPDF_Doc * doc);

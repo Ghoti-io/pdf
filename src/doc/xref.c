@@ -409,8 +409,12 @@ static GPDF_Result read_stream(
   GPDF_Decoded decoded;
   const GPDF_Object * type;
   GPDF_Result result =
-      gpdf_doc_parse_at(doc, doc->fixed, at, NULL, &parsed);
+      gpdf_doc_parse_at(doc, doc->fixed, at, NULL, !doc->strict, &parsed);
 
+  /* Its length is direct, so one that needs another object's is not it. */
+  if (result == GPDF_ERR_UNSUPPORTED) {
+    return broken(doc, at);
+  }
   if (result != GPDF_OK) {
     return result;
   }
@@ -479,6 +483,35 @@ static GPDF_Result starts_section(
   return result == GPDF_ERR_OOM ? result : GPDF_OK;
 }
 
+/*
+ * Whether an object or a trailer starts in these bytes.  After the last
+ * `startxref` there should be neither: one there means the newest revision's end is damaged or cut
+ * off, and the `startxref` found is an older revision's.
+ */
+static bool more_follows(const uint8_t * data, size_t length) {
+  size_t i;
+  for (i = 1; i + 7 <= length; i++) {
+    if (!memcmp(data + i, "trailer", 7) && gpdf_is_space(data[i - 1])) {
+      return true;
+    }
+  }
+  for (i = 4; i + 3 <= length; i++) {
+    if (!memcmp(data + i, "obj", 3) && gpdf_is_space(data[i - 1]) &&
+        data[i - 2] >= '0' && data[i - 2] <= '9' &&
+        (i + 3 == length || !gpdf_is_regular(data[i + 3]))) {
+      size_t at = i - 2;
+      while (at && data[at - 1] >= '0' && data[at - 1] <= '9') {
+        at--;
+      }
+      if (at >= 2 && gpdf_is_space(data[at - 1]) && data[at - 2] >= '0' &&
+          data[at - 2] <= '9') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /* The offset after the last `startxref`. */
 static GPDF_Result start(GPDF_Doc * doc, uint64_t * out) {
   uint64_t size = doc->source->size;
@@ -507,6 +540,10 @@ static GPDF_Result start(GPDF_Doc * doc, uint64_t * out) {
         }
       }
       gpdf_lexer_clear(&lexer);
+      if (result == GPDF_OK && !doc->strict &&
+          more_follows(view.data + i + 9, view.length - i - 9)) {
+        result = GPDF_ERR_CORRUPT;
+      }
       break;
     }
   }
@@ -594,7 +631,11 @@ static int compare_slots(const void * a, const void * b) {
   return x->order < y->order ? -1 : x->order > y->order;
 }
 
-/* Keep the first entry of each number, below the trailer's `/Size`. */
+/*
+ * Keep the first entry of each number.  One at or above the trailer's `/Size`
+ * is ignored (7.5.5) when strict; otherwise it is the `/Size` that is taken to
+ * be wrong, as other readers take it.
+ */
 static void settle(GPDF_Doc * doc, uint64_t size) {
   size_t kept = 0;
   size_t i;
@@ -607,8 +648,14 @@ static void settle(GPDF_Doc * doc, uint64_t size) {
       continue;
     }
     if (doc->slots[i].number >= size) {
-      beyond = beyond || doc->slots[i].kind != GPDF_ENTRY_FREE;
-      continue;
+      if (doc->slots[i].kind == GPDF_ENTRY_FREE) {
+        continue;
+      }
+      beyond = true;
+      if (doc->strict) {
+        continue;
+      }
+      doc->repaired = true;
     }
     doc->slots[kept++] = doc->slots[i];
   }
