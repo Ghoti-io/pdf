@@ -243,6 +243,8 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "a rewrite would break a signature";
   case GPDF_DIAG_SAVE_OBJECT_LOST:
     return "an object that cannot be read was written as null";
+  case GPDF_DIAG_SAVE_REPAIRED:
+    return "a repaired document cannot be appended to";
   case GPDF_DIAG_CODE_COUNT:
     break;
   }

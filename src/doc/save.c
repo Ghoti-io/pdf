@@ -21,7 +21,10 @@
 /**
  * @file save.c
  *
- * The full rewrite.  Two passes: the first follows references from the trailer
+ * Both ways of saving.  Appending copies the source, then writes the changed
+ * slots under their own numbers and a cross-reference section for them.
+ *
+ * The full rewrite takes two passes: the first follows references from the trailer
  * and numbers what it reaches, breadth first, and the second writes those
  * numbers in order.  Both write every object with the same function, the first
  * to nowhere, so that they cannot disagree about what is reached.
@@ -78,6 +81,7 @@ typedef struct Save {
   unsigned trims;
   bool signed_;
   bool streams; /* Object streams and a cross-reference stream. */
+  bool append;  /* References keep their numbers. */
 
   gpdf_Text body;  /* The object being written. */
   gpdf_Text chunk; /* Waiting for `write`. */
@@ -151,25 +155,9 @@ static GPDF_Result add_item(
   return GPDF_OK;
 }
 
-/* The slot of what a reference names, or `slot_count` for nothing. */
-static size_t named(const Save * s, GPDF_Ref ref) {
-  size_t slot = gpdf_doc_slot(s->doc, ref.number);
-  const gpdf_Slot * found;
-
-  if (slot == s->doc->slot_count) {
-    return slot;
-  }
-  found = &s->doc->slots[slot];
-  return found->kind == GPDF_ENTRY_FREE ||
-          ref.generation !=
-              (found->kind == GPDF_ENTRY_OFFSET ? found->generation : 0)
-      ? s->doc->slot_count
-      : slot;
-}
-
 /* The new number of what a reference names; 0 for nothing, which is null. */
 static GPDF_Result reach(Save * s, GPDF_Ref ref, uint32_t * number) {
-  size_t slot = named(s, ref);
+  size_t slot = gpdf_doc_named(s->doc, ref);
 
   *number = 0;
   if (slot == s->doc->slot_count) {
@@ -196,8 +184,14 @@ static GPDF_Result emit_body(
 static GPDF_Result emit_reference(void * context, GPDF_Ref ref) {
   Save * s = context;
   uint32_t number;
-  char text[24];
-  GPDF_Result result = reach(s, ref, &number);
+  char text[32];
+  GPDF_Result result;
+  if (s->append) {
+    return emit_body(s, text,
+        (size_t)snprintf(text, sizeof text, "%lu %u R",
+            (unsigned long)ref.number, (unsigned)ref.generation));
+  }
+  result = reach(s, ref, &number);
   if (result != GPDF_OK) {
     return result;
   }
@@ -236,7 +230,7 @@ static const GPDF_Object * written(
     const Save * s, const GPDF_Object * dictionary, const char * key) {
   const GPDF_Object * value = gpdf_dictionary_find(dictionary, key);
   return value && value->type == GPDF_OBJECT_REFERENCE &&
-          named(s, value->as.ref) == s->doc->slot_count
+          gpdf_doc_named(s->doc, value->as.ref) == s->doc->slot_count
       ? NULL
       : value;
 }
@@ -370,7 +364,7 @@ static GPDF_Result discover(Save * s) {
   }
   for (size_t n = 1; n <= s->count; n++) {
     const GPDF_Object * object = NULL;
-    GPDF_Result result = fetch(s, n, true, &object);
+    GPDF_Result result = fetch(s, n, false, &object);
     if (result == GPDF_OK) {
       s->signed_ = s->signed_ || holds_signature(object);
       result = put_object(s, object, false);
@@ -436,9 +430,9 @@ static GPDF_Result out_object(Save * s, uint32_t number) {
   return result;
 }
 
-/* Write `data` as a Flate stream object, after `dictionary` in `body`. */
-static GPDF_Result out_packed(
-    Save * s, uint32_t number, const uint8_t * data, size_t length) {
+/* Finish the Flate stream whose dictionary `body` has begun. */
+static GPDF_Result finish_packed(
+    Save * s, const uint8_t * data, size_t length) {
   uint8_t * compressed = NULL;
   size_t size = 0;
   GPDF_Result result = gpdf_encode(s->allocator, GPDF_ENCODE_FLATE, data,
@@ -452,11 +446,15 @@ static GPDF_Result out_packed(
   if (result == GPDF_OK) {
     result = emit_body(s, "\nendstream", 10);
   }
-  if (result == GPDF_OK) {
-    result = out_object(s, number);
-  }
   s->allocator->free_fn(s->allocator->ctx, compressed);
   return result;
+}
+
+/* Write `data` as a Flate stream object, after `dictionary` in `body`. */
+static GPDF_Result out_packed(
+    Save * s, uint32_t number, const uint8_t * data, size_t length) {
+  GPDF_Result result = finish_packed(s, data, length);
+  return result == GPDF_OK ? out_object(s, number) : result;
 }
 
 /* Write the object stream being filled, if it holds anything. */
@@ -510,7 +508,7 @@ static GPDF_Result pack(Save * s, uint32_t number) {
 static GPDF_Result out_objects(Save * s) {
   for (size_t n = 1; n <= s->count; n++) {
     const GPDF_Object * object = NULL;
-    GPDF_Result result = fetch(s, n, false, &object);
+    GPDF_Result result = fetch(s, n, true, &object);
     if (result == GPDF_OK) {
       result = put_object(s, object, true);
     }
@@ -575,17 +573,9 @@ static GPDF_Result original_id(Save * s, Id * id) {
   return result;
 }
 
-/* `/Size`, `/Root`, `/Info` and `/ID`, shared by both endings. */
-static GPDF_Result put_trailer(Save * s, const Id * id, size_t size) {
+static GPDF_Result put_id(Save * s, const Id * id) {
   GPDF_Object string;
-  GPDF_Result result = put_format(s, "/Size %zu/Root %lu 0 R", size,
-      (unsigned long)s->root);
-  if (result == GPDF_OK && s->info) {
-    result = put_format(s, "/Info %lu 0 R", (unsigned long)s->info);
-  }
-  if (result == GPDF_OK) {
-    result = emit_body(s, "/ID [", 5);
-  }
+  GPDF_Result result = emit_body(s, "/ID [", 5);
   string.type = GPDF_OBJECT_STRING;
   string.as.text.bytes = id->first;
   string.as.text.length = id->first_length;
@@ -601,6 +591,16 @@ static GPDF_Result put_trailer(Save * s, const Id * id, size_t size) {
     result = emit_body(s, "]", 1);
   }
   return result;
+}
+
+/* `/Size`, `/Root`, `/Info` and `/ID`, shared by both endings. */
+static GPDF_Result put_trailer(Save * s, const Id * id, size_t size) {
+  GPDF_Result result = put_format(s, "/Size %zu/Root %lu 0 R", size,
+      (unsigned long)s->root);
+  if (result == GPDF_OK && s->info) {
+    result = put_format(s, "/Info %lu 0 R", (unsigned long)s->info);
+  }
+  return result == GPDF_OK ? put_id(s, id) : result;
 }
 
 static GPDF_Result out_table(Save * s, const Id * id) {
@@ -688,6 +688,354 @@ static GPDF_Result out_xref_stream(Save * s, const Id * id) {
   return result;
 }
 
+/* The second string given or made; a file without a first takes it too. */
+static void choose_id(const Save * s, Id * id) {
+  id->second = s->options.id ? s->options.id : id->made;
+  id->second_length = s->options.id ? s->options.id_length : 16;
+  if (!id->first) {
+    id->first = id->second;
+    id->first_length = id->second_length;
+  }
+}
+
+/* ---- Appending ---------------------------------------------------------- */
+
+/* One entry of the section appended. */
+typedef struct Entry {
+  uint32_t number;
+  uint16_t generation; /* For a free one, what its number would take next. */
+  uint8_t used;
+  uint64_t field; /* The offset, or the next free number. */
+} Entry;
+
+/*
+ * Read every object, so that a repair any of them needs is known before
+ * anything is written.  One that cannot be read stays as it is in the file.
+ */
+static GPDF_Result read_all(Save * s) {
+  for (size_t i = 0; i < s->doc->slot_count; i++) {
+    const gpdf_Slot * slot = &s->doc->slots[i];
+    GPDF_Ref ref = {slot->number, gpdf_slot_generation(slot)};
+    const GPDF_Object * object = NULL;
+    GPDF_Result result;
+    if (slot->kind == GPDF_ENTRY_FREE || slot->edited) {
+      continue;
+    }
+    result = read_object(s, ref, &object);
+    if (result != GPDF_OK &&
+        !(result == GPDF_ERR_CORRUPT && !s->doc->strict)) {
+      return result;
+    }
+  }
+  return GPDF_OK;
+}
+
+static GPDF_Result out_source(Save * s) {
+  GPDF_Source * source = s->doc->source;
+  uint8_t last = '\n';
+
+  for (uint64_t at = 0; at < source->size;) {
+    gpdf_View view;
+    GPDF_Result result =
+        gpdf_source_view(source, s->allocator, at, CHUNK, &view);
+    if (result != GPDF_OK) {
+      return result;
+    }
+    if (view.length) {
+      last = view.data[view.length - 1];
+      at += view.length;
+      result = out(s, view.data, view.length);
+    } else {
+      result = GPDF_ERR_IO;
+    }
+    gpdf_view_release(&view, s->allocator);
+    if (result != GPDF_OK) {
+      return result;
+    }
+  }
+  return last == '\n' || last == '\r' ? GPDF_OK : out(s, "\n", 1);
+}
+
+/* The changed objects, and an entry for each. */
+static GPDF_Result out_changes(Save * s, Entry * entries, size_t * count) {
+  Entry * previous_free = &entries[0];
+  size_t made = 1; /* The first is object 0, kept for the free list. */
+
+  for (size_t i = 0; i < s->doc->slot_count; i++) {
+    const gpdf_Slot * slot = &s->doc->slots[i];
+    Entry * entry;
+    GPDF_Result result;
+    if (!slot->edited || !slot->number) {
+      continue;
+    }
+    entry = &entries[made++];
+    entry->number = slot->number;
+    entry->generation = gpdf_slot_generation(slot);
+    if (slot->edited == GPDF_EDIT_DELETED) {
+      /* One the file never had was never used. */
+      if (slot->kind != GPDF_ENTRY_FREE && entry->generation < UINT16_MAX) {
+        entry->generation++;
+      }
+      previous_free->field = slot->number;
+      previous_free = entry;
+      continue;
+    }
+    entry->used = 1;
+    entry->field = s->offset - s->doc->base;
+    result = put_object(s, slot->edit, true);
+    if (result == GPDF_OK) {
+      result = out_format(s, "%lu %u obj\n", (unsigned long)entry->number,
+          (unsigned)entry->generation);
+    }
+    if (result == GPDF_OK) {
+      result = out(s, s->body.bytes, s->body.length);
+    }
+    if (result == GPDF_OK) {
+      result = out(s, "\nendobj\n", 8);
+    }
+    if (result != GPDF_OK) {
+      return result;
+    }
+  }
+  /* Object 0 is written only when something was freed. */
+  entries[0].generation = UINT16_MAX;
+  if (previous_free == &entries[0]) {
+    memmove(entries, entries + 1, (made - 1) * sizeof *entries);
+    made--;
+  }
+  *count = made;
+  return GPDF_OK;
+}
+
+/* The end of the run of consecutive numbers that starts at `from`. */
+static size_t run(const Entry * entries, size_t count, size_t from) {
+  size_t end = from + 1;
+  while (end < count && entries[end].number == entries[end - 1].number + 1) {
+    end++;
+  }
+  return end;
+}
+
+/* The trailer as the document has it, with this section's own keys. */
+static GPDF_Result put_kept_trailer(Save * s, const Id * id, uint64_t size) {
+  /* What describes one section, and not the document. */
+  static const char * const OWN[] = {"Size", "Prev", "ID", "XRefStm", "Type",
+      "W", "Index", "Length", "Filter", "DecodeParms", "DL"};
+  const GPDF_Object * trailer = s->doc->trailer;
+  GPDF_Result result = put_format(s, "/Size %llu/Prev %llu",
+      (unsigned long long)size, (unsigned long long)s->doc->startxref);
+
+  for (size_t i = 0;
+       result == GPDF_OK && i < gpdf_dictionary_count(trailer); i++) {
+    const GPDF_Object * key = gpdf_dictionary_key(trailer, i);
+    size_t k = 0;
+    while (k < sizeof OWN / sizeof OWN[0] && !name_is(key, OWN[k])) {
+      k++;
+    }
+    if (k < sizeof OWN / sizeof OWN[0]) {
+      continue;
+    }
+    result = put_value(s, key);
+    if (result == GPDF_OK) {
+      result = emit_body(s, " ", 1);
+    }
+    if (result == GPDF_OK) {
+      result = put_value(s, gpdf_dictionary_value(trailer, i));
+    }
+  }
+  return result == GPDF_OK ? put_id(s, id) : result;
+}
+
+/* One more than any number used, and no less than the file's `/Size`. */
+static uint64_t unused(const Save * s) {
+  const GPDF_Object * stated =
+      gpdf_dictionary_find(s->doc->trailer, "Size");
+  uint64_t number = s->doc->slot_count
+      ? (uint64_t)s->doc->slots[s->doc->slot_count - 1].number + 1
+      : 1;
+  int64_t size = 0;
+  if (stated && gpdf_object_integer(stated, &size) == GPDF_OK && size > 0 &&
+      (uint64_t)size > number && size <= UINT32_MAX) {
+    number = (uint64_t)size;
+  }
+  return number;
+}
+
+static GPDF_Result out_appended_table(
+    Save * s, const Id * id, const Entry * entries, size_t count) {
+  uint64_t start = s->offset - s->doc->base;
+  GPDF_Result result = out(s, "xref\n", 5);
+
+  if (start > TABLE_OFFSET_MAX) {
+    return GPDF_ERR_LIMIT;
+  }
+  for (size_t i = 0; result == GPDF_OK && i < count;) {
+    size_t end = run(entries, count, i);
+    result = out_format(
+        s, "%lu %zu\n", (unsigned long)entries[i].number, end - i);
+    for (; result == GPDF_OK && i < end; i++) {
+      result = out_format(s, "%010llu %05u %c \n",
+          (unsigned long long)entries[i].field,
+          (unsigned)entries[i].generation, entries[i].used ? 'n' : 'f');
+    }
+  }
+  s->body.length = 0;
+  if (result == GPDF_OK) {
+    result = emit_body(s, "trailer\n<<", 10);
+  }
+  if (result == GPDF_OK) {
+    result = put_kept_trailer(s, id, unused(s));
+  }
+  if (result == GPDF_OK) {
+    result = put_format(
+        s, ">>\nstartxref\n%llu\n%%%%EOF\n", (unsigned long long)start);
+  }
+  if (result == GPDF_OK) {
+    result = out(s, s->body.bytes, s->body.length);
+  }
+  return result;
+}
+
+/* `entries` has room for one more: the stream lists itself. */
+static GPDF_Result out_appended_stream(
+    Save * s, const Id * id, Entry * entries, size_t count) {
+  uint64_t start = s->offset - s->doc->base;
+  uint64_t number = unused(s);
+  size_t wide = 1;
+  size_t width;
+  uint8_t * rows = NULL;
+  uint8_t * predicted = NULL;
+  GPDF_Result result;
+
+  if (number >= UINT32_MAX) {
+    return GPDF_ERR_LIMIT;
+  }
+  entries[count].number = (uint32_t)number;
+  entries[count].generation = 0;
+  entries[count].used = 1;
+  entries[count].field = start;
+  count++;
+  while (wide < 8 && start >> (8 * wide)) {
+    wide++;
+  }
+  width = 1 + wide + 2;
+  rows = s->allocator->calloc_fn(s->allocator->ctx, count, width);
+  predicted = s->allocator->calloc_fn(s->allocator->ctx, count, width + 1);
+  result = rows && predicted ? GPDF_OK : GPDF_ERR_OOM;
+  if (result == GPDF_OK) {
+    for (size_t n = 0; n < count; n++) {
+      uint8_t * row = rows + n * width;
+      row[0] = entries[n].used;
+      for (size_t i = 0; i < wide; i++) {
+        row[1 + i] = (uint8_t)(entries[n].field >> (8 * (wide - 1 - i)));
+      }
+      row[1 + wide] = (uint8_t)(entries[n].generation >> 8);
+      row[2 + wide] = (uint8_t)entries[n].generation;
+    }
+    result = gpdf_predict_png(
+        s->allocator, rows, count, width, 1, 2 /* Up */, predicted);
+  }
+  s->body.length = 0;
+  if (result == GPDF_OK) {
+    result = put_format(s, "<</Type /XRef/W [1 %zu 2]/Index [", wide);
+  }
+  for (size_t i = 0; result == GPDF_OK && i < count;) {
+    size_t end = run(entries, count, i);
+    result = put_format(s, "%s%lu %zu", i ? " " : "",
+        (unsigned long)entries[i].number, end - i);
+    i = end;
+  }
+  if (result == GPDF_OK) {
+    result = emit_body(s, "]", 1);
+  }
+  if (result == GPDF_OK) {
+    result = put_kept_trailer(s, id, number + 1);
+  }
+  if (result == GPDF_OK) {
+    result = put_format(s, "/DecodeParms <</Columns %zu/Predictor 12>>", width);
+  }
+  if (result == GPDF_OK) {
+    result = finish_packed(s, predicted, count * (width + 1));
+  }
+  if (result == GPDF_OK) {
+    result = out_format(s, "%lu 0 obj\n", (unsigned long)number);
+  }
+  if (result == GPDF_OK) {
+    result = out(s, s->body.bytes, s->body.length);
+  }
+  if (result == GPDF_OK) {
+    result = out_format(s, "\nendobj\nstartxref\n%llu\n%%%%EOF\n",
+        (unsigned long long)start);
+  }
+  s->allocator->free_fn(s->allocator->ctx, rows);
+  s->allocator->free_fn(s->allocator->ctx, predicted);
+  return result;
+}
+
+static GPDF_Result append(Save * s, Id * id) {
+  const GPDF_Object * type =
+      gpdf_dictionary_find(s->doc->trailer, "Type");
+  bool stream = name_is(type, "XRef");
+  Entry * entries;
+  size_t changes = 2; /* Object 0, and a cross-reference stream. */
+  size_t count = 0;
+  GPDF_Result result = GPDF_OK;
+
+  s->append = true;
+  if (!s->doc->repaired) {
+    result = read_all(s);
+  }
+  if (result == GPDF_OK && s->doc->repaired) {
+    result = gpdf_doc_refuse(
+        s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SAVE_REPAIRED, 0);
+    gpdf_diagnostics_add(s->doc->diagnostics, GPDF_DIAG_SAVE_REPAIRED, 0);
+  }
+  if (result != GPDF_OK) {
+    return result;
+  }
+  if (!s->doc->changed) {
+    result = out_source(s);
+    return result == GPDF_OK ? flush(s) : result;
+  }
+  result = original_id(s, id);
+  if (result == GPDF_OK && !stream &&
+      s->doc->source->size > TABLE_OFFSET_MAX) {
+    result = GPDF_ERR_LIMIT;
+  }
+  if (result != GPDF_OK) {
+    return result;
+  }
+  for (size_t i = 0; i < s->doc->slot_count; i++) {
+    changes += s->doc->slots[i].edited != GPDF_EDIT_NONE;
+  }
+  entries = s->allocator->calloc_fn(
+      s->allocator->ctx, changes, sizeof *entries);
+  if (!entries) {
+    return GPDF_ERR_OOM;
+  }
+  if (gsec_sha256_init(&s->sha) != GSEC_OK) {
+    result = GPDF_ERR_INTERNAL;
+  }
+  s->hashing = true;
+  if (result == GPDF_OK) {
+    result = out_source(s);
+  }
+  if (result == GPDF_OK) {
+    result = out_changes(s, entries, &count);
+  }
+  s->hashing = false;
+  if (result == GPDF_OK && gsec_sha256_final(&s->sha, id->made) != GSEC_OK) {
+    result = GPDF_ERR_INTERNAL;
+  }
+  if (result == GPDF_OK) {
+    choose_id(s, id);
+    result = stream ? out_appended_stream(s, id, entries, count)
+                    : out_appended_table(s, id, entries, count);
+  }
+  s->allocator->free_fn(s->allocator->ctx, entries);
+  return result == GPDF_OK ? flush(s) : result;
+}
+
 /* ---- Saving ------------------------------------------------------------- */
 
 /* The later of the header's version and the catalog's, as `M.m`. */
@@ -730,8 +1078,14 @@ static GPDF_Result save(Save * s, Id * id) {
   if (!s->numbers) {
     return GPDF_ERR_OOM;
   }
+  if (s->options.mode == GPDF_SAVE_APPEND) {
+    return append(s, id);
+  }
   result = discover(s);
   if (result == GPDF_OK && s->signed_ && !s->options.break_signatures) {
+    if (s->options.mode == GPDF_SAVE_AUTO) {
+      return append(s, id);
+    }
     result =
         gpdf_doc_refuse(s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SIGNED, 0);
     gpdf_diagnostics_add(s->doc->diagnostics, GPDF_DIAG_SIGNED, 0);
@@ -772,12 +1126,7 @@ static GPDF_Result save(Save * s, Id * id) {
   if (gsec_sha256_final(&s->sha, id->made) != GSEC_OK) {
     return GPDF_ERR_INTERNAL;
   }
-  id->second = s->options.id ? s->options.id : id->made;
-  id->second_length = s->options.id ? s->options.id_length : 16;
-  if (!id->first) {
-    id->first = id->second;
-    id->first_length = id->second_length;
-  }
+  choose_id(s, id);
   result = s->streams ? out_xref_stream(s, id) : out_table(s, id);
   return result == GPDF_OK ? flush(s) : result;
 }
@@ -790,7 +1139,9 @@ GPDF_Result gpdf_doc_save(GPDF_Doc * doc, const GPDF_SaveOptions * options,
 
   if (!doc || !write ||
       (options &&
-          (options->structure < GPDF_STRUCTURE_AUTO ||
+          (options->mode < GPDF_SAVE_AUTO ||
+              options->mode >= GPDF_SAVE_MODE_COUNT ||
+              options->structure < GPDF_STRUCTURE_AUTO ||
               options->structure >= GPDF_STRUCTURE_COUNT ||
               (options->id && !options->id_length)))) {
     return GPDF_ERR_INVALID;

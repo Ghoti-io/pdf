@@ -1,0 +1,7 @@
+# Where a reader reads a file differently after a change was appended to it, and
+# why.
+# This file keeps 65,542 objects, its catalog and page among them, in one object
+# stream.  PDFium finds no page once an update replaces the catalog, however the
+# update is written (by hand too); qpdf and pdf.js read the page.  Replacing any
+# other object of that stream does not lose it.
+pdfium pdfjs/test/pdfs/bug1978317.pdf: page

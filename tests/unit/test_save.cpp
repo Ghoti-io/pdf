@@ -25,6 +25,7 @@
  */
 
 #include "../../tools/rewrite/same.h"
+#include "../failing.hpp"
 
 #include <gtest/gtest.h>
 
@@ -449,9 +450,13 @@ TEST(Save, SignaturesAreNotBrokenUnasked) {
   };
   for (const string & source : sources) {
     Loaded l(source);
-    EXPECT_EQ(saved(l), refused(GPDF_ERR_UNSUPPORTED));
-    EXPECT_TRUE(l.reported(GPDF_DIAG_SIGNED));
     GPDF_SaveOptions options = {};
+    options.mode = GPDF_SAVE_REWRITE;
+    EXPECT_EQ(saved(l, &options), refused(GPDF_ERR_UNSUPPORTED));
+    EXPECT_TRUE(l.reported(GPDF_DIAG_SIGNED));
+    /* Unasked, a signed file is appended to: here with nothing to append. */
+    EXPECT_EQ(saved(l), source);
+    options.mode = GPDF_SAVE_AUTO;
     options.break_signatures = true;
     EXPECT_NE(saved(l, &options).substr(0, 1), "<");
   }
@@ -679,60 +684,6 @@ TEST(Encode, Arguments) {
 }
 
 /* ---- Allocation failure ------------------------------------------------- */
-
-struct Failing {
-  size_t left = SIZE_MAX;
-  size_t live = 0;
-  bool failed = false;
-  GPDF_Allocator allocator;
-
-  Failing() {
-    allocator = {this, [](void * c, size_t n) { return self(c)->take(malloc(n ? n : 1), n); },
-        [](void * c, size_t n, size_t s) {
-          Failing * f = self(c);
-          if (!f->may()) {
-            return static_cast<void *>(nullptr);
-          }
-          f->live++;
-          return calloc(n ? n : 1, s ? s : 1);
-        },
-        [](void * c, void * p, size_t n) {
-          Failing * f = self(c);
-          if (!f->may()) {
-            return static_cast<void *>(nullptr);
-          }
-          if (!p) {
-            f->live++;
-          }
-          return realloc(p, n ? n : 1);
-        },
-        [](void * c, void * p) {
-          if (p) {
-            self(c)->live--;
-          }
-          free(p);
-        }};
-  }
-  static Failing * self(void * c) {
-    return static_cast<Failing *>(c);
-  }
-  bool may() {
-    if (!left) {
-      failed = true;
-      return false;
-    }
-    left--;
-    return true;
-  }
-  void * take(void * p, size_t) {
-    if (!may()) {
-      free(p);
-      return nullptr;
-    }
-    live++;
-    return p;
-  }
-};
 
 TEST(AllocationFailure, SavingAndEncoding) {
   const string source = file({"<</Type /Catalog /Pages 2 0 R /A 3 0 R>>", PAGES,

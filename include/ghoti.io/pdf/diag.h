@@ -135,6 +135,7 @@ typedef enum {
 
   GPDF_DIAG_SIGNED,              ///< A rewrite would break a signature.
   GPDF_DIAG_SAVE_OBJECT_LOST,    ///< Unreadable, and written as null.
+  GPDF_DIAG_SAVE_REPAIRED,       ///< Repaired, so nothing can be appended.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

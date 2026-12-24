@@ -170,6 +170,19 @@ size_t gpdf_doc_slot(const GPDF_Doc * doc, uint32_t number) {
   return slot ? (size_t)(slot - doc->slots) : doc->slot_count;
 }
 
+size_t gpdf_doc_named(const GPDF_Doc * doc, GPDF_Ref ref) {
+  const gpdf_Slot * slot = find(doc, ref.number);
+  return !slot || slot->edited == GPDF_EDIT_DELETED ||
+          (!slot->edited && slot->kind == GPDF_ENTRY_FREE) ||
+          ref.generation != gpdf_slot_generation(slot)
+      ? doc->slot_count
+      : (size_t)(slot - doc->slots);
+}
+
+/* What the file holds, whatever the changes: what reading it goes by. */
+static GPDF_Result resolve_file(
+    GPDF_Doc * doc, GPDF_Ref ref, const GPDF_Object ** out);
+
 uint64_t gpdf_doc_cached_bytes(const GPDF_Doc * doc) {
   return doc ? gpdf_arena_bytes(doc->cache) + doc->stream_bytes : 0;
 }
@@ -178,7 +191,7 @@ uint64_t gpdf_doc_cached_bytes(const GPDF_Doc * doc) {
 static GPDF_Result resolve_length(
     void * context, GPDF_Ref ref, uint64_t * length) {
   const GPDF_Object * object = NULL;
-  GPDF_Result result = gpdf_doc_resolve(context, ref, &object);
+  GPDF_Result result = resolve_file(context, ref, &object);
   if (result != GPDF_OK) {
     return result;
   }
@@ -193,6 +206,14 @@ static GPDF_Result resolve_value(
     void * context, GPDF_Ref ref, const GPDF_Object ** out) {
   return gpdf_doc_resolve(context, ref, out);
 }
+
+static GPDF_Result resolve_file_value(
+    void * context, GPDF_Ref ref, const GPDF_Object ** out) {
+  return resolve_file(context, ref, out);
+}
+
+static GPDF_Result decode(GPDF_Doc * doc, const GPDF_Object * stream,
+    GPDF_ObjectResolver resolve, GPDF_Decoded * out);
 
 /* The object `number generation` written at a byte of the file. */
 static GPDF_Result at_offset(GPDF_Doc * doc, uint32_t number,
@@ -293,7 +314,7 @@ static GPDF_Result object_stream(
     return bad_stream(doc, 0);
   }
   offset = doc->base + slot->where;
-  result = gpdf_doc_resolve(doc, ref, &object);
+  result = resolve_file(doc, ref, &object);
   if (result != GPDF_OK) {
     return result;
   }
@@ -314,7 +335,7 @@ static GPDF_Result object_stream(
   /* The stream being decoded is needed by nothing its decoding reads. */
   slot = find(doc, number);
   slot->loading = 1;
-  result = gpdf_doc_stream_decode(doc, object, &decoded);
+  result = decode(doc, object, resolve_file_value, &decoded);
   slot->loading = 0;
   if (result != GPDF_OK) {
     return result;
@@ -463,15 +484,12 @@ static GPDF_Result relocate(GPDF_Doc * doc, const gpdf_Slot * slot,
   return result;
 }
 
-GPDF_Result gpdf_doc_resolve(
+static GPDF_Result resolve_file(
     GPDF_Doc * doc, GPDF_Ref ref, const GPDF_Object ** out) {
   gpdf_Slot * slot;
   const GPDF_Object * object = NULL;
   GPDF_Result result;
 
-  if (!doc || !out) {
-    return GPDF_ERR_INVALID;
-  }
   slot = find(doc, ref.number);
   if (!slot || slot->kind == GPDF_ENTRY_FREE ||
       ref.generation != (slot->kind == GPDF_ENTRY_OFFSET ? slot->generation
@@ -517,6 +535,24 @@ GPDF_Result gpdf_doc_resolve(
   return result;
 }
 
+GPDF_Result gpdf_doc_resolve(
+    GPDF_Doc * doc, GPDF_Ref ref, const GPDF_Object ** out) {
+  size_t at;
+  if (!doc || !out) {
+    return GPDF_ERR_INVALID;
+  }
+  at = gpdf_doc_named(doc, ref);
+  if (at == doc->slot_count) {
+    *out = doc->null;
+    return GPDF_OK;
+  }
+  if (doc->slots[at].edited) {
+    *out = doc->slots[at].edit;
+    return GPDF_OK;
+  }
+  return resolve_file(doc, ref, out);
+}
+
 GPDF_Result gpdf_doc_get(
     GPDF_Doc * doc, const GPDF_Object * object, const GPDF_Object ** out) {
   unsigned hops;
@@ -549,8 +585,8 @@ GPDF_Result gpdf_doc_dictionary_get(GPDF_Doc * doc,
   return gpdf_doc_get(doc, value ? value : doc->null, out);
 }
 
-GPDF_Result gpdf_doc_stream_decode(
-    GPDF_Doc * doc, const GPDF_Object * stream, GPDF_Decoded * out) {
+static GPDF_Result decode(GPDF_Doc * doc, const GPDF_Object * stream,
+    GPDF_ObjectResolver resolve, GPDF_Decoded * out) {
   GPDF_DecodeOptions options;
   GPDF_Result result;
 
@@ -569,7 +605,7 @@ GPDF_Result gpdf_doc_stream_decode(
   options.allocator = doc->allocator;
   options.limits = &doc->limits;
   options.diagnostics = doc->diagnostics;
-  options.resolve = resolve_value;
+  options.resolve = resolve;
   options.resolve_context = doc;
   options.decoded_total = &doc->decoded_total;
   result = gpdf_stream_decode(stream, &options, out);
@@ -577,6 +613,11 @@ GPDF_Result gpdf_doc_stream_decode(
     doc->failure = out->failure;
   }
   return result;
+}
+
+GPDF_Result gpdf_doc_stream_decode(
+    GPDF_Doc * doc, const GPDF_Object * stream, GPDF_Decoded * out) {
+  return decode(doc, stream, resolve_value, out);
 }
 
 /* ---- The document ------------------------------------------------------ */
@@ -619,6 +660,7 @@ void gpdf_doc_free(GPDF_Doc * doc) {
   }
   forget(doc);
   gpdf_doc_features_free(doc);
+  gpdf_arena_destroy(doc->edits);
   gpdf_arena_destroy(doc->fixed);
   gpdf_diagnostics_destroy(doc->diagnostics);
   doc->allocator->free_fn(doc->allocator->ctx, doc->slots);

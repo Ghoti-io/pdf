@@ -35,6 +35,7 @@
  * destinations and layers, asked for in opposite orders.
  */
 
+#include "../../tools/rewrite/change.h"
 #include "../../tools/rewrite/same.h"
 
 #include <ghoti.io/pdf/pdf.h>
@@ -42,11 +43,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 18
+#define OUTCOMES 20
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
  * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
  * was built on a document: pages, an outline, layers, named destinations; then
- * saving: rewritten, refused. */
+ * saving: rewritten, refused; a change appended, not appended. */
 static int saw[OUTCOMES];
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size);
@@ -505,6 +506,7 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
   GPDF_Result result;
 
   memset(&save, 0, sizeof save);
+  save.mode = GPDF_SAVE_REWRITE;
   save.structure = (GPDF_Structure)(flags % GPDF_STRUCTURE_COUNT);
   save.compress_streams = (flags & 0x04) == 0;
   save.break_signatures = (flags & 0x02) != 0;
@@ -542,6 +544,81 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
   free(out);
   free(again);
   gpdf_doc_free(original);
+  gpdf_doc_free(reloaded);
+  gpdf_source_destroy(one_source);
+  gpdf_source_destroy(two_source);
+}
+
+static bool may_refuse(GPDF_Result result) {
+  return result == GPDF_ERR_UNSUPPORTED || result == GPDF_ERR_LIMIT ||
+      result == GPDF_ERR_CORRUPT;
+}
+
+/* Change a document, append the change, and read it back. */
+static void appended(
+    const uint8_t * data, size_t size, bool strict, uint8_t flags) {
+  GPDF_SaveOptions save;
+  GPDF_LoadOptions options;
+  GPDF_Source * one_source = NULL;
+  GPDF_Source * two_source = NULL;
+  GPDF_Doc * changed = NULL;
+  GPDF_Doc * reloaded = NULL;
+  GPDF_Ref ref = {0, 0};
+  uint8_t * out = NULL;
+  uint8_t * again = NULL;
+  size_t length = 0;
+  size_t again_length = 0;
+  GPDF_Result result;
+
+  memset(&options, 0, sizeof options);
+  options.strict = strict;
+  if (gpdf_source_create_memory(NULL, data, size, &one_source) != GPDF_OK ||
+      gpdf_doc_load(NULL, one_source, &options, &changed) != GPDF_OK) {
+    abort();
+  }
+  result = gpdf_change(changed);
+  /* One object more deleted, chosen by the input, but never the catalog. */
+  if (result == GPDF_OK && size) {
+    GPDF_Ref root = {0, 0};
+    gpdf_object_reference(
+        gpdf_dictionary_find(gpdf_doc_trailer(changed), "Root"), &root);
+    ref.number = data[size / 2] % 16u;
+    if (ref.number != root.number) {
+      result = gpdf_doc_delete(changed, ref);
+      result = result == GPDF_ERR_INVALID ? GPDF_OK : result;
+    }
+  }
+  memset(&save, 0, sizeof save);
+  save.mode = GPDF_SAVE_APPEND;
+  save.compress_streams = (flags & 0x04) == 0;
+  if (result == GPDF_OK) {
+    result = gpdf_doc_save_to_memory(changed, &save, &out, &length);
+  }
+  if (result != GPDF_OK) {
+    saw[19] = 1;
+    if (!may_refuse(result)) {
+      abort();
+    }
+  } else {
+    saw[18] = 1;
+    if (length <= size || memcmp(out, data, size) ||
+        gpdf_doc_save_to_memory(changed, &save, &again, &again_length) !=
+            GPDF_OK ||
+        !gpdf_same_bytes(out, length, again, again_length) ||
+        gpdf_source_create_memory(NULL, out, length, &two_source) !=
+            GPDF_OK) {
+      abort();
+    }
+    options.strict = false;
+    if (gpdf_doc_load(NULL, two_source, &options, &reloaded) != GPDF_OK ||
+        gpdf_same_graph(changed, reloaded, NULL) ||
+        gpdf_doc_is_repaired(reloaded)) {
+      abort();
+    }
+  }
+  free(out);
+  free(again);
+  gpdf_doc_free(changed);
   gpdf_doc_free(reloaded);
   gpdf_source_destroy(one_source);
   gpdf_source_destroy(two_source);
@@ -612,6 +689,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     features(from_memory, from_callbacks);
     saw[11] |= gpdf_doc_is_repaired(from_memory);
     rewritten(data, size, from_memory, options.strict, flags);
+    appended(data, size, options.strict, flags);
   } else if (first == GPDF_ERR_CORRUPT) {
     saw[9] = 1;
   } else if (first == GPDF_ERR_LIMIT) {

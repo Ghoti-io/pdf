@@ -46,7 +46,15 @@ typedef struct gpdf_Slot {
   uint32_t index;
   uint64_t where; /* Offset as written, or object stream number. */
   const GPDF_Object * object; /* Once read. */
+  const GPDF_Object * edit;   /* What an edit put here; in `edits`. */
+  uint8_t edited;             /* GPDF_EDIT_* */
+  uint8_t holds;              /* It is an object stream; see gpdf_doc_edit. */
 } gpdf_Slot;
+
+/* gpdf_Slot.edited */
+#define GPDF_EDIT_NONE 0
+#define GPDF_EDIT_SET 1     /* Replaced, or new. */
+#define GPDF_EDIT_DELETED 2 /* `edit` is the null object. */
 
 /* A decoded object stream. */
 typedef struct gpdf_ObjectStream {
@@ -94,10 +102,24 @@ struct GPDF_Doc {
   size_t trailer_count;
 
   struct gpdf_Features * features; /* What was read by shared.h; or NULL. */
+
+  uint64_t startxref; /* Where the newest section is, as written. */
+  GPDF_Arena * edits; /* The change set's objects; or NULL. */
+  bool changed;
+  bool holders_marked;
 };
 
 /* The place of a number in `slots`, or `slot_count` when it has none. */
 size_t gpdf_doc_slot(const GPDF_Doc * doc, uint32_t number);
+
+/* The generation a reference to an object must give. */
+static inline uint16_t gpdf_slot_generation(const gpdf_Slot * slot) {
+  return slot->kind == GPDF_ENTRY_OFFSET ? slot->generation : 0;
+}
+
+/* The slot of what a reference names, the changes counted; `slot_count` for
+ * nothing. */
+size_t gpdf_doc_named(const GPDF_Doc * doc, GPDF_Ref ref);
 
 /* Record why something was refused, and return `result`. */
 GPDF_Result gpdf_doc_refuse(GPDF_Doc * doc, GPDF_Result result,

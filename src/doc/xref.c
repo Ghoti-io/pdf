@@ -689,6 +689,7 @@ GPDF_Result gpdf_doc_read_xref(GPDF_Doc * doc) {
       }
     }
   }
+  doc->startxref = offset;
   while (result == GPDF_OK) {
     const GPDF_Object * trailer = NULL;
     const GPDF_Object * previous;

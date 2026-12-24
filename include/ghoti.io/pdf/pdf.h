@@ -33,6 +33,7 @@
 #include <ghoti.io/pdf/core.h>
 #include <ghoti.io/pdf/diag.h>
 #include <ghoti.io/pdf/doc.h>
+#include <ghoti.io/pdf/edit.h>
 #include <ghoti.io/pdf/encode.h>
 #include <ghoti.io/pdf/layer.h>
 #include <ghoti.io/pdf/outline.h>

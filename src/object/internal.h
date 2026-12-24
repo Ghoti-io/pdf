@@ -95,6 +95,13 @@ typedef struct gpdf_Text {
 GPDF_Result gpdf_text_append(void * context, const void * bytes,
     size_t length);
 
+/**
+ * A copy of an object and everything in it.  ::GPDF_ERR_LIMIT past `depth`
+ * arrays and dictionaries inside one another.
+ */
+GPDF_Result gpdf_object_copy(GPDF_Arena * arena, const GPDF_Object * object,
+    unsigned depth, const GPDF_Object ** out);
+
 /** Bytes from the arena, aligned for any type, or NULL. */
 void * gpdf_arena_alloc(GPDF_Arena * arena, size_t size);
 

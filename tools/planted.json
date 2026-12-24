@@ -455,7 +455,7 @@
   "find": "      ref.generation != (slot->kind == GPDF_ENTRY_OFFSET ? slot->generation\n                                                         : 0)) {",
   "replace": "      0) {",
   "tests": [
-   "testDoc"
+   "testEdit"
   ]
  },
  {
@@ -955,9 +955,9 @@
  },
  {
   "id": "save-generation-ignored",
-  "file": "doc/save.c",
-  "find": "              (found->kind == GPDF_ENTRY_OFFSET ? found->generation : 0)\n      ? s->doc->slot_count",
-  "replace": "              ref.generation\n      ? s->doc->slot_count",
+  "file": "doc/doc.c",
+  "find": "          ref.generation != gpdf_slot_generation(slot)\n      ? doc->slot_count",
+  "replace": "          false\n      ? doc->slot_count",
   "tests": [
    "testSave"
   ]
@@ -966,7 +966,7 @@
   "id": "save-object-numbered-twice",
   "file": "doc/save.c",
   "find": "  if (!s->numbers[slot]) {",
-  "replace": "  if (!s->numbers[slot] || ref.number == 3) {",
+  "replace": "  if (!s->numbers[slot] || s->count < 8) {",
   "tests": [
    "testSave"
   ]
@@ -1208,8 +1208,8 @@
  {
   "id": "save-dangling-filter-not-absent",
   "file": "doc/save.c",
-  "find": "          named(s, value->as.ref) == s->doc->slot_count\n      ? NULL",
-  "replace": "          named(s, value->as.ref) > s->doc->slot_count\n      ? NULL",
+  "find": "          gpdf_doc_named(s->doc, value->as.ref) == s->doc->slot_count\n      ? NULL",
+  "replace": "          gpdf_doc_named(s->doc, value->as.ref) > s->doc->slot_count\n      ? NULL",
   "tests": [
    "testSave"
   ]
@@ -1221,6 +1221,249 @@
   "replace": "",
   "tests": [
    "testSave"
+  ]
+ },
+ {
+  "id": "edit-not-marked-changed",
+  "file": "doc/edit.c",
+  "find": "  doc->changed = true;\n",
+  "replace": "",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-features-kept",
+  "file": "doc/edit.c",
+  "find": "  gpdf_doc_features_free(doc);\n",
+  "replace": "",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-encrypted-allowed",
+  "file": "doc/edit.c",
+  "find": "  if (doc->encrypted) {",
+  "replace": "  if (false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-holder-allowed",
+  "file": "doc/edit.c",
+  "find": "doc->slots[*out].holds ? GPDF_ERR_INVALID",
+  "replace": "false ? GPDF_ERR_INVALID",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-size-ignored",
+  "file": "doc/edit.c",
+  "find": "    number = (uint64_t)size;\n",
+  "replace": "",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-object-limit-ignored",
+  "file": "doc/edit.c",
+  "find": "|| doc->slot_count >= doc->limits.max_objects",
+  "replace": "",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-info-kept",
+  "file": "doc/edit.c",
+  "find": "    kept += !(length == 4 && !memcmp(name, \"Info\", 4));",
+  "replace": "    kept += 1;",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-info-unnamed",
+  "file": "doc/edit.c",
+  "find": "      gpdf_doc_named(doc, *info) == doc->slot_count) {",
+  "replace": "      false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-deleted-still-named",
+  "file": "doc/doc.c",
+  "find": "  return !slot || slot->edited == GPDF_EDIT_DELETED ||",
+  "replace": "  return !slot ||",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-not-seen",
+  "file": "doc/doc.c",
+  "find": "  if (doc->slots[at].edited) {",
+  "replace": "  if (false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-length-from-change",
+  "file": "doc/doc.c",
+  "find": "GPDF_Result result = resolve_file(context, ref, &object);",
+  "replace": "GPDF_Result result = gpdf_doc_resolve(context, ref, &object);",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "edit-nesting-unbounded",
+  "file": "object/object.c",
+  "find": "  case GPDF_OBJECT_ARRAY:\n    if (!depth) {",
+  "replace": "  case GPDF_OBJECT_ARRAY:\n    if (false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-no-newline",
+  "file": "doc/save.c",
+  "find": "  return last == '\\n' || last == '\\r' ? GPDF_OK : out(s, \"\\n\", 1);",
+  "replace": "  return GPDF_OK;",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-offset-from-start",
+  "file": "doc/save.c",
+  "find": "    entry->field = s->offset - s->doc->base;",
+  "replace": "    entry->field = s->offset;",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-generation-kept",
+  "file": "doc/save.c",
+  "find": "        entry->generation++;\n",
+  "replace": "",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-unused-generation",
+  "file": "doc/save.c",
+  "find": "      if (slot->kind != GPDF_ENTRY_FREE && entry->generation < UINT16_MAX) {",
+  "replace": "      if (entry->generation < UINT16_MAX) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-free-list-unlinked",
+  "file": "doc/save.c",
+  "find": "      previous_free->field = slot->number;\n",
+  "replace": "",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-free-head-always",
+  "file": "doc/save.c",
+  "find": "  if (previous_free == &entries[0]) {",
+  "replace": "  if (false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-repaired-allowed",
+  "file": "doc/save.c",
+  "find": "  if (result == GPDF_OK && s->doc->repaired) {",
+  "replace": "  if (false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-not-all-read",
+  "file": "doc/save.c",
+  "find": "    result = read_all(s);",
+  "replace": "    result = GPDF_OK;",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-signed-rewritten",
+  "file": "doc/save.c",
+  "find": "    if (s->options.mode == GPDF_SAVE_AUTO) {",
+  "replace": "    if (false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-references-renumbered",
+  "file": "doc/save.c",
+  "find": "  if (s->append) {\n    return emit_body",
+  "replace": "  if (false) {\n    return emit_body",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-prev-missing",
+  "file": "doc/save.c",
+  "find": "\"/Size %llu/Prev %llu\",",
+  "replace": "\"/Size %llu/Was %llu\",",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-trailer-keys-dropped",
+  "file": "doc/save.c",
+  "find": "    if (k < sizeof OWN / sizeof OWN[0]) {",
+  "replace": "    if (!name_is(key, \"Root\") && !name_is(key, \"Info\")) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-stream-as-table",
+  "file": "doc/save.c",
+  "find": "  bool stream = name_is(type, \"XRef\");",
+  "replace": "  bool stream = false;",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-unchanged-grows",
+  "file": "doc/save.c",
+  "find": "  if (!s->doc->changed) {",
+  "replace": "  if (false) {",
+  "tests": [
+   "testEdit"
+  ]
+ },
+ {
+  "id": "append-content-not-hashed",
+  "file": "doc/save.c",
+  "find": "  s->hashing = true;\n  if (result == GPDF_OK) {\n    result = out_source(s);",
+  "replace": "  s->hashing = false;\n  if (result == GPDF_OK) {\n    result = out_source(s);",
+  "tests": [
+   "testEdit"
   ]
  }
 ]

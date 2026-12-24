@@ -3,7 +3,7 @@
 This library handles a PDF file as a document. Of what is described here, the
 object layer, the stream filters, the reader with its repair, and pages,
 labels, outlines, destinations, optional content and writing a document out in
-full are built.  Saving by adding to the end of a file is not.
+full are built, and so are changing a document and appending the changes.
 
 ## What it is for
 
@@ -189,6 +189,32 @@ with a cycle, where both believe `/Count`; three files with no page to be
 found, which both count as one) and one layer, `ON` through `/AS`, which pdf.js
 does not apply. PDFium tells no layer states, so layers rest on pdf.js.
 
+## Changing a document
+
+The loaded file is never written to. An edit is kept beside it, in the slot of
+the object's number, and everything that resolves references sees it; reading
+the file itself (object streams, an indirect `/Length`) does not. A new object
+takes the number after the highest in use. Objects given are copied, so the
+document depends on nothing of the caller's. A stream that holds other objects
+cannot be changed, since an appended file would still point into it.
+
+## Appending a change
+
+The source is copied byte for byte, then each changed object is written under
+its own number, then a cross-reference section for them with `/Prev` pointing at
+the file's newest one. The section has that one's form, a table or a stream, so
+a file's readers meet nothing it did not already ask of them. Deleted objects
+are listed as free. The trailer keeps what it had, and the first string of
+`/ID`.
+
+A repaired document is refused: its offsets cannot be trusted, and another
+reader may repair it differently. Because a repair can show only when an object
+is first read, every object is read before anything is written. With nothing
+changed, the output is the source.
+
+Unless the caller chooses, a signed document is appended to and any other
+rewritten.
+
 ## Writing a document in full
 
 - **What `/Root` and `/Info` lead to is written**, numbered from 1 in the order
@@ -204,9 +230,9 @@ does not apply. PDFium tells no layer states, so layers rest on pdf.js.
   a table. The version is the later of the header's and the catalog's.
 - **The same input gives the same bytes**, and rewriting a rewrite changes
   nothing. The second string of `/ID` is a digest of what is written.
-- **A signed document is refused** unless the caller says to break it, and an
-  encrypted one until decryption exists. Both refusals come before any byte is
-  written.
+- **A signed document is refused** when a rewrite is asked for, unless the
+  caller says to break it; an encrypted one is refused until decryption exists.
+  Both refusals come before any byte is written.
 - **The cache is emptied as it fills**, so a file larger than `max_cache_bytes`
   saves. At most sixteen times, which bounds what one save can be made to
   decode.

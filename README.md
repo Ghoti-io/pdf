@@ -1,8 +1,9 @@
 # Ghoti.io PDF
 
-**This library reads PDF files, damaged ones included, and writes them out
-again.** It opens a file, finds and reads its objects and pages, decodes their
-streams, and saves the document in full.
+**This library reads PDF files, damaged ones included, changes them and writes
+them out again.** It opens a file, finds and reads its objects and pages,
+decodes their streams, and saves the document, anew or by adding the changes to
+the end.
 
 It is meant to become the part that handles a PDF file as a document: opening
 it (damaged ones too), changing it, saving it, encrypting it and signing it.
@@ -11,7 +12,6 @@ It is written in C17, works from C++, and is part of the
 
 ## What's planned
 
-- Saving by adding to the end of a file, and changing what a document holds.
 - Merging, splitting and reordering pages; forms, annotations and attachments.
 - Passwords and encryption.
 - Signing, and checking signatures.
@@ -38,10 +38,13 @@ The library has not had its first release, so any of this can still change.
   ([`page.h`](include/ghoti.io/pdf/page.h),
   [`outline.h`](include/ghoti.io/pdf/outline.h),
   [`layer.h`](include/ghoti.io/pdf/layer.h)).
-- Writing a document out in full
-  ([`save.h`](include/ghoti.io/pdf/save.h)): a damaged file comes out repaired,
-  and the same input gives the same bytes. Signed and encrypted files are
-  refused, except that a signature can be broken on request.
+- Changing a document: replacing, adding and deleting objects, and setting the
+  information dictionary ([`edit.h`](include/ghoti.io/pdf/edit.h)).
+- Saving it ([`save.h`](include/ghoti.io/pdf/save.h)). Written anew, a damaged
+  file comes out repaired. Appended to, the file as it was is left in front of
+  the changes, which is what keeps a signature good, and is what a signed file
+  gets unless you say otherwise; a repaired file cannot be appended to. Either
+  way the same input gives the same bytes. Encrypted files are refused.
 - Encoding with Flate, ASCIIHex, ASCII85 and the PNG predictors
   ([`encode.h`](include/ghoti.io/pdf/encode.h)).
 - Repairing a damaged file as it is read, and saying that it did. It is on

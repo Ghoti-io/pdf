@@ -7,12 +7,12 @@
 """Ask other readers about the rewrites `check` left.
 
 usage: compare.py qpdf DIRECTORY
-       compare.py pages DIRECTORY
+       compare.py pages DIRECTORY EXPECTED
 
 `qpdf`: `qpdf --check` must be clean on every rewrite of a file it is clean on.
 `pages`: what PDFium and pdf.js read of each original (written by
 tools/pages/pdfium.py and pdfjs.mjs into `before` and `after`) must be what
-they read of its rewrite, but for the differences listed in expected.txt.
+they read of its rewrite, but for the differences listed in EXPECTED.
 """
 
 import concurrent.futures
@@ -41,7 +41,8 @@ def qpdf(directory):
         original, new = pair
         before = check(original)[0]
         table = new[:-len('.pdf')] + '.table.pdf'
-        return original, before, [(v, *check(v)) for v in (new, table)]
+        both = [new, table] if os.path.exists(table) else [new]
+        return original, before, [(v, *check(v)) for v in both]
 
     totals = {'clean': 0, 'clean-after': 0, 'other': 0, 'other-after': 0}
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
@@ -70,10 +71,9 @@ def read(directory, number, reader):
     return found
 
 
-def pages(directory):
+def pages(directory, expected_file):
     originals = open(os.path.join(directory, 'originals')).read().splitlines()
-    here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, 'expected.txt')) as f:
+    with open(expected_file) as f:
         expected = set(l for l in f.read().splitlines()
                        if l and not l.startswith('#'))
     found = set()
@@ -104,4 +104,4 @@ def pages(directory):
 if __name__ == '__main__':
     if sys.argv[1] == 'qpdf':
         sys.exit(qpdf(sys.argv[2]))
-    sys.exit(pages(sys.argv[2]))
+    sys.exit(pages(sys.argv[2], sys.argv[3]))

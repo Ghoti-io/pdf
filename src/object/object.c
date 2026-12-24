@@ -246,6 +246,89 @@ GPDF_Result gpdf_object_new_stream(GPDF_Arena * arena,
   return GPDF_OK;
 }
 
+/* The parts of a list, copied. */
+static GPDF_Result deep_parts(GPDF_Arena * arena,
+    const GPDF_Object * const * parts, size_t count, unsigned depth,
+    const GPDF_Object * const ** out) {
+  const GPDF_Object ** copy = NULL;
+  if (count) {
+    copy = gpdf_arena_alloc(arena, count * sizeof *copy);
+    if (!copy) {
+      return GPDF_ERR_OOM;
+    }
+  }
+  for (size_t i = 0; i < count; i++) {
+    GPDF_Result result = gpdf_object_copy(arena, parts[i], depth, &copy[i]);
+    if (result != GPDF_OK) {
+      return result;
+    }
+  }
+  *out = copy;
+  return GPDF_OK;
+}
+
+GPDF_Result gpdf_object_copy(GPDF_Arena * arena, const GPDF_Object * source,
+    unsigned depth, const GPDF_Object ** out) {
+  gpdf_KeyIndex * order;
+  size_t count;
+  MAKE(source->type);
+  *object = *source;
+  switch (source->type) {
+  case GPDF_OBJECT_STRING:
+  case GPDF_OBJECT_NAME:
+    return new_text(
+        arena, source->type, source->as.text.bytes, source->as.text.length, out);
+  case GPDF_OBJECT_ARRAY:
+    if (!depth) {
+      return GPDF_ERR_LIMIT;
+    }
+    result = deep_parts(arena, source->as.array.items, source->as.array.count,
+        depth - 1, &object->as.array.items);
+    break;
+  case GPDF_OBJECT_DICTIONARY:
+    if (!depth) {
+      return GPDF_ERR_LIMIT;
+    }
+    count = source->as.dictionary.count;
+    result = deep_parts(arena, source->as.dictionary.keys, count, depth - 1,
+        &object->as.dictionary.keys);
+    if (result == GPDF_OK) {
+      result = deep_parts(arena, source->as.dictionary.values, count,
+          depth - 1, &object->as.dictionary.values);
+    }
+    if (result == GPDF_OK && count) {
+      order = gpdf_arena_alloc(arena, count * sizeof *order);
+      if (!order) {
+        return GPDF_ERR_OOM;
+      }
+      /* The same order, over the bytes of the new keys. */
+      for (size_t i = 0; i < count; i++) {
+        order[i].index = source->as.dictionary.order[i].index;
+        order[i].bytes =
+            object->as.dictionary.keys[order[i].index]->as.text.bytes;
+        order[i].length = source->as.dictionary.order[i].length;
+      }
+      object->as.dictionary.order = order;
+    }
+    break;
+  case GPDF_OBJECT_STREAM: {
+    const GPDF_Object * dictionary = NULL;
+    result = gpdf_object_copy(
+        arena, source->as.stream.dictionary, depth, &dictionary);
+    return result == GPDF_OK
+        ? gpdf_object_new_stream(arena, dictionary, source->as.stream.bytes,
+              source->as.stream.length, out)
+        : result;
+  }
+  default:
+    break;
+  }
+  if (result == GPDF_OK) {
+    *out = object;
+  }
+  return result;
+}
+
 GPDF_ObjectType gpdf_object_type(const GPDF_Object * object) {
   return object ? object->type : GPDF_OBJECT_NULL;
 }

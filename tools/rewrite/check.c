@@ -27,9 +27,15 @@
  * directory, with a list of them beside a list of their originals, for other
  * readers to be asked.
  *
+ * Then change each document a little, append the change, and hold that to the
+ * same: the original is its beginning, it loads without repair, and it holds
+ * what the changed document holds.  Those are left in `append` under the
+ * directory, with their own two lists.
+ *
  * usage: check OUTPUT-DIRECTORY LIST
  */
 
+#include "change.h"
 #include "same.h"
 
 #include <stdio.h>
@@ -50,6 +56,7 @@ static const Variant VARIANTS[] = {
 
 static unsigned long files, unloaded, saved, lost, repaired_sources;
 static unsigned long refused[GPDF_DIAG_CODE_COUNT], refusals, wrong;
+static unsigned long appended, not_appended[GPDF_DIAG_CODE_COUNT];
 
 static void fail(const char * path, const char * variant, const char * what) {
   printf("WRONG %s [%s]: %s\n", path, variant, what);
@@ -133,6 +140,7 @@ static void one(const char * path, const char * directory, unsigned number,
       unload(&a);
       break;
     }
+    options.mode = GPDF_SAVE_REWRITE;
     options.structure = variant->structure;
     options.compress_streams = variant->compress;
     result = gpdf_doc_save_to_memory(a.doc, &options, &out, &length);
@@ -226,6 +234,82 @@ static void one(const char * path, const char * directory, unsigned number,
   free(data);
 }
 
+static void append(const char * path, const char * directory, unsigned number,
+    FILE * originals, FILE * rewritten) {
+  size_t size = 0;
+  uint8_t * data = slurp(path, &size);
+  GPDF_SaveOptions options = {0};
+  File a = {0};
+  uint8_t * out = NULL;
+  size_t length = 0;
+  GPDF_Result result;
+
+  if (!data || load(&a, data, size, false) != GPDF_OK ||
+      gpdf_doc_is_encrypted(a.doc)) {
+    unload(&a);
+    free(data);
+    return;
+  }
+  options.mode = GPDF_SAVE_APPEND;
+  result = gpdf_change(a.doc);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_save_to_memory(a.doc, &options, &out, &length);
+  }
+  if (result != GPDF_OK) {
+    const GPDF_Diagnostics * all = gpdf_doc_diagnostics(a.doc);
+    size_t count = gpdf_diagnostics_count(all);
+    GPDF_DiagnosticCode code = count
+        ? gpdf_diagnostics_get(all, count - 1)->code
+        : GPDF_DIAG_NONE;
+    if (!gpdf_doc_is_repaired(a.doc)) {
+      printf("NOT APPENDED %s: %s: %s\n", path, gpdf_result_string(result),
+          gpdf_diagnostic_string(code));
+    }
+    not_appended[code]++;
+  } else {
+    File b = {0};
+    uint8_t * again = NULL;
+    size_t again_length = 0;
+    uint32_t at = 0;
+    char name[4096];
+
+    appended++;
+    if (length <= size || memcmp(out, data, size)) {
+      fail(path, "append", "the original is not its beginning");
+    }
+    if (gpdf_doc_save_to_memory(
+            a.doc, &options, &again, &again_length) != GPDF_OK ||
+        !gpdf_same_bytes(out, length, again, again_length)) {
+      fail(path, "append", "saved twice, two files");
+    }
+    free(again);
+    if (load(&b, out, length, false) != GPDF_OK) {
+      fail(path, "append", "the result does not load");
+    } else {
+      const char * why = gpdf_same_graph(a.doc, b.doc, &at);
+      if (why) {
+        char text[128];
+        snprintf(text, sizeof text, "%s, at %u", why, at);
+        fail(path, "append", text);
+      }
+      if (gpdf_doc_is_repaired(b.doc)) {
+        fail(path, "append", "the result needed repair");
+      }
+    }
+    unload(&b);
+    snprintf(name, sizeof name, "%s/append/%u.pdf", directory, number);
+    if (!keep(name, out, length)) {
+      fail(path, "append", "cannot be kept");
+    } else {
+      fprintf(originals, "%s\n", path);
+      fprintf(rewritten, "%s\n", name);
+    }
+  }
+  free(out);
+  unload(&a);
+  free(data);
+}
+
 int main(int argc, char * argv[]) {
   char path[4096];
   char name[4096];
@@ -233,6 +317,8 @@ int main(int argc, char * argv[]) {
   FILE * list;
   FILE * originals;
   FILE * rewritten;
+  FILE * append_originals;
+  FILE * append_rewritten;
   size_t i;
 
   if (argc != 3 || !(list = fopen(argv[2], "r"))) {
@@ -243,17 +329,23 @@ int main(int argc, char * argv[]) {
   originals = fopen(name, "w");
   snprintf(name, sizeof name, "%s/rewritten", argv[1]);
   rewritten = fopen(name, "w");
-  if (!originals || !rewritten) {
+  snprintf(name, sizeof name, "%s/append/originals", argv[1]);
+  append_originals = fopen(name, "w");
+  snprintf(name, sizeof name, "%s/append/rewritten", argv[1]);
+  append_rewritten = fopen(name, "w");
+  if (!originals || !rewritten || !append_originals || !append_rewritten) {
     fprintf(stderr, "check: cannot write to %s\n", argv[1]);
     return 2;
   }
   while (fgets(path, sizeof path, list)) {
     path[strcspn(path, "\n")] = 0;
-    one(path, argv[1], number++, originals, rewritten);
+    one(path, argv[1], number, originals, rewritten);
+    append(path, argv[1], number++, append_originals, append_rewritten);
     fflush(stdout);
   }
   fclose(list);
-  if (fclose(originals) || fclose(rewritten)) {
+  if (fclose(originals) || fclose(rewritten) || fclose(append_originals) ||
+      fclose(append_rewritten)) {
     return 2;
   }
   printf("files %lu, not loaded %lu, rewritten %lu, refused %lu\n", files,
@@ -262,6 +354,13 @@ int main(int argc, char * argv[]) {
     if (refused[i]) {
       printf("  refused, %s: %lu\n",
           gpdf_diagnostic_string((GPDF_DiagnosticCode)i), refused[i]);
+    }
+  }
+  printf("appended to %lu\n", appended);
+  for (i = 0; i < GPDF_DIAG_CODE_COUNT; i++) {
+    if (not_appended[i]) {
+      printf("  not appended to, %s: %lu\n",
+          gpdf_diagnostic_string((GPDF_DiagnosticCode)i), not_appended[i]);
     }
   }
   printf("from repaired files %lu, with an object lost %lu, wrong %lu\n",
