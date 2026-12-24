@@ -682,5 +682,266 @@
   "tests": [
    "testDoc"
   ]
+ },
+ {
+  "id": "text-pdfdoc-table",
+  "file": "doc/text.c",
+  "find": "      c = HIGH[c - 0x80];",
+  "replace": "      c = c;",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "text-surrogates",
+  "file": "doc/text.c",
+  "find": "c = 0x10000 + ((c - 0xD800) << 10) + (unit(bytes, i) - 0xDC00);",
+  "replace": "c = REPLACEMENT;",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "text-language-escape",
+  "file": "doc/text.c",
+  "find": "      escape = !escape;\n",
+  "replace": "",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "text-utf8-overlong",
+  "file": "doc/text.c",
+  "find": "n < more || c < least ||",
+  "replace": "n < more ||",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-shared-node-walked-twice",
+  "file": "doc/page.c",
+  "find": "  if (gpdf_visited(&walk->visited, item)) {",
+  "replace": "  if (walk->depth > 4 && gpdf_visited(&walk->visited, item)) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-limit",
+  "file": "doc/page.c",
+  "find": "    if (f->page_count >= doc->limits.max_pages) {",
+  "replace": "    if (f->page_count > doc->limits.max_pages) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-count-unchecked",
+  "file": "doc/page.c",
+  "find": "    if (level->count != (int64_t)(f->page_count - level->pages_before)) {",
+  "replace": "    if (false) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-not-inherited",
+  "file": "doc/page.c",
+  "find": "        f->nodes[node].parent == node) {",
+  "replace": "        true) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-crop-not-clipped",
+  "file": "doc/page.c",
+  "find": "    if (media) {",
+  "replace": "    if (media && !fallback) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-rotate-unreduced",
+  "file": "doc/page.c",
+  "find": "return (int)((((int64_t)number % 360) + 360) % 360);",
+  "replace": "return (int)((int64_t)number % 360);",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-root-page-refused",
+  "file": "doc/page.c",
+  "find": "    if (result == GPDF_OK && is_type(root, \"Page\")) {",
+  "replace": "    if (false) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "page-index-ignores-generation",
+  "file": "doc/page.c",
+  "find": "          ref.generation) {\n    *out = f->by_ref[low].page;",
+  "replace": "          f->nodes[f->pages[f->by_ref[low].page]].ref.generation) {\n    *out = f->by_ref[low].page;",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "label-start-ignored",
+  "file": "doc/page.c",
+  "find": "label->first + ((int64_t)index - label->start), number);",
+  "replace": "(int64_t)index - label->start + 1, number);",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "label-letters",
+  "file": "doc/page.c",
+  "find": "char letter = (char)(style + (n - 1) % 26);",
+  "replace": "char letter = (char)(style + n % 26);",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "dest-zoom-zero",
+  "file": "doc/outline.c",
+  "find": "      if (n == 0) {",
+  "replace": "      if (false) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "dest-wrong-source",
+  "file": "doc/outline.c",
+  "find": "    if (f->named[low].from_dictionary == is_name) {",
+  "replace": "    if (true) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "outline-cycle",
+  "file": "doc/outline.c",
+  "find": "    if (gpdf_visited(&visited, next)) {",
+  "replace": "    if (gpdf_visited(&visited, next) && f->outline_count > 40) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "outline-limit",
+  "file": "doc/outline.c",
+  "find": "  if (f->outline_count >= doc->limits.max_objects) {",
+  "replace": "  if (f->outline_count > doc->limits.max_objects) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "outline-goto-ignored",
+  "file": "doc/outline.c",
+  "find": "  if (name_is(type, \"GoTo\")) {",
+  "replace": "  if (name_is(type, \"Goto\")) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "outline-encrypted",
+  "file": "doc/outline.c",
+  "find": "  *out = f;\n  if (doc->encrypted) {\n    return gpdf_doc_refuse(\n        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);\n  }\n  if (f->have_outline)",
+  "replace": "  *out = f;\n  if (f->have_outline)",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "tree-entry-limit",
+  "file": "doc/shared.c",
+  "find": "        if (++seen > doc->limits.max_objects) {",
+  "replace": "        if (++seen > doc->limits.max_objects + 1u) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "tree-cycle",
+  "file": "doc/shared.c",
+  "find": "      if (gpdf_visited(&visited, kid)) {",
+  "replace": "      if (gpdf_visited(&visited, kid) && seen > 100) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "layer-off-recommendation",
+  "file": "doc/layer.c",
+  "find": "    f->layers[i].on = wanted == LAYER_OFF\n        ? false",
+  "replace": "    f->layers[i].on = wanted == 9\n        ? false",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "layer-on-unasked",
+  "file": "doc/layer.c",
+  "find": "(wanted == LAYER_ON && asked)",
+  "replace": "(wanted == LAYER_ON)",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "layer-base-state",
+  "file": "doc/layer.c",
+  "find": "  if (name_is(base, \"OFF\")) {",
+  "replace": "  if (name_is(base, \"Off\")) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "layer-anyoff",
+  "file": "doc/layer.c",
+  "find": "    *visible = off != 0;",
+  "replace": "    *visible = on != 0;",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "layer-ve-not",
+  "file": "doc/layer.c",
+  "find": "    return next == SHOWN ? HIDDEN : SHOWN;",
+  "replace": "    return next;",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "layer-ve-steps",
+  "file": "doc/layer.c",
+  "find": "    if (++steps > doc->limits.max_array_items) {",
+  "replace": "    if (++steps > doc->limits.max_array_items * 100u) {",
+  "tests": [
+   "testPages"
+  ]
+ },
+ {
+  "id": "repair-root-not-a-catalog",
+  "file": "doc/doc.c",
+  "find": "      !gpdf_dictionary_find(object, \"Pages\") &&",
+  "replace": "      false &&",
+  "tests": [
+   "testPages"
+  ]
  }
 ]

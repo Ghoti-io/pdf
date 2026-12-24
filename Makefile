@@ -537,6 +537,27 @@ graphs: $(GRAPHS_DUMP) ## Write every object of the pinned corpora, for graphs-c
 graphs-check: ## Compare what `make graphs` wrote with qpdf, in the oracle image
 	$(ORACLE_ENGINE) run --rm --network=none $(ORACLE_RUN_FLAGS) -v "$(CURDIR):$(CURDIR):ro,z" -w "$(CURDIR)" localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/graphs/compare.py --self-test $(GRAPHS_DIR)
 
+# Pages, labels, outlines, destinations and layers against PDFium and pdf.js.
+# `pages` writes what the library reads, where it is built; `pages-check` asks
+# the other two and compares, where the container program is.
+PAGES_DIR := build/pages
+PAGES_DUMP := $(APP_DIR)/pages/dump$(EXE_EXTENSION)
+PAGES_RUN = $(ORACLE_ENGINE) run --rm --init --network=none $(ORACLE_RUN_FLAGS) -v "$(CURDIR):$(CURDIR):z" -w "$(CURDIR)"
+
+$(PAGES_DUMP): tools/pages/dump.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+pages: $(PAGES_DUMP) ## Write the pages and outlines of the pinned corpora, for pages-check
+	@rm -rf $(PAGES_DIR) && mkdir -p $(PAGES_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(PAGES_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PAGES_DUMP) $(PAGES_DIR) $(PAGES_DIR)/list
+
+pages-check: ## Compare what `make pages` wrote with PDFium and pdf.js
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(PAGES_DIR) $(PAGES_DIR)/list
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(PAGES_DIR) $(PAGES_DIR)/list
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/compare.py $(PAGES_DIR) $(PAGES_DIR)/list --self-test
+
 check-score: $(SCORE_PROBE) ## Fail unless the corpus score is complete and as committed (and the scorer is seen to fail)
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PYTHON) tools/score/check-score.py --probe $(SCORE_PROBE) --manifests tools/corpus --corpus $(CORPUS_DIR) --expected tools/score/expected.txt
 

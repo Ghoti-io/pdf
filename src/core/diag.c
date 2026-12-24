@@ -177,6 +177,22 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "an entry's object is nowhere in the file";
   case GPDF_DIAG_STREAM_RECOVERED:
     return "a stream's end was taken from endstream";
+  case GPDF_DIAG_PAGE_TREE:
+    return "a node of the page tree is not one";
+  case GPDF_DIAG_PAGE_COUNT:
+    return "a page tree's count is wrong";
+  case GPDF_DIAG_PAGE_BOX:
+    return "a page box is missing or unusable";
+  case GPDF_DIAG_PAGE_ATTRIBUTE:
+    return "a page's rotation or unit is unusable";
+  case GPDF_DIAG_TREE_CYCLE:
+    return "a tree returns to itself";
+  case GPDF_DIAG_TREE_BROKEN:
+    return "an entry of a tree makes no sense";
+  case GPDF_DIAG_LIMIT_PAGES:
+    return "max_pages exceeded";
+  case GPDF_DIAG_LIMIT_ENTRIES:
+    return "a tree has more entries than max_objects";
   case GPDF_DIAG_LIMIT_REPAIR:
     return "max_repair_scan_bytes exceeded";
   case GPDF_DIAG_XREF_BEYOND_SIZE:

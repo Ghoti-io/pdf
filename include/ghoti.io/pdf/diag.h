@@ -75,6 +75,14 @@ typedef enum {
   GPDF_DIAG_OBJECT_MISSING,    ///< An entry's object is nowhere; it reads as null.
   GPDF_DIAG_STREAM_RECOVERED,  ///< A stream's end was taken from `endstream`.
 
+  /* Pages and what else is built on the objects. */
+  GPDF_DIAG_PAGE_TREE,         ///< A node of the page tree is not one.
+  GPDF_DIAG_PAGE_COUNT,        ///< A `/Count` of the page tree is wrong.
+  GPDF_DIAG_PAGE_BOX,          ///< A page box is missing or unusable.
+  GPDF_DIAG_PAGE_ATTRIBUTE,    ///< `/Rotate` or `/UserUnit` is unusable.
+  GPDF_DIAG_TREE_CYCLE,        ///< A tree returns to itself.
+  GPDF_DIAG_TREE_BROKEN,       ///< An entry of a tree makes no sense.
+
   /* A document refused. */
   GPDF_DIAG_NOT_PDF,           ///< No `%PDF-` header.
   GPDF_DIAG_NO_STARTXREF,      ///< No `startxref` and offset at the end.
@@ -122,6 +130,8 @@ typedef enum {
   GPDF_DIAG_LIMIT_OBJECT_STREAM, ///< `max_object_stream_entries`.
   GPDF_DIAG_LIMIT_CACHE,         ///< `max_cache_bytes`.
   GPDF_DIAG_LIMIT_REPAIR,        ///< `max_repair_scan_bytes`.
+  GPDF_DIAG_LIMIT_PAGES,         ///< `max_pages`.
+  GPDF_DIAG_LIMIT_ENTRIES,       ///< `max_objects`, for the entries of a tree.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

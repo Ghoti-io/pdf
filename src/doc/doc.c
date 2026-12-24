@@ -26,6 +26,7 @@
  */
 
 #include "doc.h"
+#include "shared.h"
 
 #include "../object/internal.h"
 #include "../object/lex.h"
@@ -612,6 +613,7 @@ void gpdf_doc_free(GPDF_Doc * doc) {
     return;
   }
   forget(doc);
+  gpdf_doc_features_free(doc);
   gpdf_arena_destroy(doc->fixed);
   gpdf_diagnostics_destroy(doc->diagnostics);
   doc->allocator->free_fn(doc->allocator->ctx, doc->slots);
@@ -652,6 +654,13 @@ static GPDF_Result header(GPDF_Doc * doc) {
   return GPDF_OK;
 }
 
+static bool is_name(const GPDF_Object * object, const char * name) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  return gpdf_object_name(object, &bytes, &length) == GPDF_OK &&
+      length == strlen(name) && !memcmp(bytes, name, length);
+}
+
 static GPDF_Result catalog(GPDF_Doc * doc) {
   const GPDF_Object * encrypt =
       gpdf_dictionary_find(doc->trailer, "Encrypt");
@@ -674,6 +683,13 @@ static GPDF_Result catalog(GPDF_Doc * doc) {
     return GPDF_OK;
   }
   if (result == GPDF_OK && object->type != GPDF_OBJECT_DICTIONARY) {
+    return gpdf_doc_refuse(doc, GPDF_ERR_CORRUPT, GPDF_DIAG_NO_CATALOG, 0);
+  }
+  /* A wrong offset can lead `/Root` to another dictionary altogether, which a
+   * repair looks past.  Strictly read, a catalog is what `/Root` says is one. */
+  if (result == GPDF_OK && !doc->strict && !doc->rebuilt &&
+      !gpdf_dictionary_find(object, "Pages") &&
+      !is_name(gpdf_dictionary_find(object, "Type"), "Catalog")) {
     return gpdf_doc_refuse(doc, GPDF_ERR_CORRUPT, GPDF_DIAG_NO_CATALOG, 0);
   }
   return result;

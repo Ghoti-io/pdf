@@ -1,8 +1,9 @@
 # Design
 
 This library handles a PDF file as a document. Of what is described here, the
-object layer, the stream filters and the reader, repair included, are built:
-nothing is written yet.
+object layer, the stream filters, the reader with its repair, and pages,
+labels, outlines, destinations and optional content are built: nothing is
+written yet.
 
 ## What it is for
 
@@ -152,6 +153,41 @@ cases above, about one file in twenty.
 Where qpdf and this library both read a damaged file, they mostly agree; where
 they differ, it is on guesses (qpdf keeps the end of line before `endstream`
 as data, and reads `59endobj` as a string).
+
+## Pages and what is built on them
+
+- **The page tree is walked whole** the first time a page is asked for, and kept
+  as references, so trimming the cache leaves it. The pages are those the walk
+  finds: `/Count` is not believed.
+- **A node is walked once**, so a tree cannot make pages without end. The same
+  page listed twice is two pages.
+- **What cannot be read is passed over** and reported; `strict` refuses a cycle
+  or a kid that is no page. A catalog that names a page where the tree belongs
+  has one page, and a `/Root` that leads to a dictionary that is no catalog is
+  repaired.
+- **Boxes** are cut to the media box, and a box that cannot be used takes its
+  default. A page with no usable media box is US Letter.
+- **What is read is copied** (labels, outline, named destinations, layers), and
+  lasts as long as the document. A read that fails half way leaves nothing.
+- **Text strings** are UTF-16BE, UTF-8 or PDFDocEncoding by their first bytes;
+  little-endian UTF-16 is read too, which some writers use.
+- **A name is looked for in `/Dests` first and a string in the name tree**, and
+  either stands in for the other.
+- **Layers: `OFF` follows the browsers, `ON` the specification.** A group whose
+  `/Usage` recommends `OFF` is hidden whether or not the configuration's `/AS`
+  asks for that, as PDFium, MuPDF and pdf.js hide it (Poppler and Ghostscript,
+  drawing to a picture, do not). A recommendation of `ON` for a group the
+  configuration has off is applied only where `/AS` names it: PDFium and pdf.js
+  differ there without `/AS`, so the specification decides.
+  `GPDF_LAYER_AS_CONFIGURED` applies neither.
+- **Encrypted documents** give pages but no text, since nothing decrypts it.
+
+`make pages` and `make pages-check` compare all of this with PDFium and pdf.js
+over the sample files. Of the 3,806 to 3,813 files compared on each point, the
+answers differ from both readers in none but these: four page counts (a tree
+with a cycle, where both believe `/Count`; three files with no page to be
+found, which both count as one) and one layer, `ON` through `/AS`, which pdf.js
+does not apply. PDFium tells no layer states, so layers rest on pdf.js.
 
 ## Filters
 

@@ -1,7 +1,8 @@
 # Ghoti.io PDF
 
 **This library reads PDF files, damaged ones included; it cannot write one
-yet.** It opens a file, finds and reads its objects, and decodes their streams.
+yet.** It opens a file, finds and reads its objects and pages, and decodes their
+streams.
 
 It is meant to become the part that handles a PDF file as a document: opening
 it (damaged ones too), changing it, saving it, encrypting it and signing it.
@@ -32,6 +33,11 @@ The library has not had its first release, so any of this can still change.
   updated and hybrid files, and object streams. The bytes come from a buffer or
   a function you give ([`source.h`](include/ghoti.io/pdf/source.h)). An
   encrypted file opens, but nothing in it is decrypted.
+- The pages, with their boxes, rotation and labels, the outline, the named
+  destinations, and the optional content groups (layers)
+  ([`page.h`](include/ghoti.io/pdf/page.h),
+  [`outline.h`](include/ghoti.io/pdf/outline.h),
+  [`layer.h`](include/ghoti.io/pdf/layer.h)).
 - Repairing a damaged file as it is read, and saying that it did. It is on
   unless you ask for strict loading.
 - Parsing one object from a buffer, direct or indirect, streams included:

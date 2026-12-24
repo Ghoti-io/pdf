@@ -31,7 +31,8 @@
  * And they are loaded as a file, once from memory and once through a function
  * that reads a few bytes at a time, and the second is asked for its objects in
  * the opposite order: the two must answer alike for every object, however
- * damaged the file.
+ * damaged the file.  So must they for the pages, labels, outline, named
+ * destinations and layers, asked for in opposite orders.
  */
 
 #include <ghoti.io/pdf/pdf.h>
@@ -39,9 +40,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 12
+#define OUTCOMES 16
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
- * corrupt, limit; then loading: loaded, corrupt, limit, repaired. */
+ * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
+ * was built on a document: pages, an outline, layers, named destinations. */
 static int saw[OUTCOMES];
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size);
@@ -323,6 +325,164 @@ static void compare(GPDF_Doc * one_doc, GPDF_Doc * other) {
   }
 }
 
+#define ASKED 64
+
+/* What one feature says, as a number that differs when its answer does. */
+static uint64_t mix(uint64_t sum, const void * bytes, size_t length) {
+  const uint8_t * at = bytes;
+  while (length--) {
+    sum = (sum ^ *at++) * 1099511628211u;
+  }
+  return sum;
+}
+
+#define MIX(sum, value) sum = mix(sum, &(value), sizeof(value))
+
+static uint64_t place(uint64_t sum, const GPDF_Destination * d) {
+  MIX(sum, d->kind);
+  MIX(sum, d->page);
+  MIX(sum, d->given);
+  return sum;
+}
+
+static GPDF_Result pages(GPDF_Doc * doc, uint64_t * sum) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_page_count(doc, &count);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  saw[12] |= count != 0;
+  MIX(*sum, count);
+  for (size_t i = 0; i < count && i < ASKED; i++) {
+    GPDF_Page page;
+    char * label = NULL;
+    size_t length = 0;
+    GPDF_Result got = gpdf_doc_page(doc, i, &page);
+    MIX(*sum, got);
+    if (got == GPDF_OK) {
+      MIX(*sum, page.media);
+      MIX(*sum, page.crop);
+      MIX(*sum, page.art);
+      MIX(*sum, page.rotate);
+    } else if (got == GPDF_ERR_LIMIT) {
+      return got;
+    }
+    got = gpdf_doc_page_label(doc, i, &label, &length);
+    if (got == GPDF_OK) {
+      *sum = mix(*sum, label, length);
+      free(label);
+    } else if (got == GPDF_ERR_LIMIT) {
+      return got;
+    }
+  }
+  return GPDF_OK;
+}
+
+static GPDF_Result outline(GPDF_Doc * doc, uint64_t * sum) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_outline_count(doc, &count);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  saw[13] |= count != 0;
+  MIX(*sum, count);
+  for (size_t i = 0; i < count && i < ASKED; i++) {
+    const GPDF_OutlineItem * item = NULL;
+    if (gpdf_doc_outline_item(doc, i, &item) != GPDF_OK) {
+      abort();
+    }
+    MIX(*sum, item->level);
+    *sum = mix(*sum, item->title, item->title_length);
+    *sum = place(*sum, &item->destination);
+  }
+  return GPDF_OK;
+}
+
+static GPDF_Result names(GPDF_Doc * doc, uint64_t * sum) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_named_count(doc, &count);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  saw[15] |= count != 0;
+  MIX(*sum, count);
+  for (size_t i = 0; i < count && i < ASKED; i++) {
+    const uint8_t * name = NULL;
+    size_t length = 0;
+    GPDF_Destination destination;
+    if (gpdf_doc_named_destination(doc, i, &name, &length, &destination) !=
+        GPDF_OK) {
+      abort();
+    }
+    *sum = mix(*sum, name, length);
+    *sum = place(*sum, &destination);
+  }
+  return GPDF_OK;
+}
+
+static GPDF_Result layers(GPDF_Doc * doc, uint64_t * sum) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_layer_count(doc, &count);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  saw[14] |= count != 0;
+  MIX(*sum, count);
+  for (int event = 0; event < GPDF_LAYER_EVENT_COUNT; event++) {
+    if (gpdf_doc_layers_apply(doc, (GPDF_LayerEvent)event) != GPDF_OK) {
+      abort();
+    }
+    for (size_t i = 0; i < count && i < ASKED; i++) {
+      GPDF_Layer layer;
+      if (gpdf_doc_layer(doc, i, &layer) != GPDF_OK) {
+        abort();
+      }
+      *sum = mix(*sum, layer.name, layer.name_length);
+      MIX(*sum, layer.on);
+    }
+  }
+  /* Every object with a small number, taken for what marks content. */
+  for (uint32_t n = 1; n < ASKED; n++) {
+    GPDF_Ref ref = {n, 0};
+    const GPDF_Object * object = NULL;
+    bool visible = false;
+    GPDF_Result got = gpdf_doc_resolve(doc, ref, &object);
+    if (got == GPDF_OK) {
+      got = gpdf_doc_content_visible(doc, object, &visible);
+    }
+    if (got == GPDF_ERR_LIMIT) {
+      return got;
+    }
+    MIX(*sum, visible);
+  }
+  return GPDF_OK;
+}
+
+/* Both documents say the same, whichever order they are asked in. */
+static void features(GPDF_Doc * one_doc, GPDF_Doc * other) {
+  static GPDF_Result (*const ASK[])(GPDF_Doc *, uint64_t *) = {
+      pages, outline, names, layers};
+  uint64_t sums[2][4] = {{0}};
+  GPDF_Result results[2][4];
+  int i;
+
+  for (i = 0; i < 4; i++) {
+    results[0][i] = ASK[i](one_doc, &sums[0][i]);
+    results[1][3 - i] = ASK[3 - i](other, &sums[1][3 - i]);
+  }
+  for (i = 0; i < 4; i++) {
+    if (results[0][i] == GPDF_ERR_LIMIT || results[1][i] == GPDF_ERR_LIMIT) {
+      return;
+    }
+  }
+  for (i = 0; i < 4; i++) {
+    if (results[0][i] != results[1][i] ||
+        (results[0][i] == GPDF_OK && sums[0][i] != sums[1][i])) {
+      abort();
+    }
+  }
+}
+
 static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   Bytes bytes = {data, size};
   GPDF_Source * memory = NULL;
@@ -356,6 +516,10 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   if (flags & 0x20) {
     limits.max_repair_scan_bytes = 256;
   }
+  if (flags & 0x04) {
+    limits.max_pages = 1;
+    limits.max_nesting = 3;
+  }
   memset(&options, 0, sizeof options);
   options.limits = &limits;
   options.failure = &failure;
@@ -376,6 +540,12 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   if (first == GPDF_OK) {
     saw[8] = 1;
     compare(from_memory, from_callbacks);
+    /* What the reads above left in the cache differs, so afresh. */
+    if (gpdf_doc_trim(from_memory) != GPDF_OK ||
+        gpdf_doc_trim(from_callbacks) != GPDF_OK) {
+      abort();
+    }
+    features(from_memory, from_callbacks);
     saw[11] |= gpdf_doc_is_repaired(from_memory);
   } else if (first == GPDF_ERR_CORRUPT) {
     saw[9] = 1;

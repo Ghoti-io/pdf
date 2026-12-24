@@ -92,6 +92,8 @@ struct GPDF_Doc {
   size_t found_count;
   uint64_t * trailers; /* Where the scan found each, in file order. */
   size_t trailer_count;
+
+  struct gpdf_Features * features; /* What was read by shared.h; or NULL. */
 };
 
 /* Record why something was refused, and return `result`. */

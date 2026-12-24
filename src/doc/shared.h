@@ -1,0 +1,155 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io PDF.
+ *
+ * Ghoti.io PDF is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Lesser General Public License version 3 as published by
+ * the Free Software Foundation.
+ *
+ * Ghoti.io PDF is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file
+ *
+ * What the features built on a document's objects share: the walk of name and
+ * number trees, and the state each feature keeps.
+ */
+
+#ifndef GHOTI_IO_GPDF_SRC_DOC_SHARED_H
+#define GHOTI_IO_GPDF_SRC_DOC_SHARED_H
+
+#include "doc.h"
+
+#include <ghoti.io/pdf/layer.h>
+#include <ghoti.io/pdf/macros.h>
+#include <ghoti.io/pdf/outline.h>
+#include <ghoti.io/pdf/page.h>
+
+/* A node of the page tree, held by reference so that trimming leaves it. */
+typedef struct gpdf_PageNode {
+  GPDF_Ref ref;    /* Number 0 for one written inside its parent. */
+  uint32_t parent; /* Index of its node; the root is its own. */
+  uint32_t kid;    /* Its place in the parent's /Kids. */
+  uint32_t depth;
+} gpdf_PageNode;
+
+typedef struct gpdf_Label {
+  int64_t start; /* The first page of the range. */
+  int64_t first; /* Its number. */
+  char style;    /* D, R, r, A, a, or 0. */
+  const char * prefix;
+  size_t prefix_length;
+} gpdf_Label;
+
+typedef struct gpdf_Named {
+  const uint8_t * name;
+  size_t length;
+  bool from_dictionary; /* /Dests, which names name; else the name tree. */
+  GPDF_Destination destination;
+} gpdf_Named;
+
+/* Everything a feature has read and keeps; each part is read once. */
+typedef struct gpdf_Features {
+  GPDF_Arena * arena; /* What the lists below point into. */
+
+  gpdf_PageNode * nodes;
+  size_t node_count, node_capacity;
+  uint32_t * pages; /* Node index of each page. */
+  size_t page_count, page_capacity;
+  struct gpdf_PageRef {
+    uint32_t number;
+    uint32_t page;
+  } * by_ref; /* Sorted, for gpdf_doc_page_index(). */
+  size_t by_ref_count;
+  bool have_pages;
+
+  gpdf_Label * labels;
+  size_t label_count, label_capacity;
+  bool have_labels;
+
+  gpdf_Named * named;
+  size_t named_count, named_capacity;
+  bool have_named;
+
+  GPDF_OutlineItem * outline;
+  size_t outline_count, outline_capacity;
+  bool have_outline;
+
+  GPDF_Layer * layers;
+  size_t layer_count, layer_capacity;
+  /* For each group: the configuration's state, and for each event what its
+   * usage recommends, as LAYER_ON, LAYER_OFF or 0. */
+  struct gpdf_LayerStates {
+    bool configured;
+    uint8_t usage[GPDF_LAYER_EVENT_COUNT];
+    uint8_t asked; /* A bit for each event an /AS entry names the group for. */
+  } * states;
+  size_t state_capacity;
+  uint32_t * layer_order; /* Indices of `layers` by object number. */
+  bool have_layers;
+} gpdf_Features;
+
+/* The document's features, made on first use. */
+GPDF_Result gpdf_doc_features(GPDF_Doc * doc, gpdf_Features ** out);
+void gpdf_doc_features_free(GPDF_Doc * doc);
+
+/* Room for one more item in an array; `items` is the address of the pointer to
+ * it. */
+GPDF_Result gpdf_grow(GPDF_Doc * doc, void * items, size_t * capacity,
+    size_t count, size_t size);
+
+/* The catalog; the null object when there is none to be had. */
+GPDF_Result gpdf_doc_catalog(GPDF_Doc * doc, const GPDF_Object ** out);
+
+/* A key of a dictionary, followed; the null object for no dictionary. */
+GPDF_Result gpdf_doc_entry_of(GPDF_Doc * doc, const GPDF_Object * dictionary,
+    const char * key, const GPDF_Object ** out);
+
+/* An item of an array, followed. */
+GPDF_Result gpdf_doc_item(GPDF_Doc * doc, const GPDF_Object * array,
+    size_t index, const GPDF_Object ** out);
+
+/* A string of a document as UTF-8 in the features' arena. */
+GPDF_Result gpdf_doc_text(GPDF_Doc * doc, const GPDF_Object * string,
+    const char ** out, size_t * length);
+
+/* Objects already met in a walk of a tree. */
+typedef struct gpdf_Visited {
+  uint8_t * bits;
+  uint32_t limit;
+} gpdf_Visited;
+
+GPDF_Result gpdf_visited_start(GPDF_Doc * doc, gpdf_Visited * visited);
+void gpdf_visited_end(GPDF_Doc * doc, gpdf_Visited * visited);
+/* Whether the object `value` refers to was met before, noting that it is now.
+ * False for what is no reference. */
+bool gpdf_visited(gpdf_Visited * visited, const GPDF_Object * value);
+
+/* gpdf_doc_get() for a node of a tree: unless `strict`, one that cannot be
+ * read is the null object. */
+GPDF_Result gpdf_doc_reach(GPDF_Doc * doc, const GPDF_Object * value,
+    const GPDF_Object ** out);
+
+/* Report something wrong in a tree: with `strict` it is refused. */
+GPDF_Result gpdf_doc_fault(GPDF_Doc * doc, GPDF_DiagnosticCode code);
+
+typedef GPDF_Result (*gpdf_TreeEntry)(
+    GPDF_Doc * doc, void * context, const GPDF_Object * key,
+    const GPDF_Object * value);
+
+/* Give every entry of a name tree (`leaves` is "Names") or number tree
+ * ("Nums") to `entry`. */
+GPDF_Result gpdf_doc_tree(GPDF_Doc * doc, const GPDF_Object * root,
+    const char * leaves, gpdf_TreeEntry entry, void * context);
+
+#endif // GHOTI_IO_GPDF_SRC_DOC_SHARED_H
