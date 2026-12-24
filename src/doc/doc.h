@@ -96,6 +96,9 @@ struct GPDF_Doc {
   struct gpdf_Features * features; /* What was read by shared.h; or NULL. */
 };
 
+/* The place of a number in `slots`, or `slot_count` when it has none. */
+size_t gpdf_doc_slot(const GPDF_Doc * doc, uint32_t number);
+
 /* Record why something was refused, and return `result`. */
 GPDF_Result gpdf_doc_refuse(GPDF_Doc * doc, GPDF_Result result,
     GPDF_DiagnosticCode code, uint64_t offset);

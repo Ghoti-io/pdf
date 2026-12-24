@@ -239,6 +239,10 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "A stream expands more than the limit";
   case GPDF_DIAG_LIMIT_TOTAL:
     return "The decoded bytes exceed the limit";
+  case GPDF_DIAG_SIGNED:
+    return "a rewrite would break a signature";
+  case GPDF_DIAG_SAVE_OBJECT_LOST:
+    return "an object that cannot be read was written as null";
   case GPDF_DIAG_CODE_COUNT:
     break;
   }

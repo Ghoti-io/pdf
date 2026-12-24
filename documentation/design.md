@@ -2,8 +2,8 @@
 
 This library handles a PDF file as a document. Of what is described here, the
 object layer, the stream filters, the reader with its repair, and pages,
-labels, outlines, destinations and optional content are built: nothing is
-written yet.
+labels, outlines, destinations, optional content and writing a document out in
+full are built.  Saving by adding to the end of a file is not.
 
 ## What it is for
 
@@ -188,6 +188,36 @@ answers differ from both readers in none but these: four page counts (a tree
 with a cycle, where both believe `/Count`; three files with no page to be
 found, which both count as one) and one layer, `ON` through `/AS`, which pdf.js
 does not apply. PDFium tells no layer states, so layers rest on pdf.js.
+
+## Writing a document in full
+
+- **What `/Root` and `/Info` lead to is written**, numbered from 1 in the order
+  reached, breadth first. Other trailer entries are dropped, since they describe
+  the file that was (checksums among them). A reference to nothing is written as
+  `null`.
+- **Objects are written from what was read**: integers and reals stay apart,
+  dictionaries keep their order, stream data is copied as stored with a `/Length`
+  of its own.
+- **A damaged file is written as repaired.** An object nothing can parse is
+  written as `null` and reported; a strict load fails the save instead.
+- **Object streams of 100 and a cross-reference stream** from version 1.5, else
+  a table. The version is the later of the header's and the catalog's.
+- **The same input gives the same bytes**, and rewriting a rewrite changes
+  nothing. The second string of `/ID` is a digest of what is written.
+- **A signed document is refused** unless the caller says to break it, and an
+  encrypted one until decryption exists. Both refusals come before any byte is
+  written.
+- **The cache is emptied as it fills**, so a file larger than `max_cache_bytes`
+  saves. At most sixteen times, which bounds what one save can be made to
+  decode.
+
+`make rewrite` rewrites the sample files and holds each rewrite to all of this;
+`make rewrite-check` shows them to qpdf, PDFium and pdf.js. Of 3,841 files,
+3,794 are rewritten, 29 are refused as encrypted and 13 as signed, and 5 do not
+load. All 3,794 keep their object graph. Every one of the 3,146 that qpdf checks
+clean is still clean; of the other 648, 624 are clean after. PDFium and pdf.js
+read the same pages, boxes, labels, outlines, destinations and layers, but for
+the three files listed in `tools/rewrite/expected.txt`.
 
 ## Filters
 

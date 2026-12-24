@@ -133,6 +133,9 @@ typedef enum {
   GPDF_DIAG_LIMIT_PAGES,         ///< `max_pages`.
   GPDF_DIAG_LIMIT_ENTRIES,       ///< `max_objects`, for the entries of a tree.
 
+  GPDF_DIAG_SIGNED,              ///< A rewrite would break a signature.
+  GPDF_DIAG_SAVE_OBJECT_LOST,    ///< Unreadable, and written as null.
+
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;
 

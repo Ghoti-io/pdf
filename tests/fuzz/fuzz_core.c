@@ -35,15 +35,18 @@
  * destinations and layers, asked for in opposite orders.
  */
 
+#include "../../tools/rewrite/same.h"
+
 #include <ghoti.io/pdf/pdf.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 16
+#define OUTCOMES 18
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
  * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
- * was built on a document: pages, an outline, layers, named destinations. */
+ * was built on a document: pages, an outline, layers, named destinations; then
+ * saving: rewritten, refused. */
 static int saw[OUTCOMES];
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size);
@@ -483,6 +486,67 @@ static void features(GPDF_Doc * one_doc, GPDF_Doc * other) {
   }
 }
 
+/*
+ * A rewrite loads strictly, holds the same objects as what it was made from,
+ * and rewrites to itself.
+ */
+static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
+    bool strict, uint8_t flags) {
+  GPDF_SaveOptions save;
+  GPDF_LoadOptions options;
+  GPDF_Source * one_source = NULL;
+  GPDF_Source * two_source = NULL;
+  GPDF_Doc * original = NULL;
+  GPDF_Doc * reloaded = NULL;
+  uint8_t * out = NULL;
+  uint8_t * again = NULL;
+  size_t length = 0;
+  size_t again_length = 0;
+  GPDF_Result result;
+
+  memset(&save, 0, sizeof save);
+  save.structure = (GPDF_Structure)(flags % GPDF_STRUCTURE_COUNT);
+  save.compress_streams = (flags & 0x04) == 0;
+  save.break_signatures = (flags & 0x02) != 0;
+  result = gpdf_doc_save_to_memory(doc, &save, &out, &length);
+  if (result != GPDF_OK) {
+    saw[17] = 1;
+    if (result != GPDF_ERR_UNSUPPORTED && result != GPDF_ERR_LIMIT &&
+        result != GPDF_ERR_CORRUPT) {
+      abort();
+    }
+    return;
+  }
+  saw[16] = 1;
+  memset(&options, 0, sizeof options);
+  if (gpdf_source_create_memory(NULL, out, length, &two_source) != GPDF_OK ||
+      gpdf_source_create_memory(NULL, data, size, &one_source) != GPDF_OK) {
+    abort();
+  }
+  options.strict = true;
+  result = gpdf_doc_load(NULL, two_source, &options, &reloaded);
+  options.strict = strict;
+  if (result != GPDF_OK ||
+      gpdf_doc_load(NULL, one_source, &options, &original) != GPDF_OK) {
+    abort();
+  }
+  if (gpdf_same_graph(original, reloaded, NULL) ||
+      gpdf_doc_is_repaired(reloaded)) {
+    abort();
+  }
+  if (gpdf_doc_save_to_memory(reloaded, &save, &again, &again_length) !=
+          GPDF_OK ||
+      !gpdf_same_bytes(out, length, again, again_length)) {
+    abort();
+  }
+  free(out);
+  free(again);
+  gpdf_doc_free(original);
+  gpdf_doc_free(reloaded);
+  gpdf_source_destroy(one_source);
+  gpdf_source_destroy(two_source);
+}
+
 static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   Bytes bytes = {data, size};
   GPDF_Source * memory = NULL;
@@ -547,6 +611,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     }
     features(from_memory, from_callbacks);
     saw[11] |= gpdf_doc_is_repaired(from_memory);
+    rewritten(data, size, from_memory, options.strict, flags);
   } else if (first == GPDF_ERR_CORRUPT) {
     saw[9] = 1;
   } else if (first == GPDF_ERR_LIMIT) {
@@ -558,6 +623,49 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   gpdf_doc_free(from_callbacks);
   gpdf_source_destroy(memory);
   gpdf_source_destroy(callbacks);
+}
+
+/* What is encoded decodes to what it was. */
+static void encoded(const uint8_t * data, size_t size) {
+  static const char * const FILTERS[] = {
+      "<</Filter /FlateDecode>>",
+      "<</Filter /ASCIIHexDecode>>",
+      "<</Filter /ASCII85Decode>>",
+  };
+  int encoding;
+
+  if (size > 4096) {
+    return;
+  }
+  for (encoding = 0; encoding < GPDF_ENCODE_COUNT; encoding++) {
+    GPDF_Arena * arena = NULL;
+    GPDF_Parsed parsed;
+    const GPDF_Object * stream = NULL;
+    GPDF_Decoded decoded;
+    uint8_t * out = NULL;
+    size_t length = 0;
+
+    if (gpdf_encode(NULL, (GPDF_Encoding)encoding, data, size, &out,
+            &length) != GPDF_OK ||
+        gpdf_arena_create(NULL, &arena) != GPDF_OK ||
+        gpdf_object_parse(arena, FILTERS[encoding], strlen(FILTERS[encoding]),
+            NULL, &parsed) != GPDF_OK ||
+        gpdf_object_new_stream(
+            arena, parsed.object, out, length, &stream) != GPDF_OK) {
+      abort();
+    }
+    /* The default expansion ratio is far above what these reach. */
+    if (gpdf_stream_decode(stream, NULL, &decoded) == GPDF_OK) {
+      if (!gpdf_same_bytes(data, size, decoded.data, decoded.length)) {
+        abort();
+      }
+      gpdf_decoded_clear(&decoded, NULL);
+    } else if (size) {
+      abort();
+    }
+    gpdf_arena_destroy(arena);
+    free(out);
+  }
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
@@ -590,6 +698,7 @@ int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   one(data + 1, size - 1, &limits, 0);
   one(data + 1, size - 1, &limits, 1);
   filtered(data + 1, size - 1);
+  encoded(data + 1, size - 1);
   loaded(data + 1, size - 1, data[0]);
   return 0;
 }

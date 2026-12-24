@@ -26,7 +26,7 @@
  * FlateDecode, LZWDecode, ASCII85Decode, ASCIIHexDecode and RunLengthDecode are
  * undone, with the TIFF and PNG predictors.  An image filter (CCITTFaxDecode,
  * DCTDecode, JBIG2Decode, JPXDecode) is not: decoding stops in front of it, and
- * the bytes are handed over still encoded.  Nothing here writes these filters.
+ * the bytes are handed over still encoded.  Writing is encode.h.
  *
  * Data that ends early or is damaged part way gives the bytes recovered, and a
  * diagnostic says so.  A limit is different: it gives no bytes at all, because

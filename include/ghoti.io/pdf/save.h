@@ -1,0 +1,123 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io PDF.
+ *
+ * Ghoti.io PDF is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Lesser General Public License version 3 as published by
+ * the Free Software Foundation.
+ *
+ * Ghoti.io PDF is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file save.h
+ * Writing a document out in full (ISO 32000-1, 7.5).
+ *
+ * What the trailer's `/Root` and `/Info` lead to is written and nothing else:
+ * objects are numbered again from 1 in the order they are reached, earlier
+ * revisions are gone, and stream data is copied as stored, with a `/Length`
+ * that is right.  A damaged file is written as it was repaired.  An object that
+ * cannot be read at all is written as null and reported
+ * (::GPDF_DIAG_SAVE_OBJECT_LOST); in a document loaded `strict` it fails the
+ * save.
+ *
+ * The same document and options give the same bytes.  Nothing is taken from a
+ * clock.  Of `/ID`, the first string is the file's own, and the second is made
+ * from what is written unless GPDF_SaveOptions gives one.
+ *
+ * Saving does not keep what it read: as after gpdf_doc_trim(), every object the
+ * document has given before is gone.
+ */
+
+#ifndef GHOTI_IO_GPDF_SAVE_H
+#define GHOTI_IO_GPDF_SAVE_H
+
+#include <ghoti.io/pdf/core.h>
+#include <ghoti.io/pdf/doc.h>
+#include <ghoti.io/pdf/macros.h>
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * Take the next bytes of the file.  Any result but ::GPDF_OK stops the save,
+ * which returns it.
+ */
+typedef GPDF_Result (*GPDF_Write)(void * context, const void * bytes,
+    size_t length);
+
+/** How the file is put together. */
+typedef enum {
+  /** Object streams for a file of version 1.5 or later, else a table. */
+  GPDF_STRUCTURE_AUTO = 0,
+  /** A cross-reference table, and every object written by itself. */
+  GPDF_STRUCTURE_TABLE,
+  /** Object streams and a cross-reference stream; the version is raised to 1.5
+   * if it is lower. */
+  GPDF_STRUCTURE_STREAMS,
+  GPDF_STRUCTURE_COUNT ///< Number of values; not itself one.
+} GPDF_Structure;
+
+/** How to save.  All zero is the default. */
+typedef struct GPDF_SaveOptions {
+  GPDF_Structure structure;
+  /** Compress with Flate each stream that has no filter, where that is smaller.
+   * Metadata streams are left readable. */
+  bool compress_streams;
+  /** Save a signed document, whose signatures will no longer verify. */
+  bool break_signatures;
+  /** The second string of `/ID`, and the first of a file that has none; NULL to
+   * make it from the content. */
+  const uint8_t * id;
+  size_t id_length; ///< Its length.
+} GPDF_SaveOptions;
+
+/**
+ * Write a document out in full.
+ *
+ * Everything is read before the first byte is written, so a refusal writes
+ * nothing.  After ::GPDF_ERR_OOM, ::GPDF_ERR_IO or an error of `write`, what
+ * was written is part of a file.
+ *
+ * @param doc The document.
+ * @param options How, or NULL for the default.
+ * @param write Takes the bytes.
+ * @param context Passed to it.
+ * @return ::GPDF_OK; ::GPDF_ERR_UNSUPPORTED for an encrypted document, for a
+ *   signed one without `break_signatures` (::GPDF_DIAG_SIGNED), or for an
+ *   object in a filter that is not decoded; ::GPDF_ERR_CORRUPT;
+ *   ::GPDF_ERR_LIMIT; ::GPDF_ERR_OOM; ::GPDF_ERR_IO; ::GPDF_ERR_INVALID; or
+ *   what `write` returned.
+ */
+GPDF_API GPDF_Result gpdf_doc_save(GPDF_Doc * doc,
+    const GPDF_SaveOptions * options, GPDF_Write write, void * context);
+
+/**
+ * gpdf_doc_save() into memory.
+ *
+ * @param out Receives the file; free it with the free_fn of the allocator the
+ *   document was loaded with.
+ * @param out_length Receives its length.
+ */
+GPDF_API GPDF_Result gpdf_doc_save_to_memory(GPDF_Doc * doc,
+    const GPDF_SaveOptions * options, uint8_t ** out, size_t * out_length);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // GHOTI_IO_GPDF_SAVE_H

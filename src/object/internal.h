@@ -68,6 +68,33 @@ struct GPDF_Object {
   } as;
 };
 
+/** Where written text goes. */
+typedef GPDF_Result (*gpdf_Emit)(void * context, const void * bytes,
+    size_t length);
+
+/** Write what stands where a reference does. */
+typedef GPDF_Result (*gpdf_EmitReference)(void * context, GPDF_Ref ref);
+
+/**
+ * The canonical text of an object.  With `reference`, references are its to
+ * write, and a string of mostly unprintable bytes is written in hexadecimal.
+ */
+GPDF_Result gpdf_write_object(const GPDF_Allocator * allocator,
+    const GPDF_Object * object, gpdf_Emit emit, gpdf_EmitReference reference,
+    void * context);
+
+/** Text that grows, always followed by a zero byte once it holds anything. */
+typedef struct gpdf_Text {
+  const GPDF_Allocator * allocator;
+  char * bytes;
+  size_t length;
+  size_t capacity;
+} gpdf_Text;
+
+/** A ::gpdf_Emit whose context is a gpdf_Text. */
+GPDF_Result gpdf_text_append(void * context, const void * bytes,
+    size_t length);
+
 /** Bytes from the arena, aligned for any type, or NULL. */
 void * gpdf_arena_alloc(GPDF_Arena * arena, size_t size);
 

@@ -943,5 +943,284 @@
   "tests": [
    "testPages"
   ]
+ },
+ {
+  "id": "save-dangling-kept",
+  "file": "doc/save.c",
+  "find": "    return emit_body(s, \"null\", 4);",
+  "replace": "    return emit_body(s, \"0 0 R\", 5);",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-generation-ignored",
+  "file": "doc/save.c",
+  "find": "              (found->kind == GPDF_ENTRY_OFFSET ? found->generation : 0)\n      ? s->doc->slot_count",
+  "replace": "              ref.generation\n      ? s->doc->slot_count",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-object-numbered-twice",
+  "file": "doc/save.c",
+  "find": "  if (!s->numbers[slot]) {",
+  "replace": "  if (!s->numbers[slot] || ref.number == 3) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-indirect-length-kept",
+  "file": "doc/save.c",
+  "find": "    if (name_is(key, \"Length\") ||",
+  "replace": "    if (false ||",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-compress-metadata",
+  "file": "doc/save.c",
+  "find": "      !name_is(type, \"Metadata\");",
+  "replace": "      true;",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-compress-keeps-parameters",
+  "file": "doc/save.c",
+  "find": "            (name_is(key, \"Filter\") || name_is(key, \"DecodeParms\")))) {",
+  "replace": "            name_is(key, \"Filter\"))) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-compress-when-larger",
+  "file": "doc/save.c",
+  "find": "    if (result == GPDF_OK && smaller + 20 < length) {",
+  "replace": "    if (result == GPDF_OK) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-signed-allowed",
+  "file": "doc/save.c",
+  "find": "  if (result == GPDF_OK && s->signed_ && !s->options.break_signatures) {",
+  "replace": "  if (result == GPDF_OK && s->signed_ && false) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-signature-in-field-missed",
+  "file": "doc/save.c",
+  "find": "      (value && value->type == GPDF_OBJECT_DICTIONARY && is_signature(value));",
+  "replace": "      false;",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-encrypted-allowed",
+  "file": "doc/save.c",
+  "find": "  if (doc->encrypted) {\n    return gpdf_doc_refuse(",
+  "replace": "  if (false) {\n    return gpdf_doc_refuse(",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-lost-not-reported",
+  "file": "doc/save.c",
+  "find": "    if (report) {",
+  "replace": "    if (true) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-strict-loses",
+  "file": "doc/save.c",
+  "find": "  if (result == GPDF_ERR_CORRUPT && !s->doc->strict) {\n    if (report) {",
+  "replace": "  if (result == GPDF_ERR_CORRUPT) {\n    if (report) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-cache-not-emptied",
+  "file": "doc/save.c",
+  "find": "  if (s->trims < TRIMS &&",
+  "replace": "  if (s->trims < 0u &&",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-object-stream-index",
+  "file": "doc/save.c",
+  "find": "  s->places[number].index = s->packed_count++;",
+  "replace": "  s->places[number].index = s->packed_count++ & 63u;",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-reference-packed",
+  "file": "doc/save.c",
+  "find": "          (object->type == GPDF_OBJECT_REFERENCE &&",
+  "replace": "          (false &&",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-version-catalog",
+  "file": "doc/save.c",
+  "find": "      if (stated > *out_version) {",
+  "replace": "      if (stated < *out_version) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-version-not-raised",
+  "file": "doc/save.c",
+  "find": "    stated = 15;\n",
+  "replace": "    stated = stated;\n",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-first-id-replaced",
+  "file": "doc/save.c",
+  "find": "  if (!id->first) {\n    id->first = id->second;",
+  "replace": "  if (true) {\n    id->first = id->second;",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-id-not-from-content",
+  "file": "doc/save.c",
+  "find": "  if (s->hashing && gsec_sha256_update(&s->sha, bytes, length) != GSEC_OK) {",
+  "replace": "  if (false) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-write-error-dropped",
+  "file": "doc/save.c",
+  "find": "    result = s->write(s->context, s->chunk.bytes, s->chunk.length);\n",
+  "replace": "    s->write(s->context, s->chunk.bytes, s->chunk.length);\n",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-hex-string",
+  "file": "object/dump.c",
+  "find": "  return odd > string->as.text.length / 4;",
+  "replace": "  return odd > string->as.text.length;",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-string-unescaped",
+  "file": "object/dump.c",
+  "find": "    if (c == '(' || c == ')' || c == '\\\\') {",
+  "replace": "    if (c == '\\\\') {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "encode-hex-nibbles",
+  "file": "filter/encode.c",
+  "find": "    bytes[at++] = (uint8_t)digits[data[i] & 15];",
+  "replace": "    bytes[at++] = (uint8_t)digits[data[i] % 10];",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "encode-85-zero-partial",
+  "file": "filter/encode.c",
+  "find": "    if (!group && have == 4) {",
+  "replace": "    if (!group) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "encode-85-line",
+  "file": "filter/encode.c",
+  "find": "    if (line + count > 75) {",
+  "replace": "    if (line + count > 80) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "encode-predictor-paeth",
+  "file": "filter/encode.c",
+  "find": "  return a <= b && a <= c ? left : b <= c ? up : corner;",
+  "replace": "  return a <= b && a <= c ? left : up;",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "encode-predictor-choice",
+  "file": "filter/encode.c",
+  "find": "        if (score < best) {",
+  "replace": "        if (score <= best) {",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "encode-predictor-pixel",
+  "file": "filter/encode.c",
+  "find": "  back = (size_t)(((uint64_t)colors * bits + 7) / 8);",
+  "replace": "  back = 1;",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-empty-reference-alone",
+  "file": "doc/save.c",
+  "find": "              !(s->body.length == 4 && !memcmp(s->body.bytes, \"null\", 4)));",
+  "replace": "              true);",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-dangling-filter-not-absent",
+  "file": "doc/save.c",
+  "find": "          named(s, value->as.ref) == s->doc->slot_count\n      ? NULL",
+  "replace": "          named(s, value->as.ref) > s->doc->slot_count\n      ? NULL",
+  "tests": [
+   "testSave"
+  ]
+ },
+ {
+  "id": "save-indirect-type-compressed",
+  "file": "doc/save.c",
+  "find": "      !(type && type->type == GPDF_OBJECT_REFERENCE) &&",
+  "replace": "",
+  "tests": [
+   "testSave"
+  ]
  }
 ]

@@ -33,8 +33,7 @@
 #include <stdio.h>
 #include <string.h>
 
-/** Where the walk's output goes. */
-typedef GPDF_Result (*Emit)(void * context, const void * bytes, size_t length);
+typedef gpdf_Emit Emit;
 
 #define EMIT(bytes, length)                                                    \
   do {                                                                         \
@@ -81,6 +80,28 @@ static GPDF_Result emit_string(Emit emit, void * context,
   }
   EMIT_TEXT(")");
   return GPDF_OK;
+}
+
+static GPDF_Result emit_hex_string(Emit emit, void * context,
+    const GPDF_Object * string) {
+  EMIT_TEXT("<");
+  for (size_t i = 0; i < string->as.text.length; i++) {
+    uint8_t c = string->as.text.bytes[i];
+    char pair[2] = {hex_digits[c >> 4], hex_digits[c & 15]};
+    EMIT(pair, 2);
+  }
+  EMIT_TEXT(">");
+  return GPDF_OK;
+}
+
+/** Whether more than one byte in four would need an escape. */
+static bool mostly_binary(const GPDF_Object * string) {
+  size_t odd = 0;
+  for (size_t i = 0; i < string->as.text.length; i++) {
+    uint8_t c = string->as.text.bytes[i];
+    odd += c < 0x20 || c > 0x7E;
+  }
+  return odd > string->as.text.length / 4;
 }
 
 static GPDF_Result emit_zeros(Emit emit, void * context, int count) {
@@ -175,6 +196,7 @@ typedef struct Step {
 
 typedef struct Walk {
   const GPDF_Allocator * allocator;
+  gpdf_EmitReference reference; /* NULL to write them as they are. */
   Step * steps;
   size_t depth;
   size_t capacity;
@@ -186,6 +208,13 @@ static GPDF_Result enter(Walk * walk, Emit emit, void * context,
   if (object->type != GPDF_OBJECT_ARRAY &&
       object->type != GPDF_OBJECT_DICTIONARY &&
       object->type != GPDF_OBJECT_STREAM) {
+    if (walk->reference && object->type == GPDF_OBJECT_REFERENCE) {
+      return walk->reference(context, object->as.ref);
+    }
+    if (walk->reference && object->type == GPDF_OBJECT_STRING &&
+        mostly_binary(object)) {
+      return emit_hex_string(emit, context, object);
+    }
     return emit_leaf(emit, context, object);
   }
   if (walk->depth == walk->capacity) {
@@ -254,9 +283,10 @@ static GPDF_Result advance(Walk * walk, Emit emit, void * context,
   return GPDF_OK;
 }
 
-static GPDF_Result write_object(const GPDF_Allocator * allocator,
-    const GPDF_Object * root, Emit emit, void * context) {
-  Walk walk = {allocator, NULL, 0, 0};
+GPDF_Result gpdf_write_object(const GPDF_Allocator * allocator,
+    const GPDF_Object * root, gpdf_Emit emit, gpdf_EmitReference reference,
+    void * context) {
+  Walk walk = {allocator, reference, NULL, 0, 0};
   const GPDF_Object * object = root;
   GPDF_Result result = enter(&walk, emit, context, object);
   while (result == GPDF_OK && walk.depth) {
@@ -269,15 +299,8 @@ static GPDF_Result write_object(const GPDF_Allocator * allocator,
   return result;
 }
 
-typedef struct Text {
-  const GPDF_Allocator * allocator;
-  char * bytes;
-  size_t length;
-  size_t capacity;
-} Text;
-
-static GPDF_Result to_text(void * context, const void * bytes, size_t length) {
-  Text * text = context;
+GPDF_Result gpdf_text_append(void * context, const void * bytes, size_t length) {
+  gpdf_Text * text = context;
   if (length >= text->capacity - text->length) {
     size_t grown = text->capacity ? text->capacity : 64;
     char * moved;
@@ -305,13 +328,14 @@ static GPDF_Result to_text(void * context, const void * bytes, size_t length) {
 
 GPDF_Result gpdf_object_dump(const GPDF_Allocator * allocator,
     const GPDF_Object * object, char ** text, size_t * length) {
-  Text out = {0};
+  gpdf_Text out = {0};
   GPDF_Result result;
   if (!object || !text || !length) {
     return GPDF_ERR_INVALID;
   }
   out.allocator = allocator ? allocator : gpdf_allocator_default();
-  result = write_object(out.allocator, object, to_text, &out);
+  result = gpdf_write_object(
+      out.allocator, object, gpdf_text_append, NULL, &out);
   if (result != GPDF_OK) {
     out.allocator->free_fn(out.allocator->ctx, out.bytes);
     return result;
@@ -338,8 +362,9 @@ GPDF_Result gpdf_object_digest(const GPDF_Allocator * allocator,
   if (gsec_sha256_init(&sha) != GSEC_OK) {
     return GPDF_ERR_INTERNAL;
   }
-  result = write_object(allocator ? allocator : gpdf_allocator_default(),
-      object, to_digest, &sha);
+  result = gpdf_write_object(
+      allocator ? allocator : gpdf_allocator_default(), object, to_digest, NULL,
+      &sha);
   if (result != GPDF_OK) {
     return result;
   }

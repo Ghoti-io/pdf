@@ -1,8 +1,8 @@
 # Ghoti.io PDF
 
-**This library reads PDF files, damaged ones included; it cannot write one
-yet.** It opens a file, finds and reads its objects and pages, and decodes their
-streams.
+**This library reads PDF files, damaged ones included, and writes them out
+again.** It opens a file, finds and reads its objects and pages, decodes their
+streams, and saves the document in full.
 
 It is meant to become the part that handles a PDF file as a document: opening
 it (damaged ones too), changing it, saving it, encrypting it and signing it.
@@ -11,7 +11,7 @@ It is written in C17, works from C++, and is part of the
 
 ## What's planned
 
-- Saving files by full rewrite or by adding to the end.
+- Saving by adding to the end of a file, and changing what a document holds.
 - Merging, splitting and reordering pages; forms, annotations and attachments.
 - Passwords and encryption.
 - Signing, and checking signatures.
@@ -38,6 +38,12 @@ The library has not had its first release, so any of this can still change.
   ([`page.h`](include/ghoti.io/pdf/page.h),
   [`outline.h`](include/ghoti.io/pdf/outline.h),
   [`layer.h`](include/ghoti.io/pdf/layer.h)).
+- Writing a document out in full
+  ([`save.h`](include/ghoti.io/pdf/save.h)): a damaged file comes out repaired,
+  and the same input gives the same bytes. Signed and encrypted files are
+  refused, except that a signature can be broken on request.
+- Encoding with Flate, ASCIIHex, ASCII85 and the PNG predictors
+  ([`encode.h`](include/ghoti.io/pdf/encode.h)).
 - Repairing a damaged file as it is read, and saying that it did. It is on
   unless you ask for strict loading.
 - Parsing one object from a buffer, direct or indirect, streams included:
@@ -46,7 +52,7 @@ The library has not had its first release, so any of this can still change.
 - Decoding a stream's data: Flate, LZW, ASCII85, hexadecimal and run-length,
   with the TIFF and PNG predictors, in
   [`filter.h`](include/ghoti.io/pdf/filter.h). Image data is handed over still
-  encoded. Encoding is not written yet.
+  encoded.
 - What was wrong with the input and where:
   [`diag.h`](include/ghoti.io/pdf/diag.h).
 - The limits a hostile file is held to:

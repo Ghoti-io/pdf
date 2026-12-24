@@ -558,6 +558,30 @@ pages-check: ## Compare what `make pages` wrote with PDFium and pdf.js
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(PAGES_DIR) $(PAGES_DIR)/list
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/compare.py $(PAGES_DIR) $(PAGES_DIR)/list --self-test
 
+# Every sample file rewritten, the rewrites held to what a rewrite promises, and
+# then shown to other readers.  `rewrite` runs where the library is built;
+# `rewrite-check` asks qpdf, PDFium and pdf.js, where the container program is.
+REWRITE_DIR := build/rewrite
+REWRITE_CHECK := $(APP_DIR)/rewrite/check$(EXE_EXTENSION)
+
+$(REWRITE_CHECK): tools/rewrite/check.c tools/rewrite/same.h $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+rewrite: $(REWRITE_CHECK) ## Rewrite the pinned corpora and check each rewrite, for rewrite-check
+	@rm -rf $(REWRITE_DIR) && mkdir -p $(REWRITE_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(REWRITE_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(REWRITE_CHECK) $(REWRITE_DIR) $(REWRITE_DIR)/list
+
+rewrite-check: ## Show what `make rewrite` wrote to qpdf, PDFium and pdf.js
+	@rm -rf $(REWRITE_DIR)/before $(REWRITE_DIR)/after && mkdir -p $(REWRITE_DIR)/before $(REWRITE_DIR)/after
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/rewrite/compare.py qpdf $(REWRITE_DIR)
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(REWRITE_DIR)/before $(REWRITE_DIR)/originals
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(REWRITE_DIR)/after $(REWRITE_DIR)/rewritten
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(REWRITE_DIR)/before $(REWRITE_DIR)/originals
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(REWRITE_DIR)/after $(REWRITE_DIR)/rewritten
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/rewrite/compare.py pages $(REWRITE_DIR)
+
 check-score: $(SCORE_PROBE) ## Fail unless the corpus score is complete and as committed (and the scorer is seen to fail)
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PYTHON) tools/score/check-score.py --probe $(SCORE_PROBE) --manifests tools/corpus --corpus $(CORPUS_DIR) --expected tools/score/expected.txt
 
@@ -915,7 +939,7 @@ coverage: ## Build instrumented, run the tests, and report line coverage
 FUZZ_INPUTS = $(shell find tests/fuzz/corpus/core -type f 2>/dev/null | sort)
 REPLAY := $(APP_DIR)/fuzz/replay_core$(EXE_EXTENSION)
 
-$(REPLAY): tests/fuzz/fuzz_core.c tests/fuzz/replay_main.c $(APP_DIR)/$(STATIC_TARGET) \
+$(REPLAY): tests/fuzz/fuzz_core.c tests/fuzz/replay_main.c tools/rewrite/same.h $(APP_DIR)/$(STATIC_TARGET) \
 		$(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ tests/fuzz/fuzz_core.c tests/fuzz/replay_main.c $(LDFLAGS) $(SELF_LIBRARY) $(DEP_LIBS)

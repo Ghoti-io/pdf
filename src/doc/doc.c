@@ -165,6 +165,11 @@ static gpdf_Slot * find(const GPDF_Doc * doc, uint32_t number) {
       : NULL;
 }
 
+size_t gpdf_doc_slot(const GPDF_Doc * doc, uint32_t number) {
+  const gpdf_Slot * slot = find(doc, number);
+  return slot ? (size_t)(slot - doc->slots) : doc->slot_count;
+}
+
 uint64_t gpdf_doc_cached_bytes(const GPDF_Doc * doc) {
   return doc ? gpdf_arena_bytes(doc->cache) + doc->stream_bytes : 0;
 }
