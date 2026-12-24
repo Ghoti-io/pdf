@@ -699,7 +699,8 @@ struct Reader {
     if (r->calls++ == r->fail_at) {
       return GPDF_ERR_IO;
     }
-    size_t n = std::min(std::min(size, r->most), r->bytes.size() - offset);
+    size_t n = static_cast<size_t>(std::min<uint64_t>(
+        std::min(size, r->most), r->bytes.size() - offset));
     memcpy(buffer, r->bytes.data() + offset, n);
     *got = n;
     return GPDF_OK;
