@@ -3,10 +3,13 @@
 # No page can be found in this fuzzed file: its page is an object whose number
 # is not a number.  Both readers make one up from the original; the rewrite has
 # nothing to make it from.
-pdfium pdfjs/test/pdfs/poppler-85140-0.pdf: count labels named outline page refused
-pdfjs pdfjs/test/pdfs/poppler-85140-0.pdf: page
+pdfium pdfjs/test/pdfs/poppler-85140-0.pdf: count labels links named outline page refused tags widgets
+pdfjs pdfjs/test/pdfs/poppler-85140-0.pdf: links page tags widgets
+# pdf.js reads no tags from the original, whose cross-reference table puts two
+# objects at offset 0, and reads them from the rewrite.
+pdfjs pdfjs/test/pdfs/issue20516.pdf: tags
 # pdf.js cannot read one page of the original and reads it in the rewrite.
-pdfjs pdfjs/test/pdfs/issue22011.pdf: page
+pdfjs pdfjs/test/pdfs/issue22011.pdf: links page tags widgets
 # A line ending written bare in a string is one line feed (7.3.4.2), which is
 # what is written back.  pdf.js keeps the carriage return of the original.
 pdfjs verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-pass-a.pdf: outline

@@ -108,6 +108,27 @@ void gpdf_doc_features_free(GPDF_Doc * doc);
 GPDF_Result gpdf_grow(GPDF_Doc * doc, void * items, size_t * capacity,
     size_t count, size_t size);
 
+/* The attributes a page may take from the nodes above it (7.7.3.4). */
+#define GPDF_INHERITABLE 4
+extern const char * const gpdf_inheritable[GPDF_INHERITABLE];
+
+/* A page as the tree has it, for hanging it somewhere else. */
+typedef struct gpdf_PageEntry {
+  GPDF_Ref ref; /* Number 0 for one written inside its parent. */
+  const GPDF_Object * dictionary;
+  /* Each inheritable attribute as written, on the page or above; or NULL. */
+  const GPDF_Object * value[GPDF_INHERITABLE];
+  bool own[GPDF_INHERITABLE];
+} gpdf_PageEntry;
+
+/* The walked page tree. */
+GPDF_Result gpdf_doc_page_tree(GPDF_Doc * doc, gpdf_Features ** out);
+
+/* The page at an index of the walked tree.  Nothing may be trimmed or changed
+ * while what it points to is used. */
+GPDF_Result gpdf_doc_page_entry(GPDF_Doc * doc, const gpdf_Features * f,
+    size_t index, gpdf_PageEntry * out);
+
 /* The catalog; the null object when there is none to be had. */
 GPDF_Result gpdf_doc_catalog(GPDF_Doc * doc, const GPDF_Object ** out);
 

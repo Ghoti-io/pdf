@@ -486,6 +486,42 @@ GPDF_Result gpdf_doc_page(GPDF_Doc * doc, size_t index, GPDF_Page * out) {
   return GPDF_OK;
 }
 
+/* ---- A page to be moved ------------------------------------------------ */
+
+const char * const gpdf_inheritable[GPDF_INHERITABLE] = {
+    "Resources", "MediaBox", "CropBox", "Rotate"};
+
+GPDF_Result gpdf_doc_page_tree(GPDF_Doc * doc, gpdf_Features ** out) {
+  return pages(doc, out);
+}
+
+GPDF_Result gpdf_doc_page_entry(GPDF_Doc * doc, const gpdf_Features * f,
+    size_t index, gpdf_PageEntry * out) {
+  uint32_t node = f->pages[index];
+  GPDF_Result result;
+
+  memset(out, 0, sizeof *out);
+  out->ref = f->nodes[node].ref;
+  result = node_object(doc, f, node, &out->dictionary);
+  for (int i = 0; result == GPDF_OK && i < GPDF_INHERITABLE; i++) {
+    uint32_t at = node;
+    for (;;) {
+      const GPDF_Object * object = NULL;
+      result = node_object(doc, f, at, &object);
+      if (result != GPDF_OK) {
+        break;
+      }
+      out->value[i] = gpdf_dictionary_find(object, gpdf_inheritable[i]);
+      if (out->value[i] || f->nodes[at].parent == at) {
+        out->own[i] = out->value[i] && at == node;
+        break;
+      }
+      at = f->nodes[at].parent;
+    }
+  }
+  return result;
+}
+
 /* ---- Labels ------------------------------------------------------------ */
 
 static GPDF_Result label_entry(GPDF_Doc * doc, void * context,

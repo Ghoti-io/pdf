@@ -573,6 +573,27 @@ rewrite: $(REWRITE_CHECK) ## Rewrite the pinned corpora and check each rewrite, 
 	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(REWRITE_DIR)/list
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(REWRITE_CHECK) $(REWRITE_DIR) $(REWRITE_DIR)/list
 
+ASSEMBLE_DIR := build/assemble
+ASSEMBLE := $(APP_DIR)/rewrite/assemble$(EXE_EXTENSION)
+
+$(ASSEMBLE): tools/rewrite/assemble.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+assemble: $(ASSEMBLE) ## Merge and split the pinned corpora and check each result, for assemble-check
+	@rm -rf $(ASSEMBLE_DIR) && mkdir -p $(ASSEMBLE_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(ASSEMBLE_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(ASSEMBLE) $(ASSEMBLE_DIR) $(ASSEMBLE_DIR)/list
+
+assemble-check: ## Show what `make assemble` wrote to qpdf, PDFium and pdf.js
+	@rm -rf $(ASSEMBLE_DIR)/before $(ASSEMBLE_DIR)/after && mkdir -p $(ASSEMBLE_DIR)/before $(ASSEMBLE_DIR)/after
+	@cut -f1 $(ASSEMBLE_DIR)/plan > $(ASSEMBLE_DIR)/rewritten
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(ASSEMBLE_DIR)/before $(ASSEMBLE_DIR)/originals
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(ASSEMBLE_DIR)/after $(ASSEMBLE_DIR)/rewritten
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(ASSEMBLE_DIR)/before $(ASSEMBLE_DIR)/originals
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(ASSEMBLE_DIR)/after $(ASSEMBLE_DIR)/rewritten
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/rewrite/compare.py assembled $(ASSEMBLE_DIR) tools/rewrite/expected-assemble.txt
+
 # What the readers are asked about one directory: $(1) what `make rewrite` left
 # there, $(2) the differences expected.
 define ask_readers

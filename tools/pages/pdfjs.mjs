@@ -33,11 +33,30 @@ async function one(path, task) {
   const doc = await task.promise;
   out.count = doc.numPages;
   out.page = [];
+  out.widgets = [];
+  out.links = [];
+  out.tags = [];
+  let budget = ENTRIES;
+  const structure = (node) => node.type ? 'c' :
+    [node.role, --budget > 0 ? (node.children ?? []).map(structure) : []];
   for (let i = 0; i < Math.min(doc.numPages, PAGES); i++) {
     try {
       const page = await doc.getPage(i + 1);
       out.page.push([page.view, ((page.rotate % 360) + 360) % 360,
         page.userUnit]);
+      const widgets = [];
+      const links = [];
+      for (const note of (await page.getAnnotations()).slice(0, ENTRIES)) {
+        if (note.subtype === 'Widget') widgets.push(hex(note.fieldName));
+        if (note.subtype === 'Link') {
+          links.push(await pageOf(doc, note.dest));
+        }
+      }
+      out.widgets.push(widgets);
+      out.links.push(links);
+      budget = ENTRIES;
+      const tree = await page.getStructTree();
+      out.tags.push(tree ? (tree.children ?? []).map(structure) : []);
       page.cleanup();
     } catch {
       out.page.push(null);

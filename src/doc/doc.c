@@ -661,6 +661,8 @@ void gpdf_doc_free(GPDF_Doc * doc) {
   forget(doc);
   gpdf_doc_features_free(doc);
   gpdf_arena_destroy(doc->edits);
+  gpdf_source_destroy(doc->own_source);
+  doc->allocator->free_fn(doc->allocator->ctx, doc->own_bytes);
   gpdf_arena_destroy(doc->fixed);
   gpdf_diagnostics_destroy(doc->diagnostics);
   doc->allocator->free_fn(doc->allocator->ctx, doc->slots);

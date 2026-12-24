@@ -171,7 +171,8 @@ GPDF_Result gpdf_doc_delete(GPDF_Doc * doc, GPDF_Ref ref) {
   return result;
 }
 
-GPDF_Result gpdf_doc_set_info(GPDF_Doc * doc, const GPDF_Ref * info) {
+GPDF_Result gpdf_doc_set_trailer(
+    GPDF_Doc * doc, const char * key, const GPDF_Ref * ref) {
   const GPDF_Object ** keys;
   const GPDF_Object ** values;
   const GPDF_Object * trailer = NULL;
@@ -179,12 +180,9 @@ GPDF_Result gpdf_doc_set_info(GPDF_Doc * doc, const GPDF_Ref * info) {
   size_t kept = 0;
   GPDF_Result result;
 
-  if (!doc) {
-    return GPDF_ERR_INVALID;
-  }
   result = ready(doc);
-  if (result == GPDF_OK && info &&
-      gpdf_doc_named(doc, *info) == doc->slot_count) {
+  if (result == GPDF_OK && ref &&
+      gpdf_doc_named(doc, *ref) == doc->slot_count) {
     result = GPDF_ERR_INVALID;
   }
   if (result != GPDF_OK) {
@@ -203,12 +201,12 @@ GPDF_Result gpdf_doc_set_info(GPDF_Doc * doc, const GPDF_Ref * info) {
     keys[kept] = gpdf_dictionary_key(doc->trailer, i);
     values[kept] = gpdf_dictionary_value(doc->trailer, i);
     gpdf_object_name(keys[kept], &name, &length);
-    kept += !(length == 4 && !memcmp(name, "Info", 4));
+    kept += !(length == strlen(key) && !memcmp(name, key, length));
   }
-  if (info) {
-    result = gpdf_object_new_name(doc->edits, "Info", 4, &keys[kept]);
+  if (ref) {
+    result = gpdf_object_new_name(doc->edits, key, strlen(key), &keys[kept]);
     if (result == GPDF_OK) {
-      result = gpdf_object_new_reference(doc->edits, *info, &values[kept]);
+      result = gpdf_object_new_reference(doc->edits, *ref, &values[kept]);
     }
     kept++;
   }
@@ -222,6 +220,10 @@ GPDF_Result gpdf_doc_set_info(GPDF_Doc * doc, const GPDF_Ref * info) {
     changed(doc);
   }
   return result;
+}
+
+GPDF_Result gpdf_doc_set_info(GPDF_Doc * doc, const GPDF_Ref * info) {
+  return doc ? gpdf_doc_set_trailer(doc, "Info", info) : GPDF_ERR_INVALID;
 }
 
 bool gpdf_doc_is_changed(const GPDF_Doc * doc) {

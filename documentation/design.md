@@ -245,6 +245,58 @@ clean is still clean; of the other 648, 624 are clean after. PDFium and pdf.js
 read the same pages, boxes, labels, outlines, destinations and layers, but for
 the three files listed in `tools/rewrite/expected.txt`.
 
+## Merging, splitting and moving pages
+
+A split is a new document with some pages imported into it, and a merge one
+with all the pages of each document imported in turn. A new document is loaded
+from the smallest file there is, so it is changed and saved like any other.
+
+A page tree that is changed is rewritten as one node holding every page, each
+with what it used to inherit written on it.
+
+**Copying.** Each object a page refers to is copied once per call, under a new
+number. What must not be followed, the pages left behind, the nodes of the page
+tree and the catalog, becomes null, so nothing of a page left behind is in the
+result. So take all the pages wanted from one document in one call.
+
+**What the document says about pages** is carried by its own rules:
+
+| What | What comes | A shared name |
+| --- | --- | --- |
+| Form fields | Fields with a widget on a taken page, and only those widgets | Renamed, or refused |
+| Named destinations | Those on a taken page; links follow | Renamed, kept as the destination's, or refused |
+| Outline items | Those leading to a taken page, and their parents | None to share |
+| Page labels | Each page keeps its own | None to share |
+| Layers | Those the pages use | Kept apart, or joined |
+| Structure tree | Elements with content on a taken page | Role and class names and IDs: renamed, kept, or refused |
+| Attachments | With all the pages | Renamed, left behind, or refused |
+
+With all the pages, every outline item and layer comes, and the form even when
+no field does. Renaming adds `_2`, `_3` and so on. A refused collision is found
+before anything is changed.
+
+Some choices that the format leaves open:
+
+- A destination that gives its page as a number is read by viewers as a page of
+  the same file, so it is rewritten to name the copy of that page.
+- A source may tag its pages without a parent tree entry for them. The result
+  has a parent tree, and readers look there, so those pages are given entries
+  from the marked content the elements name.
+- A custom role with no mapping means itself. Where one document uses a name so
+  and the other maps it, the incoming one is renamed.
+- Where both forms have a default resource of one name, the destination's
+  stands. The incoming fields keep their appearance streams; only an appearance
+  made again would use it.
+
+**Not carried:** article threads, XFA, the document information and XMP
+metadata, open actions, document-level scripts, viewer preferences and output
+intents. Encrypted documents are refused.
+
+`make assemble` merges each sample file with the one before it and splits each
+off at its middle; `make assemble-check` shows the results to qpdf, PDFium and
+pdf.js and compares pages, links, widgets, tags, labels and outlines with those
+of the parts.
+
 ## Filters
 
 - **Decoded here:** Flate and LZW (through `compress`), ASCII85, ASCIIHex,

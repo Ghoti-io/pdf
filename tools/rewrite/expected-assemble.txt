@@ -1,0 +1,248 @@
+# Where a reader says of a merged or split file something other than it says of
+# the parts.  A difference that is not listed, or a listed one that no longer
+# happens, fails `make assemble-check`.
+# Tags appear on pages whose own file does not say it is tagged, so that readers
+# show none of its structure.  Another file of the merge does say so.
+pdfium merge pdf20/pdf20-utf8-test.pdf + pdfjs/test/pdfs/160F-2019.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue15262.pdf + pdfjs/test/pdfs/issue15340.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue15340.pdf + pdfjs/test/pdfs/issue15367.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue20513.pdf + pdfjs/test/pdfs/issue20516.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue20516.pdf + pdfjs/test/pdfs/issue2074.pdf: tags
+pdfium merge pdfjs/test/pdfs/structure_form_xobject_mcid.pdf + pdfjs/test/pdfs/structure_no_parent_tree.pdf: tags
+pdfium merge pdfjs/test/pdfs/structure_no_parent_tree.pdf + pdfjs/test/pdfs/structure_simple.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.7 Metadata/6.7.11 Version and conformance level identification/veraPDF test suite 6-7-11-t01-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.2 Tagged PDF/6.8.2.2 Mark information dictionary/veraPDF test suite 6-8-2-2-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.2 Tagged PDF/6.8.2.2 Mark information dictionary/veraPDF test suite 6-8-2-2-t01-fail-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.2 Tagged PDF/6.8.2.2 Mark information dictionary/veraPDF test suite 6-8-2-2-t01-pass-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.3 Artifacts/6.8.3.4 Structure types/veraPDF test suite 6-8-3-4-t02-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf + verapdf/PDF_A-1b/6.1 File structure/6.1.10 Filters/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.6 Metadata/6.6.4 Version and conformance level identification/veraPDF test suite 6-6-4-t01-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.2 Tagged PDF/6.7.2.2 Mark information dictionary/veraPDF test suite 6-7-2-2-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf + verapdf/PDF_A-2b/6.1 File structure/6.1.10 Inline image dictionaries/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+pdfium split pdfjs/test/pdfs/structure_no_parent_tree.pdf: tags
+pdfjs merge pdfjs/test/pdfs/issue20513.pdf + pdfjs/test/pdfs/issue20516.pdf: tags
+pdfjs merge pdfjs/test/pdfs/issue20516.pdf + pdfjs/test/pdfs/issue2074.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.3 Artifacts/6.8.3.4 Structure types/veraPDF test suite 6-8-3-4-t02-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf + verapdf/PDF_A-1b/6.1 File structure/6.1.10 Filters/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf + verapdf/PDF_A-2b/6.1 File structure/6.1.10 Inline image dictionaries/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+# The two files map one custom role differently, so the incoming one is renamed,
+# which is what was asked.
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-b.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-c.pdf: tags
+pdfium merge verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-c.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-d.pdf: tags
+pdfium merge verapdf/PDF_UA-1/7.1 General/7.1-t07-fail-a.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t07-pass-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t01-fail-b.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t01-fail-c.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-b.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-c.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-d.pdf: tags
+pdfjs merge verapdf/PDF_UA-1/7.1 General/7.1-t07-fail-a.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t07-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-b.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-pass-a.pdf: tags
+# The source's parent tree names elements that its structure tree never reaches.
+# They are no part of the document's structure and are not carried.
+pdfium merge verapdf/PDF_UA-2/5 Version identification/5-t05-fail-b.pdf + verapdf/PDF_UA-2/8.10 Forms/8.10.1 General/8.10.1-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.10 Forms/8.10.1 General/8.10.1-t02-fail-a.pdf + verapdf/PDF_UA-2/8.10 Forms/8.10.2 Context/8.10.2.3 Contents entry/8.10.2.3-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t01-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.20 Link and Reference/8.2.5.20-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.9 Use of .notdef glyph/8.4.5.9-t01-fail-a.pdf + verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf + verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-pass-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.9 Annotations/8.9.2 Semantics and content/8.9.2.2 Annotations as artifacts/8.9.2.2-t01-fail-a.pdf + verapdf/PDF_UA-2/8.9 Annotations/8.9.2 Semantics and content/8.9.2.4 Annotation types/8.9.2.4.10 File attachment/8.9.2.4.10-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.9 Annotations/8.9.2 Semantics and content/8.9.2.4 Annotation types/8.9.2.4.10 File attachment/8.9.2.4.10-t01-fail-a.pdf + verapdf/TWG test files/TWG test suite A001-pdfa1-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t01-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.20 Link and Reference/8.2.5.20-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.9 Use of .notdef glyph/8.4.5.9-t01-fail-a.pdf + verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf + verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-pass-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t02-fail-a.pdf: tags
+# The file of one part has widgets and no form, and PDFium lists widgets only of
+# a file that has one.
+pdfium merge pdfjs/test/pdfs/issue12963.pdf + pdfjs/test/pdfs/issue13003.pdf: widgets
+pdfium merge verapdf/PDF_A-2b/6.1 File structure/6.1.12 Permissions/veraPDF test suite 6-1-12-t01-pass-a.pdf + verapdf/PDF_A-2b/6.1 File structure/6.1.12 Permissions/veraPDF test suite 6-1-12-t02-fail-a.pdf: widgets
+# A go-to-embedded action numbers a page of the attached file.  It is left as it
+# is; the reader counts it as a page of this one.
+pdfium merge pdfjs/test/pdfs/issue16880.pdf + pdfjs/test/pdfs/issue17056.pdf: links
+pdfium merge pdfjs/test/pdfs/issue17056.pdf + pdfjs/test/pdfs/issue17064_readonly.pdf: links
+pdfium merge pdfjs/test/pdfs/issue17998.pdf + pdfjs/test/pdfs/issue18030.pdf: links
+pdfium merge verapdf/PDF_UA-1/7.10 Optional content/7.10-t02-pass-a.pdf + verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-a.pdf: links
+pdfium merge verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-a.pdf + verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-b.pdf: links
+pdfium merge verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-b.pdf + verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-pass-a.pdf: links
+pdfium merge verapdf/PDF_UA-2/8.11 Metadata/8.11.2 Interactive aspects/8.11.2-t01-pass-a.pdf + verapdf/PDF_UA-2/8.14 Use of embedded files/8.14.1 Descriptions for embedded files/8.14.1-t01-fail-a.pdf: links
+# The reader cannot follow these named destinations in the original, and can
+# in the name tree as it is written here.
+pdfium merge pdfjs/test/pdfs/issue6179_reduced.pdf + pdfjs/test/pdfs/issue6204.pdf: links
+pdfium merge pdfjs/test/pdfs/issue6204.pdf + pdfjs/test/pdfs/issue6231_1.pdf: links
+# A remote go-to numbers a page of another file and keeps its number.
+pdfium merge pdfjs/test/pdfs/outline_goto_action.pdf + pdfjs/test/pdfs/outlines_for_editor.pdf: outline
+# A line ending written bare in a string is one line feed (7.3.4.2), which is
+# what is written back.  pdf.js keeps the carriage return of the original.
+pdfjs merge verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-fail-a.pdf + verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-pass-a.pdf: outline
+pdfjs merge verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-pass-a.pdf + verapdf/PDF_A-4/6.11 Use of alternate presentations and transitions/veraPDF test suite 6-11-t01-fail-a.pdf: outline
+# Outline items of the source lead to pages that are not in its page tree.  The
+# items come, and lead nowhere.
+pdfjs merge verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-pass-a.pdf + verapdf/PDF_UA-1/7.15 XFA/7.15-t01-fail-a.pdf: outline
+pdfjs merge verapdf/PDF_UA-1/7.15 XFA/7.15-t01-fail-a.pdf + verapdf/PDF_UA-1/7.16 Security/7.16-t01-pass-a.pdf: outline
+# pdf.js cannot read one page of the original and reads it in the result.
+pdfjs merge pdfjs/test/pdfs/issue21890.pdf + pdfjs/test/pdfs/issue22011.pdf: page widgets links tags
+pdfjs merge pdfjs/test/pdfs/issue22011.pdf + pdfjs/test/pdfs/issue22044.pdf: page widgets links tags
+pdfjs split pdfjs/test/pdfs/issue22011.pdf: page widgets links tags
+# Tags appear on pages where a reader showed none for the part: its file does
+# not say it is tagged and another file of the merge does, or its pages had no
+# entry in the parent tree and are given one.
+pdfium merge pdf20/pdf20-utf8-test.pdf + pdfjs/test/pdfs/160F-2019.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue15262.pdf + pdfjs/test/pdfs/issue15340.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue15340.pdf + pdfjs/test/pdfs/issue15367.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue20513.pdf + pdfjs/test/pdfs/issue20516.pdf: tags
+pdfium merge pdfjs/test/pdfs/issue20516.pdf + pdfjs/test/pdfs/issue2074.pdf: tags
+pdfium merge pdfjs/test/pdfs/structure_form_xobject_mcid.pdf + pdfjs/test/pdfs/structure_no_parent_tree.pdf: tags
+pdfium merge pdfjs/test/pdfs/structure_no_parent_tree.pdf + pdfjs/test/pdfs/structure_simple.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.7 Metadata/6.7.11 Version and conformance level identification/veraPDF test suite 6-7-11-t01-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.2 Tagged PDF/6.8.2.2 Mark information dictionary/veraPDF test suite 6-8-2-2-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.2 Tagged PDF/6.8.2.2 Mark information dictionary/veraPDF test suite 6-8-2-2-t01-fail-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.2 Tagged PDF/6.8.2.2 Mark information dictionary/veraPDF test suite 6-8-2-2-t01-pass-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.3 Artifacts/6.8.3.4 Structure types/veraPDF test suite 6-8-3-4-t02-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf: tags
+pdfium merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf + verapdf/PDF_A-1b/6.1 File structure/6.1.10 Filters/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.6 Metadata/6.6.4 Version and conformance level identification/veraPDF test suite 6-6-4-t01-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.2 Tagged PDF/6.7.2.2 Mark information dictionary/veraPDF test suite 6-7-2-2-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf: tags
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf + verapdf/PDF_A-2b/6.1 File structure/6.1.10 Inline image dictionaries/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+pdfium split pdfjs/test/pdfs/structure_no_parent_tree.pdf: tags
+pdfjs merge pdfjs/test/pdfs/issue20513.pdf + pdfjs/test/pdfs/issue20516.pdf: tags
+pdfjs merge pdfjs/test/pdfs/issue20516.pdf + pdfjs/test/pdfs/issue2074.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.3 Artifacts/6.8.3.4 Structure types/veraPDF test suite 6-8-3-4-t02-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-fail-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-a.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-b.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-c.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-d.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-e.pdf + verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf: tags
+pdfjs merge verapdf/PDF_A-1a/6.8 Logical structure/6.8.4 Natural language specification/veraPDF test suite 6-8-4-t01-pass-f.pdf + verapdf/PDF_A-1b/6.1 File structure/6.1.10 Filters/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-fail-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-b.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-c.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-d.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.4 Natural language specification/veraPDF test suite 6-7-4-t01-pass-e.pdf + verapdf/PDF_A-2b/6.1 File structure/6.1.10 Inline image dictionaries/veraPDF test suite 6-1-10-t01-fail-a.pdf: tags
+# The two files map one custom role differently, so the incoming one is renamed,
+# which is what was asked.
+pdfium merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-b.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-c.pdf: tags
+pdfium merge verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-c.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-d.pdf: tags
+pdfium merge verapdf/PDF_UA-1/7.1 General/7.1-t07-fail-a.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t07-pass-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t01-fail-b.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t01-fail-c.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-b.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t01-pass-a.pdf + verapdf/PDF_A-2a/6.7 Logical structure/6.7.3 Artefacts/6.7.3.4 Structure types/veraPDF test suite 6-7-3-4-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-c.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t05-fail-d.pdf: tags
+pdfjs merge verapdf/PDF_UA-1/7.1 General/7.1-t07-fail-a.pdf + verapdf/PDF_UA-1/7.1 General/7.1-t07-pass-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t03-fail-b.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.4 Structure types/8.2.4-t04-pass-a.pdf: tags
+# The source's parent tree names elements that its structure tree never reaches.
+# They are no part of the document's structure and are not carried.
+pdfium merge verapdf/PDF_UA-2/5 Version identification/5-t05-fail-b.pdf + verapdf/PDF_UA-2/8.10 Forms/8.10.1 General/8.10.1-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.10 Forms/8.10.1 General/8.10.1-t02-fail-a.pdf + verapdf/PDF_UA-2/8.10 Forms/8.10.2 Context/8.10.2.3 Contents entry/8.10.2.3-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t01-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.20 Link and Reference/8.2.5.20-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.9 Use of .notdef glyph/8.4.5.9-t01-fail-a.pdf + verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf + verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-pass-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t02-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.9 Annotations/8.9.2 Semantics and content/8.9.2.2 Annotations as artifacts/8.9.2.2-t01-fail-a.pdf + verapdf/PDF_UA-2/8.9 Annotations/8.9.2 Semantics and content/8.9.2.4 Annotation types/8.9.2.4.10 File attachment/8.9.2.4.10-t01-fail-a.pdf: tags
+pdfium merge verapdf/PDF_UA-2/8.9 Annotations/8.9.2 Semantics and content/8.9.2.4 Annotation types/8.9.2.4.10 File attachment/8.9.2.4.10-t01-fail-a.pdf + verapdf/TWG test files/TWG test suite A001-pdfa1-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t01-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.2 Document and DocumentFragment/8.2.5.2-t02-fail-a.pdf + verapdf/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.20 Link and Reference/8.2.5.20-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.9 Use of .notdef glyph/8.4.5.9-t01-fail-a.pdf + verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.6 Text string objects/8.6-t01-fail-a.pdf + verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.7 Optional content/8.7-t02-pass-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf: tags
+pdfjs merge verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t01-fail-a.pdf + verapdf/PDF_UA-2/8.8 Intra-document destinations/8.8-t02-fail-a.pdf: tags
+# The file of one part has widgets and no form, and PDFium lists widgets only of
+# a file that has one.
+pdfium merge pdfjs/test/pdfs/issue12963.pdf + pdfjs/test/pdfs/issue13003.pdf: widgets
+pdfium merge verapdf/PDF_A-2b/6.1 File structure/6.1.12 Permissions/veraPDF test suite 6-1-12-t01-pass-a.pdf + verapdf/PDF_A-2b/6.1 File structure/6.1.12 Permissions/veraPDF test suite 6-1-12-t02-fail-a.pdf: widgets
+# A go-to-embedded action numbers a page of the attached file.  It is left as it
+# is; the reader counts it as a page of this one.
+pdfium merge pdfjs/test/pdfs/issue16880.pdf + pdfjs/test/pdfs/issue17056.pdf: links
+pdfium merge pdfjs/test/pdfs/issue17056.pdf + pdfjs/test/pdfs/issue17064_readonly.pdf: links
+pdfium merge pdfjs/test/pdfs/issue17998.pdf + pdfjs/test/pdfs/issue18030.pdf: links
+pdfium merge verapdf/PDF_UA-1/7.10 Optional content/7.10-t02-pass-a.pdf + verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-a.pdf: links
+pdfium merge verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-a.pdf + verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-b.pdf: links
+pdfium merge verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-fail-b.pdf + verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-pass-a.pdf: links
+pdfium merge verapdf/PDF_UA-2/8.11 Metadata/8.11.2 Interactive aspects/8.11.2-t01-pass-a.pdf + verapdf/PDF_UA-2/8.14 Use of embedded files/8.14.1 Descriptions for embedded files/8.14.1-t01-fail-a.pdf: links
+# The reader cannot follow these named destinations in the original, and can
+# in the name tree as it is written here.
+pdfium merge pdfjs/test/pdfs/issue6179_reduced.pdf + pdfjs/test/pdfs/issue6204.pdf: links
+pdfium merge pdfjs/test/pdfs/issue6204.pdf + pdfjs/test/pdfs/issue6231_1.pdf: links
+# A remote go-to numbers a page of another file and keeps its number.
+pdfium merge pdfjs/test/pdfs/outline_goto_action.pdf + pdfjs/test/pdfs/outlines_for_editor.pdf: outline
+# A line ending written bare in a string is one line feed (7.3.4.2), which is
+# what is written back.  pdf.js keeps the carriage return of the original.
+pdfjs merge verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-fail-a.pdf + verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-pass-a.pdf: outline
+pdfjs merge verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-pass-a.pdf + verapdf/PDF_A-4/6.11 Use of alternate presentations and transitions/veraPDF test suite 6-11-t01-fail-a.pdf: outline
+# Outline items of the source lead to pages that are not in its page tree.  The
+# items come, and lead nowhere.
+pdfjs merge verapdf/PDF_UA-1/7.11 Embedded files/7.11-t01-pass-a.pdf + verapdf/PDF_UA-1/7.15 XFA/7.15-t01-fail-a.pdf: outline
+pdfjs merge verapdf/PDF_UA-1/7.15 XFA/7.15-t01-fail-a.pdf + verapdf/PDF_UA-1/7.16 Security/7.16-t01-pass-a.pdf: outline
+# pdf.js cannot read one page of the original and reads it in the result.
+pdfjs merge pdfjs/test/pdfs/issue21890.pdf + pdfjs/test/pdfs/issue22011.pdf: page widgets links tags
+pdfjs merge pdfjs/test/pdfs/issue22011.pdf + pdfjs/test/pdfs/issue22044.pdf: page widgets links tags
+pdfjs split pdfjs/test/pdfs/issue22011.pdf: page widgets links tags

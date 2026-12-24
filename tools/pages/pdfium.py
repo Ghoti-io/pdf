@@ -20,6 +20,74 @@ def text(s):
     return s.encode('utf-8', 'replace').hex()
 
 
+def wide(call, *arguments):
+    """What a PDFium function writes into a buffer of UTF-16."""
+    import pypdfium2.raw as raw
+    import ctypes
+    size = call(*arguments, None, 0)
+    if size <= 2:
+        return ''
+    buffer = ctypes.create_string_buffer(size)
+    kind = raw.FPDF_WCHAR if call.argtypes[-2] != ctypes.c_void_p else None
+    call(*arguments, ctypes.cast(buffer, ctypes.POINTER(kind)) if kind
+         else buffer, size)
+    return buffer.raw[:size - 2].decode('utf-16-le', 'replace')
+
+
+def annotations(doc, page):
+    """The field each widget of a page belongs to, and where each link goes."""
+    import pypdfium2.raw as raw
+    names, targets = [], []
+    for i in range(min(raw.FPDFPage_GetAnnotCount(page), ENTRIES)):
+        annot = raw.FPDFPage_GetAnnot(page, i)
+        if not annot:
+            continue
+        subtype = raw.FPDFAnnot_GetSubtype(annot)
+        if subtype == raw.FPDF_ANNOT_WIDGET and doc.formenv:
+            names.append(text(wide(raw.FPDFAnnot_GetFormFieldName,
+                                   doc.formenv, annot)))
+        elif subtype == raw.FPDF_ANNOT_LINK:
+            link = raw.FPDFAnnot_GetLink(annot)
+            target = None
+            if link:
+                dest = raw.FPDFLink_GetDest(doc, link)
+                if not dest:
+                    action = raw.FPDFLink_GetAction(link)
+                    if action and raw.FPDFAction_GetType(action) == 1:
+                        dest = raw.FPDFAction_GetDest(doc, action)
+                if dest:
+                    target = raw.FPDFDest_GetDestPageIndex(doc, dest)
+            targets.append(target if target is None or target >= 0 else None)
+        raw.FPDFPage_CloseAnnot(annot)
+    return names, targets
+
+
+def structure(page):
+    """The structure elements with content on a page, by their types."""
+    import pypdfium2.raw as raw
+    tree = raw.FPDF_StructTree_GetForPage(page)
+    if not tree:
+        return []
+    budget = [ENTRIES]
+
+    def walk(element, depth):
+        budget[0] -= 1
+        children = []
+        for i in range(max(raw.FPDF_StructElement_CountChildren(element), 0)):
+            child = raw.FPDF_StructElement_GetChildAtIndex(element, i)
+            if child and budget[0] > 0 and depth < 100:
+                children.append(walk(child, depth + 1))
+        return [text(wide(raw.FPDF_StructElement_GetType, element)), children]
+
+    found = []
+    for i in range(max(raw.FPDF_StructTree_CountChildren(tree), 0)):
+        child = raw.FPDF_StructTree_GetChildAtIndex(tree, i)
+        if child and budget[0] > 0:
+            found.append(walk(child, 0))
+    raw.FPDF_StructTree_Close(tree)
+    return found
+
+
 def one(path, result):
     import pypdfium2 as pdfium
     import pypdfium2.raw as raw
@@ -28,17 +96,26 @@ def one(path, result):
     doc = pdfium.PdfDocument(path)
     count = len(doc)
     out['count'] = count
+    doc.init_forms()
     pages, labels = [], []
+    widgets, links, tags = [], [], []
     for i in range(min(count, PAGES)):
         try:
             page = doc[i]
             pages.append([list(page.get_bbox()), page.get_rotation() % 360, None])
+            names, targets = annotations(doc, page)
+            widgets.append(names)
+            links.append(targets)
+            tags.append(structure(page))
             page.close()
         except Exception:
             pages.append(None)
+            widgets.append(None)
+            links.append(None)
+            tags.append(None)
         labels.append(text(doc.get_page_label(i)))
     out['page'], out['labels'] = pages, labels
-    doc.init_forms()
+    out['widgets'], out['links'], out['tags'] = widgets, links, tags
     outline = []
     for item in doc.get_toc(max_depth=200):
         if len(outline) >= ENTRIES:

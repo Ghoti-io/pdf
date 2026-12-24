@@ -43,7 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 20
+#define OUTCOMES 22
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
  * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
  * was built on a document: pages, an outline, layers, named destinations; then
@@ -624,6 +624,122 @@ static void appended(
   gpdf_source_destroy(two_source);
 }
 
+static void open_for_change(const uint8_t * data, size_t size, bool strict,
+    GPDF_Source ** source, GPDF_Doc ** doc) {
+  GPDF_LoadOptions options;
+  memset(&options, 0, sizeof options);
+  options.strict = strict;
+  if (gpdf_source_create_memory(NULL, data, size, source) != GPDF_OK ||
+      gpdf_doc_load(NULL, *source, &options, doc) != GPDF_OK) {
+    abort();
+  }
+}
+
+/* What was made holds `pages` pages and is a file without fault. */
+static void sound(GPDF_Doc * doc, size_t pages) {
+  GPDF_SaveOptions save;
+  GPDF_LoadOptions options;
+  GPDF_Source * source = NULL;
+  GPDF_Doc * back = NULL;
+  uint8_t * out = NULL;
+  size_t length = 0;
+  size_t count = 0;
+  GPDF_Result result;
+
+  memset(&save, 0, sizeof save);
+  save.mode = GPDF_SAVE_REWRITE;
+  memset(&options, 0, sizeof options);
+  options.strict = true;
+  result = gpdf_doc_save_to_memory(doc, &save, &out, &length);
+  if (result != GPDF_OK) {
+    if (!may_refuse(result)) {
+      abort();
+    }
+    return;
+  }
+  if (gpdf_source_create_memory(NULL, out, length, &source) != GPDF_OK ||
+      gpdf_doc_load(NULL, source, &options, &back) != GPDF_OK ||
+      gpdf_doc_is_repaired(back)) {
+    abort();
+  }
+  result = gpdf_doc_page_count(back, &count);
+  if (result == GPDF_OK ? count != pages : !may_refuse(result)) {
+    abort();
+  }
+  gpdf_doc_free(back);
+  gpdf_source_destroy(source);
+  free(out);
+}
+
+/* Import, move and remove pages, with options the input chooses. */
+static void assembled(
+    const uint8_t * data, size_t size, bool strict, uint8_t flags) {
+  GPDF_Source * sources[3] = {0};
+  GPDF_Doc * docs[3] = {0};
+  GPDF_Doc * made = NULL;
+  GPDF_ImportOptions options;
+  const uint8_t choice = size ? data[size / 3] : 0;
+  size_t pages = 0;
+  size_t chosen[2];
+  GPDF_Result result;
+
+  memset(&options, 0, sizeof options);
+  options.destinations = (GPDF_Collision)(choice % 3u);
+  options.attachments = (GPDF_Collision)((choice >> 2) % 3u);
+  options.structure = (GPDF_Collision)((choice >> 4) % 3u);
+  options.fields =
+      choice & 0x40 ? GPDF_COLLISION_REFUSE : GPDF_COLLISION_RENAME;
+  options.join_layers = (choice & 0x80) != 0;
+  for (int i = 0; i < 3; i++) {
+    open_for_change(data, size, strict, &sources[i], &docs[i]);
+  }
+  result = gpdf_doc_page_count(docs[0], &pages);
+  if (result != GPDF_OK || !pages || pages > 64 ||
+      gpdf_doc_is_encrypted(docs[0])) {
+    goto done;
+  }
+  chosen[0] = flags % pages;
+  chosen[1] = choice % pages;
+
+  /* All of it into a new document, then two of its pages again. */
+  if (gpdf_doc_create(NULL, &made) != GPDF_OK) {
+    abort();
+  }
+  result = gpdf_doc_import_pages(made, 0, docs[0], NULL, 0, &options);
+  if (result == GPDF_OK) {
+    result =
+        gpdf_doc_import_pages(made, pages / 2, docs[1], chosen, 2, &options);
+  }
+  if (result == GPDF_OK) {
+    saw[20] = 1;
+    sound(made, pages + 2);
+  } else if (!may_refuse(result) && result != GPDF_ERR_INVALID) {
+    abort();
+  }
+
+  /* Into the document itself as loaded, and its pages moved about. */
+  result = gpdf_doc_import_pages(docs[2], pages, docs[1], chosen, 1, &options);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_move_page(docs[2], pages, chosen[0]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_remove_pages(docs[2], chosen[1], 1);
+  }
+  if (result == GPDF_OK) {
+    saw[21] = 1;
+    sound(docs[2], pages);
+  } else if (!may_refuse(result) && result != GPDF_ERR_INVALID) {
+    abort();
+  }
+
+done:
+  gpdf_doc_free(made);
+  for (int i = 0; i < 3; i++) {
+    gpdf_doc_free(docs[i]);
+    gpdf_source_destroy(sources[i]);
+  }
+}
+
 static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   Bytes bytes = {data, size};
   GPDF_Source * memory = NULL;
@@ -690,6 +806,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     saw[11] |= gpdf_doc_is_repaired(from_memory);
     rewritten(data, size, from_memory, options.strict, flags);
     appended(data, size, options.strict, flags);
+    assembled(data, size, options.strict, flags);
   } else if (first == GPDF_ERR_CORRUPT) {
     saw[9] = 1;
   } else if (first == GPDF_ERR_LIMIT) {

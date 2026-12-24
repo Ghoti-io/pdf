@@ -107,6 +107,8 @@ struct GPDF_Doc {
   GPDF_Arena * edits; /* The change set's objects; or NULL. */
   bool changed;
   bool holders_marked;
+  GPDF_Source * own_source; /* Of a document that was made, not loaded. */
+  char * own_bytes;
 };
 
 /* The place of a number in `slots`, or `slot_count` when it has none. */
@@ -120,6 +122,10 @@ static inline uint16_t gpdf_slot_generation(const gpdf_Slot * slot) {
 /* The slot of what a reference names, the changes counted; `slot_count` for
  * nothing. */
 size_t gpdf_doc_named(const GPDF_Doc * doc, GPDF_Ref ref);
+
+/* Set `/Root` or `/Info` of the trailer, or with no reference remove it. */
+GPDF_Result gpdf_doc_set_trailer(
+    GPDF_Doc * doc, const char * key, const GPDF_Ref * ref);
 
 /* Record why something was refused, and return `result`. */
 GPDF_Result gpdf_doc_refuse(GPDF_Doc * doc, GPDF_Result result,

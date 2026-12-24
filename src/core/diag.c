@@ -245,6 +245,8 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "an object that cannot be read was written as null";
   case GPDF_DIAG_SAVE_REPAIRED:
     return "a repaired document cannot be appended to";
+  case GPDF_DIAG_COLLISION:
+    return "a name is in both documents, and the options refuse it";
   case GPDF_DIAG_CODE_COUNT:
     break;
   }

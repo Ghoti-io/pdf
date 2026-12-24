@@ -1280,7 +1280,7 @@
  {
   "id": "edit-info-kept",
   "file": "doc/edit.c",
-  "find": "    kept += !(length == 4 && !memcmp(name, \"Info\", 4));",
+  "find": "    kept += !(length == strlen(key) && !memcmp(name, key, length));",
   "replace": "    kept += 1;",
   "tests": [
    "testEdit"
@@ -1289,7 +1289,7 @@
  {
   "id": "edit-info-unnamed",
   "file": "doc/edit.c",
-  "find": "      gpdf_doc_named(doc, *info) == doc->slot_count) {",
+  "find": "      gpdf_doc_named(doc, *ref) == doc->slot_count) {",
   "replace": "      false) {",
   "tests": [
    "testEdit"
@@ -1464,6 +1464,186 @@
   "replace": "  s->hashing = false;\n  if (result == GPDF_OK) {\n    result = out_source(s);",
   "tests": [
    "testEdit"
+  ]
+ },
+ {
+  "id": "import-page-not-excluded",
+  "file": "doc/import.c",
+  "find": "        im->map[slot] = GPDF_EXCLUDED;\n      }\n    }\n  }\n  exclude_value",
+  "replace": "        im->map[slot] = 0;\n      }\n    }\n  }\n  exclude_value",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-inherited-lost",
+  "file": "doc/import.c",
+  "find": "    if (entry->value[i] && !entry->own[i]) {",
+  "replace": "    if (i == 1 && entry->value[i] && !entry->own[i]) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-version-not-raised",
+  "file": "doc/import.c",
+  "find": "  if (result != GPDF_OK || from <= to) {",
+  "replace": "  if (result != GPDF_OK || from >= to) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-named-unrenamed",
+  "file": "doc/import.c",
+  "find": "      return name && name->to\n          ? gpdf_object_copy(im->dst->edits, name->to, 0, out)",
+  "replace": "      return name && name->to\n          ? gpdf_object_copy(im->dst->edits, name->name, 0, out)",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-field-not-renamed",
+  "file": "doc/carry.c",
+  "find": "            im, &coming, &used, &given, name, false, &patch.name);",
+  "replace": "            im, &coming, &used, &given, name, false, &patch.name);\n        patch.name = NULL;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-field-refusal-ignored",
+  "file": "doc/carry.c",
+  "find": "      if (im->options.fields == GPDF_COLLISION_REFUSE) {",
+  "replace": "      if (im->options.fields == GPDF_COLLISION_KEEP) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-unused-widgets-kept",
+  "file": "doc/carry.c",
+  "find": "  if (result == GPDF_OK && !comes && !im->map[slot]) {",
+  "replace": "  if (result == GPDF_OK && !comes && im->map[slot]) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-keep-ignored",
+  "file": "doc/carry.c",
+  "find": "    } else if (collision == GPDF_COLLISION_KEEP) {\n      name->add = false;",
+  "replace": "    } else if (collision == GPDF_COLLISION_MODE_COUNT) {\n      name->add = false;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-destination-always-taken",
+  "file": "doc/carry.c",
+  "find": "      if (!comes) {\n        theirs->items[i].to = NULL;",
+  "replace": "      if (!comes && !kind) {\n        theirs->items[i].to = NULL;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-attachments-of-a-part",
+  "file": "doc/carry.c",
+  "find": "  if (!im->whole) {\n    return GPDF_OK;\n  }\n  result = tree_names(im, im->src, \"EmbeddedFiles\"",
+  "replace": "  if (!im->whole && !im->src) {\n    return GPDF_OK;\n  }\n  result = tree_names(im, im->src, \"EmbeddedFiles\"",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-outline-kept-without-target",
+  "file": "doc/carry.c",
+  "find": "  if (result != GPDF_OK || (!comes && !children.count && !im->whole)) {",
+  "replace": "  if (result != GPDF_OK) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-outline-unlinked",
+  "file": "doc/carry.c",
+  "find": "        result = with_one(\n            im, items->objects[i], \"Prev\", other, &items->objects[i]);",
+  "replace": "        result = GPDF_OK;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-layer-shown",
+  "file": "doc/carry.c",
+  "find": "    if (result == GPDF_OK && shown == our_off) {",
+  "replace": "    if (result == GPDF_OK && shown && our_off) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-element-always-comes",
+  "file": "doc/carry.c",
+  "find": "  bool comes = im->whole;\n  GPDF_Result result;\n\n  *out = false;\n  if (slot == SIZE_MAX || (im->flags[slot] & GPDF_AT_ELEMENT)) {",
+  "replace": "  bool comes = true;\n  GPDF_Result result;\n\n  *out = false;\n  if (slot == SIZE_MAX || (im->flags[slot] & GPDF_AT_ELEMENT)) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-role-not-renamed",
+  "file": "doc/carry.c",
+  "find": "      im->dst->edits, name && name->to ? name->to : value, 1, out);",
+  "replace": "      im->dst->edits, value, 1, out);",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-parent-keys-not-moved",
+  "file": "doc/carry.c",
+  "find": "    im->parents[i].to = keys.past + (int64_t)i;",
+  "replace": "    im->parents[i].to = (int64_t)i;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-labels-left-behind",
+  "file": "doc/assemble.c",
+  "find": "    labels[i].number = now.number + ((int64_t)i - start);",
+  "replace": "    labels[i].number = now.number;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "import-labels-run-together",
+  "file": "doc/assemble.c",
+  "find": "        (!label->style || before->number + 1 == label->number)) {",
+  "replace": "        (!label->style || before->number != label->number)) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "remove-widgets-stay",
+  "file": "doc/carry.c",
+  "find": "          p.gone[slot] = 1;",
+  "replace": "          p.gone[slot] = 0;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "move-inherited-not-written",
+  "file": "doc/assemble.c",
+  "find": "    if (entry->value[i] && !entry->own[i]) {\n      keys[count] = gpdf_inheritable[i];\n      values[count++] = entry->value[i];",
+  "replace": "    if (entry->value[i] && !entry->own[i]) {\n      keys[count] = gpdf_inheritable[i];\n      values[count++] = NULL;",
+  "tests": [
+   "testAssemble"
   ]
  }
 ]
