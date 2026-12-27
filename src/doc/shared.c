@@ -64,9 +64,18 @@ void gpdf_doc_features_free(GPDF_Doc * doc) {
   doc->allocator->free_fn(doc->allocator->ctx, f->layers);
   doc->allocator->free_fn(doc->allocator->ctx, f->layer_order);
   doc->allocator->free_fn(doc->allocator->ctx, f->states);
+  doc->allocator->free_fn(doc->allocator->ctx, f->files);
+  doc->allocator->free_fn(doc->allocator->ctx, f->actions);
   gpdf_arena_destroy(f->arena);
   doc->allocator->free_fn(doc->allocator->ctx, f);
   doc->features = NULL;
+}
+
+bool gpdf_name_is(const GPDF_Object * object, const char * name) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  return gpdf_object_name(object, &bytes, &length) == GPDF_OK &&
+      length == strlen(name) && !memcmp(bytes, name, length);
 }
 
 GPDF_Result gpdf_grow(GPDF_Doc * doc, void * items, size_t * capacity,

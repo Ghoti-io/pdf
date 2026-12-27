@@ -988,7 +988,6 @@ static GPDF_Result append(Save * s, Id * id) {
   if (result == GPDF_OK && s->doc->repaired) {
     result = gpdf_doc_refuse(
         s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SAVE_REPAIRED, 0);
-    gpdf_diagnostics_add(s->doc->diagnostics, GPDF_DIAG_SAVE_REPAIRED, 0);
   }
   if (result != GPDF_OK) {
     return result;
@@ -1079,16 +1078,19 @@ static GPDF_Result save(Save * s, Id * id) {
     return GPDF_ERR_OOM;
   }
   if (s->options.mode == GPDF_SAVE_APPEND) {
+    if (s->doc->sanitized) {
+      return gpdf_doc_refuse(
+          s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SAVE_SANITIZED, 0);
+    }
     return append(s, id);
   }
   result = discover(s);
   if (result == GPDF_OK && s->signed_ && !s->options.break_signatures) {
-    if (s->options.mode == GPDF_SAVE_AUTO) {
+    if (s->options.mode == GPDF_SAVE_AUTO && !s->doc->sanitized) {
       return append(s, id);
     }
     result =
         gpdf_doc_refuse(s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SIGNED, 0);
-    gpdf_diagnostics_add(s->doc->diagnostics, GPDF_DIAG_SIGNED, 0);
   }
   if (result == GPDF_OK) {
     result = version(s, &stated);

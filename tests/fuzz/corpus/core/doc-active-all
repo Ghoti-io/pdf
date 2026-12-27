@@ -1,0 +1,47 @@
+%PDF-1.7
+1 0 obj
+<</Type /Catalog /Pages 2 0 R /OpenAction <</S /JavaScript /JS (a)>> /Metadata 4 0 R /PageMode /UseNone /Names <</EmbeddedFiles <</Names [(f) 5 0 R]>>>>>>
+endobj
+2 0 obj
+<</Type /Pages /Kids [3 0 R] /Count 1>>
+endobj
+3 0 obj
+<</Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /AA <</O <</S /URI /URI (u) /Next 7 0 R>>>> /Annots [<</Type /Annot /Subtype /FileAttachment /Rect [0 0 1 1] /FS 5 0 R>>]>>
+endobj
+4 0 obj
+<</Type /Metadata /Subtype /XML /Length 273>>
+stream
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li>T</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>
+endstream
+endobj
+5 0 obj
+<</Type /Filespec /F (a.txt) /EF <</F 6 0 R>>>>
+endobj
+6 0 obj
+<</Type /EmbeddedFile /Params <</Size 2 /ModDate (D:2026)>> /Length 2>>
+stream
+hi
+endstream
+endobj
+7 0 obj
+<</S /GoTo /D [3 0 R /Fit]>>
+endobj
+8 0 obj
+<</Title (Other) /ModDate (D:20260101000000Z)>>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000179 00000 n 
+0000000234 00000 n 
+0000000423 00000 n 
+0000000775 00000 n 
+0000000838 00000 n 
+0000000945 00000 n 
+0000000989 00000 n 
+trailer
+<</Size 9 /Root 1 0 R /Info 8 0 R>>
+startxref
+1052
+%%EOF

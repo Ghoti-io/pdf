@@ -135,6 +135,24 @@ GPDF_Result gpdf_dictionary_with(GPDF_Doc * doc, GPDF_Arena * arena,
   return result;
 }
 
+GPDF_Result gpdf_doc_edit_catalog(GPDF_Doc * doc, GPDF_Arena * arena,
+    const char * const * keys, const GPDF_Object * const * values,
+    size_t count) {
+  const GPDF_Object * catalog = NULL;
+  const GPDF_Object * made = NULL;
+  GPDF_Ref ref = {0, 0};
+  GPDF_Result result = gpdf_catalog_ref(doc, &ref);
+
+  if (result == GPDF_OK) {
+    result = gpdf_doc_resolve(doc, ref, &catalog);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_dictionary_with(
+        doc, arena, catalog, keys, values, count, &made);
+  }
+  return result == GPDF_OK ? gpdf_doc_set(doc, ref, made) : result;
+}
+
 GPDF_Result gpdf_catalog_ref(GPDF_Doc * doc, GPDF_Ref * out) {
   const GPDF_Object * root = gpdf_dictionary_find(doc->trailer, "Root");
   GPDF_Result result;

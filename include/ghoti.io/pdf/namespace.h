@@ -203,6 +203,46 @@
 #define gpdf_version_number GHOTIIO_PDF(gpdf_version_number)
 #define gpdf_version_string GHOTIIO_PDF(gpdf_version_string)
 
+/* Attachments. */
+#define GPDF_AttachmentSource GHOTIIO_PDF(GPDF_AttachmentSource)
+#define GPDF_Attachment GHOTIIO_PDF(GPDF_Attachment)
+#define GPDF_AttachmentFile GHOTIIO_PDF(GPDF_AttachmentFile)
+#define gpdf_doc_attachment_count GHOTIIO_PDF(gpdf_doc_attachment_count)
+#define gpdf_doc_attachment GHOTIIO_PDF(gpdf_doc_attachment)
+#define gpdf_doc_attachment_data GHOTIIO_PDF(gpdf_doc_attachment_data)
+#define gpdf_doc_attach GHOTIIO_PDF(gpdf_doc_attach)
+#define gpdf_doc_detach GHOTIIO_PDF(gpdf_doc_detach)
+#define gpdf_doc_is_portfolio GHOTIIO_PDF(gpdf_doc_is_portfolio)
+#define gpdf_name_is GHOTIIO_PDF(gpdf_name_is)
+
+/* Actions and sanitizing. */
+#define GPDF_ActionKind GHOTIIO_PDF(GPDF_ActionKind)
+#define GPDF_Trigger GHOTIIO_PDF(GPDF_Trigger)
+#define GPDF_Action GHOTIIO_PDF(GPDF_Action)
+#define GPDF_Sanitize GHOTIIO_PDF(GPDF_Sanitize)
+#define gpdf_doc_action_count GHOTIIO_PDF(gpdf_doc_action_count)
+#define gpdf_doc_action GHOTIIO_PDF(gpdf_doc_action)
+#define gpdf_doc_sanitize GHOTIIO_PDF(gpdf_doc_sanitize)
+
+/* Metadata. */
+#define GPDF_InfoField GHOTIIO_PDF(GPDF_InfoField)
+#define GPDF_Metadata GHOTIIO_PDF(GPDF_Metadata)
+#define GPDF_MetadataComparison GHOTIIO_PDF(GPDF_MetadataComparison)
+#define GPDF_ViewerFlag GHOTIIO_PDF(GPDF_ViewerFlag)
+#define GPDF_ViewerPreferences GHOTIIO_PDF(GPDF_ViewerPreferences)
+#define gpdf_doc_info GHOTIIO_PDF(gpdf_doc_info)
+#define gpdf_doc_xmp GHOTIIO_PDF(gpdf_doc_xmp)
+#define gpdf_doc_metadata_compare GHOTIIO_PDF(gpdf_doc_metadata_compare)
+#define gpdf_doc_set_metadata GHOTIIO_PDF(gpdf_doc_set_metadata)
+#define gpdf_doc_viewer_preferences GHOTIIO_PDF(gpdf_doc_viewer_preferences)
+#define gpdf_date_from_pdf GHOTIIO_PDF(gpdf_date_from_pdf)
+#define gpdf_date_from_xmp GHOTIIO_PDF(gpdf_date_from_xmp)
+#define gpdf_date_to_pdf GHOTIIO_PDF(gpdf_date_to_pdf)
+#define gpdf_date_to_xmp GHOTIIO_PDF(gpdf_date_to_xmp)
+#define gpdf_date_same GHOTIIO_PDF(gpdf_date_same)
+#define gpdf_text_object GHOTIIO_PDF(gpdf_text_object)
+#define gpdf_doc_edit_catalog GHOTIIO_PDF(gpdf_doc_edit_catalog)
+
 /// @endcond
 
 #define GPDF_Source GHOTIIO_PDF(GPDF_Source)

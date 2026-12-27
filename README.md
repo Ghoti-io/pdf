@@ -12,7 +12,7 @@ It is written in C17, works from C++, and is part of the
 
 ## What's planned
 
-- Filling forms, and working with annotations and attachments.
+- Filling forms, and working with annotations.
 - Passwords and encryption.
 - Signing, and checking signatures.
 
@@ -45,6 +45,16 @@ The library has not had its first release, so any of this can still change.
   named destinations, outline items, page labels, layers, tags and attachments
   come along, and you choose what happens when two documents use the same
   name.
+- What the document says about itself: the information dictionary and XMP,
+  where they disagree, and the viewer preferences
+  ([`metadata.h`](include/ghoti.io/pdf/metadata.h)). Setting a field writes
+  both records.
+- Attached files: listing, reading, adding and removing them
+  ([`attach.h`](include/ghoti.io/pdf/attach.h)).
+- What the document asks a viewer to do, such as running a script or opening an
+  address, and taking it out, with the attachments, metadata and references to
+  other files if you want
+  ([`sanitize.h`](include/ghoti.io/pdf/sanitize.h)).
 - Saving it ([`save.h`](include/ghoti.io/pdf/save.h)). Written anew, a damaged
   file comes out repaired. Appended to, the file as it was is left in front of
   the changes, which is what keeps a signature good, and is what a signed file

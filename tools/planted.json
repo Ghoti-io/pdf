@@ -1415,7 +1415,7 @@
  {
   "id": "append-signed-rewritten",
   "file": "doc/save.c",
-  "find": "    if (s->options.mode == GPDF_SAVE_AUTO) {",
+  "find": "    if (s->options.mode == GPDF_SAVE_AUTO && !s->doc->sanitized) {",
   "replace": "    if (false) {",
   "tests": [
    "testEdit"
@@ -1762,5 +1762,176 @@
   "tests": [
    "testSave"
   ]
- }
-]
+ },
+    {
+      "id": "metadata-compare-as-text",
+      "file": "doc/metadata.c",
+      "find": "      same = read && gpdf_date_same(&x, &y);",
+      "replace": "      same = false;",
+      "tests": [
+        "testMetadata"
+      ]
+    },
+    {
+      "id": "metadata-hour-read-as-minutes",
+      "file": "doc/metadata.c",
+      "find": "      same = read && gpdf_date_same(&x, &y);",
+      "replace": "      same = gpdf_date_from_xmp(a, strlen(a), &x) && gpdf_date_same(&x, &y);",
+      "tests": [
+        "testMetadata"
+      ]
+    },
+    {
+      "id": "attach-listed-twice",
+      "file": "doc/attach.c",
+      "find": "      (source != GPDF_ATTACHMENT_NAMED &&\n          listed(f, info->stream, file.spec))) {",
+      "replace": "      false) {",
+      "tests": [
+        "testAttach"
+      ]
+    },
+    {
+      "id": "attach-tree-unsorted",
+      "file": "doc/attach.c",
+      "find": "    qsort(pairs->items, pairs->count, sizeof *pairs->items, compare_pairs);\n",
+      "replace": "",
+      "tests": [
+        "testAttach"
+      ]
+    },
+    {
+      "id": "attach-name-taken-twice",
+      "file": "doc/attach.c",
+      "find": "        result = GPDF_ERR_INVALID;\n      }\n      doc->allocator->free_fn(doc->allocator->ctx, text);",
+      "replace": "      }\n      doc->allocator->free_fn(doc->allocator->ctx, text);",
+      "tests": [
+        "testAttach"
+      ]
+    },
+    {
+      "id": "detach-shared-bytes-deleted",
+      "file": "doc/attach.c",
+      "find": "  if (result == GPDF_OK && !gone.shared && gone.stream.number) {",
+      "replace": "  if (result == GPDF_OK && gone.stream.number) {",
+      "tests": [
+        "testAttach"
+      ]
+    },
+    {
+      "id": "detach-bytes-kept",
+      "file": "doc/attach.c",
+      "find": "    result = gpdf_doc_delete(doc, gone.stream);\n",
+      "replace": "",
+      "tests": [
+        "testAttach"
+      ]
+    },
+    {
+      "id": "sanitize-append-allowed",
+      "file": "doc/sanitize.c",
+      "find": "  doc->sanitized = true;\n",
+      "replace": "",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "sanitize-next-not-followed",
+      "file": "doc/sanitize.c",
+      "find": "        as = AS_ACTIONS;\n",
+      "replace": "",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "sanitize-streams-skipped",
+      "file": "doc/sanitize.c",
+      "find": "  return TYPE(object) == GPDF_OBJECT_STREAM ? gpdf_stream_dictionary(object)\n                                            : object;",
+      "replace": "  return object;",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "sanitize-events-kept",
+      "file": "doc/sanitize.c",
+      "find": "    if (top->as == AS_EVENTS) {",
+      "replace": "    if (top->as == AS_EVENTS && !w->classes) {",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "sanitize-info-kept",
+      "file": "doc/sanitize.c",
+      "find": "    result = gpdf_doc_set_info(doc, NULL);\n",
+      "replace": "",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "sanitize-annotations-kept",
+      "file": "doc/sanitize.c",
+      "find": "      drop = result == GPDF_OK &&\n",
+      "replace": "      drop = false && result == GPDF_OK &&\n",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "sanitize-unknown-action-kept",
+      "file": "doc/sanitize.c",
+      "find": "  case GPDF_ACTION_INTERNAL:\n    return false;",
+      "replace": "  case GPDF_ACTION_UNKNOWN:\n  case GPDF_ACTION_INTERNAL:\n    return false;",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "sanitize-direct-containers-skipped",
+      "file": "doc/sanitize.c",
+      "find": "  return is_container(value) ? push(w, value, as) : GPDF_OK;",
+      "replace": "  return GPDF_OK;",
+      "tests": [
+        "testSanitize"
+      ]
+    },
+    {
+      "id": "metadata-date-offset-sign",
+      "file": "doc/date.c",
+      "find": "  out->offset = sign * (hours * 60 + minutes);",
+      "replace": "  out->offset = hours * 60 + minutes;",
+      "tests": [
+        "testMetadata"
+      ]
+    },
+    {
+      "id": "metadata-xmp-old-statement-stays",
+      "file": "doc/metadata.c",
+      "find": "    result = forget(root, f);\n",
+      "replace": "",
+      "tests": [
+        "testMetadata"
+      ]
+    },
+    {
+      "id": "metadata-one-author",
+      "file": "doc/metadata.c",
+      "find": "      memcpy(made + a, \", \", 2);\n      memcpy(made + a + 2, text, b + 1);",
+      "replace": "      memcpy(made + a, \"  \", 2);\n      memcpy(made + a + 2, text, b + 1);",
+      "tests": [
+        "testMetadata"
+      ]
+    },
+    {
+      "id": "detach-inline-page-ignored",
+      "file": "doc/attach.c",
+      "find": "        result = GPDF_ERR_UNSUPPORTED;\n      }\n    }\n  }\n  return result;",
+      "replace": "      }\n    }\n  }\n  return result;",
+      "tests": [
+        "testAttach"
+      ]
+    }
+  ]

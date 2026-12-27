@@ -358,7 +358,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: oracle-build oracle-check graphs graphs-check faults check-faults
 .PHONY: run-examples
 .PHONY: check-fp-contract check-edges check-libm check-no-x87 check-gates libver-gen
-.PHONY: check-planted test-tsan
+.PHONY: check-planted test-tsan meta meta-check
 .PHONY: check-sanitizer-build
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
@@ -557,6 +557,24 @@ pages-check: ## Compare what `make pages` wrote with PDFium and pdf.js
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(PAGES_DIR) $(PAGES_DIR)/list
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(PAGES_DIR) $(PAGES_DIR)/list
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/compare.py $(PAGES_DIR) $(PAGES_DIR)/list --self-test
+
+# What each sample file says about itself, held to what pdf.js reads; and each
+# file with everything taken out, for pdf.js to find none of it in.
+META_DIR := build/meta
+META_DUMP := $(APP_DIR)/meta/dump$(EXE_EXTENSION)
+
+$(META_DUMP): tools/meta/dump.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+meta: $(META_DUMP) ## Write the metadata, attachments and actions of the pinned corpora, for meta-check
+	@rm -rf $(META_DIR) && mkdir -p $(META_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(META_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(META_DUMP) $(META_DIR) $(META_DIR)/list
+
+meta-check: ## Compare what `make meta` wrote with pdf.js
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/meta/pdfjs.mjs $(META_DIR) $(META_DIR)/list
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/meta/compare.py $(META_DIR) $(META_DIR)/list --self-test
 
 # Every sample file rewritten, the rewrites held to what a rewrite promises, and
 # then shown to other readers.  `rewrite` runs where the library is built;

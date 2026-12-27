@@ -326,6 +326,60 @@ off at its middle; `make assemble-check` shows the results to qpdf, PDFium and
 pdf.js and compares pages, links, widgets, tags, labels and outlines with those
 of the parts.
 
+## Metadata
+
+A file says what it is twice: the information dictionary and an XMP packet.
+They are read apart, because either can be the stale one, and a comparison says
+which fields differ and which only one record has. Dates are compared as
+instants, to the precision of the less precise; with no time zone on one side,
+field by field. Setting a field writes both records and leaves the rest of
+both. Nothing is taken from the clock, so the modification date is the
+caller's to set.
+
+The XMP is parsed with the DTD off and external entities refused. A packet
+that cannot be read is reported when read, and replaced when metadata is set.
+Where a property has alternatives in several languages, the default one is
+read; several authors are one text joined with commas. The other properties of
+a packet, and schemas of an application's own, are kept and not read.
+
+Of the sample files, 53 have records that disagree. `make meta-check` holds
+what is read to pdf.js and, for the XMP, to Python's XML parser, because
+pdf.js takes no property written as an attribute.
+
+## Attached files
+
+Files are listed from the `/EmbeddedFiles` name tree, the `/AF` of the catalog
+and pages, and file attachment annotations. Every name in the tree is listed; a
+file met again elsewhere is not. `/AF` on other objects is not looked at. A
+file kept outside the document is listed with no bytes and never opened. The
+size and checksum a file states are returned and not checked.
+
+Attaching writes the name tree as one node. Detaching takes a file out of the
+tree, those `/AF` arrays and annotations, and deletes its bytes unless another
+name holds them.
+
+## Actions and sanitizing
+
+Nothing in a document is run or followed. `gpdf_doc_action()` lists what asks a
+viewer to do something: the opening action, document scripts, `/AA` entries,
+the actions of links, widgets and outline items, and what follows each.
+Listing also reports an XFA form, whose scripts are inside its XML and are not
+listed, and PostScript XObjects. Both are kept as they are; sanitizing takes
+XFA out and leaves PostScript.
+
+`gpdf_doc_sanitize()` takes out classes of content: scripts, actions that reach
+outside the file (and any of a kind not known), media, attachments, metadata,
+streams kept in other files, and XFA. An action that goes takes what follows
+it. Links and widgets stay, doing nothing. It does not read page content or
+fonts, so it says nothing about what is inside them, and it is not redaction.
+
+The removed objects are still in the bytes that were loaded, so a sanitized
+document can only be written anew, and a signed one only if the caller lets the
+signatures break. After a failure, part may be left: discard the document.
+
+`make meta` writes a sanitized copy of every sample file, and `make meta-check`
+asks pdf.js to find a script, attachment, address or metadata in any of them.
+
 ## Filters
 
 - **Decoded here:** Flate and LZW (through `compress`), ASCII85, ASCIIHex,

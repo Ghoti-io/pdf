@@ -107,6 +107,7 @@ struct GPDF_Doc {
   uint64_t startxref; /* Where the newest section is, as written. */
   GPDF_Arena * edits; /* The change set's objects; or NULL. */
   bool changed;
+  bool sanitized; /* What was taken out is in the loaded bytes still. */
   bool holders_marked;
   GPDF_Source * own_source; /* Of a document that was made, not loaded. */
   char * own_bytes;

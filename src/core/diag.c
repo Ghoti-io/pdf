@@ -247,6 +247,14 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "a repaired document cannot be appended to";
   case GPDF_DIAG_LIMIT_REREAD:
     return "max_reread_bytes exceeded";
+  case GPDF_DIAG_XMP:
+    return "the XMP metadata cannot be read";
+  case GPDF_DIAG_SAVE_SANITIZED:
+    return "sanitized, so it cannot be appended to";
+  case GPDF_DIAG_XFA:
+    return "an XFA form, which is kept and not read";
+  case GPDF_DIAG_POSTSCRIPT:
+    return "a PostScript XObject, which is not run";
   case GPDF_DIAG_COLLISION:
     return "a name is in both documents, and the options refuse it";
   case GPDF_DIAG_CODE_COUNT:

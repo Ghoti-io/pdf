@@ -138,6 +138,10 @@ typedef enum {
   GPDF_DIAG_SAVE_REPAIRED,       ///< Repaired, so nothing can be appended.
   GPDF_DIAG_COLLISION,           ///< An import refused for a shared name.
   GPDF_DIAG_LIMIT_REREAD,        ///< `max_reread_bytes`.
+  GPDF_DIAG_XMP,                 ///< The XMP metadata cannot be read.
+  GPDF_DIAG_SAVE_SANITIZED,      ///< Sanitized, so nothing can be appended.
+  GPDF_DIAG_XFA,                 ///< An XFA form, which is kept and not read.
+  GPDF_DIAG_POSTSCRIPT,          ///< A PostScript XObject, which is not run.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

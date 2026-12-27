@@ -25,6 +25,8 @@
  */
 
 #include <ghoti.io/pdf/macros.h>
+#include "shared.h"
+
 #include <ghoti.io/pdf/text.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -157,6 +159,92 @@ static size_t pdfdoc(const uint8_t * bytes, size_t length, char * out) {
     made += put(out + made, c);
   }
   return made;
+}
+
+/* The next character of UTF-8 at `*at`, or UINT32_MAX for what is none. */
+static uint32_t next_character(
+    const uint8_t * bytes, size_t length, size_t * at) {
+  uint32_t c = bytes[(*at)++];
+  unsigned more = 0;
+  uint32_t least = 0;
+
+  if (c < 0x80) {
+    return c;
+  }
+  if (c >= 0xC2 && c < 0xE0) {
+    c &= 0x1F;
+    more = 1;
+    least = 0x80;
+  } else if (c >= 0xE0 && c < 0xF0) {
+    c &= 0x0F;
+    more = 2;
+    least = 0x800;
+  } else if (c >= 0xF0 && c < 0xF5) {
+    c &= 0x07;
+    more = 3;
+    least = 0x10000;
+  } else {
+    return UINT32_MAX;
+  }
+  for (; more; more--) {
+    if (*at >= length || (bytes[*at] & 0xC0) != 0x80) {
+      return UINT32_MAX;
+    }
+    c = c << 6 | (bytes[(*at)++] & 0x3F);
+  }
+  return c < least || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000)
+      ? UINT32_MAX
+      : c;
+}
+
+/*
+ * Printable ASCII is the same bytes in PDFDocEncoding; anything else is written
+ * as UTF-16BE, which every reader takes.
+ */
+GPDF_Result gpdf_text_object(GPDF_Doc * doc, GPDF_Arena * arena,
+    const char * text, size_t length, const GPDF_Object ** out) {
+  const uint8_t * bytes = (const uint8_t *)text;
+  uint8_t * made;
+  size_t used = 2;
+  size_t i = 0;
+  bool plain = true;
+  GPDF_Result result;
+
+  while (i < length) {
+    uint32_t c = next_character(bytes, length, &i);
+    if (c == UINT32_MAX) {
+      return GPDF_ERR_INVALID;
+    }
+    plain = plain &&
+        ((c >= 0x20 && c < 0x7F) || c == '\t' || c == '\n' || c == '\r');
+  }
+  if (plain) {
+    return gpdf_object_new_string(arena, text, length, out);
+  }
+  if (length > (SIZE_MAX - 2) / 2) {
+    return GPDF_ERR_LIMIT;
+  }
+  /* No byte of UTF-8 becomes more than two of UTF-16. */
+  made = doc->allocator->malloc_fn(doc->allocator->ctx, length * 2 + 2);
+  if (!made) {
+    return GPDF_ERR_OOM;
+  }
+  made[0] = 0xFE;
+  made[1] = 0xFF;
+  for (i = 0; i < length;) {
+    uint32_t c = next_character(bytes, length, &i);
+    if (c >= 0x10000) {
+      uint32_t high = 0xD800 + ((c - 0x10000) >> 10);
+      made[used++] = (uint8_t)(high >> 8);
+      made[used++] = (uint8_t)high;
+      c = 0xDC00 + ((c - 0x10000) & 0x3FF);
+    }
+    made[used++] = (uint8_t)(c >> 8);
+    made[used++] = (uint8_t)c;
+  }
+  result = gpdf_object_new_string(arena, made, used, out);
+  doc->allocator->free_fn(doc->allocator->ctx, made);
+  return result;
 }
 
 GPDF_Result gpdf_text_decode(const GPDF_Allocator * allocator,

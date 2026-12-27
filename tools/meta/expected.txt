@@ -1,0 +1,8 @@
+# Where this library and pdf.js read a file differently, and why.
+#
+# /Trapped is written as a string where it is a name (14.3.3).  The library
+# takes it; pdf.js gives nothing.
+pdfjs/test/pdfs/calrgb.pdf: info.Trapped
+# /Info names an object that is a number.  The library reads no information
+# dictionary; pdf.js finds another object.
+pdfjs/test/pdfs/issue9418.pdf: info.Creator info.Producer info.CreationDate

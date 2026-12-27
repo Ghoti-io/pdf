@@ -30,10 +30,12 @@
 
 #include "doc.h"
 
+#include <ghoti.io/pdf/attach.h>
 #include <ghoti.io/pdf/layer.h>
 #include <ghoti.io/pdf/macros.h>
 #include <ghoti.io/pdf/outline.h>
 #include <ghoti.io/pdf/page.h>
+#include <ghoti.io/pdf/sanitize.h>
 
 /* A node of the page tree, held by reference so that trimming leaves it. */
 typedef struct gpdf_PageNode {
@@ -57,6 +59,12 @@ typedef struct gpdf_Named {
   bool from_dictionary; /* /Dests, which names name; else the name tree. */
   GPDF_Destination destination;
 } gpdf_Named;
+
+typedef struct gpdf_File {
+  GPDF_Attachment info;
+  GPDF_Ref spec;            /* Number 0 for one written in place. */
+  const GPDF_Object * key;  /* As the tree writes it, or NULL. */
+} gpdf_File;
 
 /* Everything a feature has read and keeps; each part is read once. */
 typedef struct gpdf_Features {
@@ -97,6 +105,14 @@ typedef struct gpdf_Features {
   size_t state_capacity;
   uint32_t * layer_order; /* Indices of `layers` by object number. */
   bool have_layers;
+
+  gpdf_File * files;
+  size_t file_count, file_capacity;
+  bool have_files;
+
+  GPDF_Action * actions;
+  size_t action_count, action_capacity;
+  bool have_actions;
 } gpdf_Features;
 
 /* The document's features, made on first use. */
@@ -172,5 +188,18 @@ typedef GPDF_Result (*gpdf_TreeEntry)(
  * ("Nums") to `entry`. */
 GPDF_Result gpdf_doc_tree(GPDF_Doc * doc, const GPDF_Object * root,
     const char * leaves, gpdf_TreeEntry entry, void * context);
+
+/* Whether an object is the name `name`. */
+bool gpdf_name_is(const GPDF_Object * object, const char * name);
+
+/* UTF-8 as a text string (7.9.2) in `arena`; ::GPDF_ERR_INVALID for what is not
+ * UTF-8. */
+GPDF_Result gpdf_text_object(GPDF_Doc * doc, GPDF_Arena * arena,
+    const char * text, size_t length, const GPDF_Object ** out);
+
+/* Set or, with a NULL value, remove entries of the catalog in the change set. */
+GPDF_Result gpdf_doc_edit_catalog(GPDF_Doc * doc, GPDF_Arena * arena,
+    const char * const * keys, const GPDF_Object * const * values,
+    size_t count);
 
 #endif // GHOTI_IO_GPDF_SRC_DOC_SHARED_H

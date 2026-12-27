@@ -31,14 +31,17 @@
 
 #include <ghoti.io/pdf/allocator.h>
 #include <ghoti.io/pdf/assemble.h>
+#include <ghoti.io/pdf/attach.h>
 #include <ghoti.io/pdf/core.h>
 #include <ghoti.io/pdf/diag.h>
 #include <ghoti.io/pdf/doc.h>
 #include <ghoti.io/pdf/edit.h>
 #include <ghoti.io/pdf/encode.h>
 #include <ghoti.io/pdf/layer.h>
+#include <ghoti.io/pdf/metadata.h>
 #include <ghoti.io/pdf/outline.h>
 #include <ghoti.io/pdf/page.h>
+#include <ghoti.io/pdf/sanitize.h>
 #include <ghoti.io/pdf/save.h>
 #include <ghoti.io/pdf/text.h>
 #include <ghoti.io/pdf/source.h>

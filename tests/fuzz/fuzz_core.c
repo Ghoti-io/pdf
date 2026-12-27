@@ -43,7 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 22
+#define OUTCOMES 26
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
  * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
  * was built on a document: pages, an outline, layers, named destinations; then
@@ -462,24 +462,100 @@ static GPDF_Result layers(GPDF_Doc * doc, uint64_t * sum) {
   return GPDF_OK;
 }
 
+static uint64_t text_mix(uint64_t sum, const char * text) {
+  return text ? mix(sum, text, strlen(text) + 1) : mix(sum, "\1", 1);
+}
+
+static GPDF_Result metadata(GPDF_Doc * doc, uint64_t * sum) {
+  GPDF_Metadata records[2];
+  GPDF_ViewerPreferences viewer;
+  GPDF_MetadataComparison compared;
+  GPDF_Result result = gpdf_doc_info(doc, &records[0]);
+  GPDF_Result xmp;
+
+  if (result != GPDF_OK) {
+    return result;
+  }
+  xmp = gpdf_doc_xmp(doc, &records[1]);
+  if (xmp != GPDF_OK) {
+    return xmp == GPDF_ERR_CORRUPT ? GPDF_OK : xmp;
+  }
+  saw[22] = 1;
+  for (int r = 0; r < 2; r++) {
+    for (int f = 0; f < GPDF_INFO_FIELD_COUNT; f++) {
+      *sum = text_mix(*sum, records[r].values[f]);
+    }
+  }
+  result = gpdf_doc_metadata_compare(doc, &compared);
+  if (result == GPDF_OK) {
+    MIX(*sum, compared.differ);
+    result = gpdf_doc_viewer_preferences(doc, &viewer);
+  }
+  if (result == GPDF_OK) {
+    MIX(*sum, viewer.flags);
+    *sum = text_mix(*sum, viewer.page_mode);
+  }
+  return result;
+}
+
+static GPDF_Result attachments(GPDF_Doc * doc, uint64_t * sum) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_attachment_count(doc, &count);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  saw[23] |= count != 0;
+  MIX(*sum, count);
+  for (size_t i = 0; i < count && i < ASKED; i++) {
+    GPDF_Attachment file;
+    if (gpdf_doc_attachment(doc, i, &file) != GPDF_OK) {
+      abort();
+    }
+    *sum = text_mix(*sum, file.name);
+    *sum = text_mix(*sum, file.created);
+    MIX(*sum, file.stream.number);
+  }
+  return GPDF_OK;
+}
+
+static GPDF_Result actions(GPDF_Doc * doc, uint64_t * sum) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_action_count(doc, &count);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  saw[24] |= count != 0;
+  MIX(*sum, count);
+  for (size_t i = 0; i < count && i < ASKED; i++) {
+    GPDF_Action action;
+    if (gpdf_doc_action(doc, i, &action) != GPDF_OK) {
+      abort();
+    }
+    MIX(*sum, action.kind);
+    *sum = text_mix(*sum, action.target);
+  }
+  return GPDF_OK;
+}
+
 /* Both documents say the same, whichever order they are asked in. */
 static void features(GPDF_Doc * one_doc, GPDF_Doc * other) {
   static GPDF_Result (*const ASK[])(GPDF_Doc *, uint64_t *) = {
-      pages, outline, names, layers};
-  uint64_t sums[2][4] = {{0}};
-  GPDF_Result results[2][4];
+      pages, outline, names, layers, metadata, attachments, actions};
+  enum { ASKS = sizeof ASK / sizeof *ASK };
+  uint64_t sums[2][ASKS] = {{0}};
+  GPDF_Result results[2][ASKS];
   int i;
 
-  for (i = 0; i < 4; i++) {
+  for (i = 0; i < ASKS; i++) {
     results[0][i] = ASK[i](one_doc, &sums[0][i]);
-    results[1][3 - i] = ASK[3 - i](other, &sums[1][3 - i]);
+    results[1][ASKS - 1 - i] = ASK[ASKS - 1 - i](other, &sums[1][ASKS - 1 - i]);
   }
-  for (i = 0; i < 4; i++) {
+  for (i = 0; i < ASKS; i++) {
     if (results[0][i] == GPDF_ERR_LIMIT || results[1][i] == GPDF_ERR_LIMIT) {
       return;
     }
   }
-  for (i = 0; i < 4; i++) {
+  for (i = 0; i < ASKS; i++) {
     if (results[0][i] != results[1][i] ||
         (results[0][i] == GPDF_OK && sums[0][i] != sums[1][i])) {
       abort();
@@ -740,6 +816,97 @@ done:
   }
 }
 
+/*
+ * Attaching, setting and taking out: what is written loads strictly, and holds
+ * nothing of what was to go.
+ */
+static void sanitized(
+    const uint8_t * data, size_t size, bool strict, uint8_t flags) {
+  GPDF_Source * source = NULL;
+  GPDF_Source * written = NULL;
+  GPDF_Doc * doc = NULL;
+  GPDF_Doc * back = NULL;
+  GPDF_AttachmentFile file;
+  GPDF_Metadata values;
+  GPDF_SaveOptions save;
+  GPDF_LoadOptions options;
+  uint8_t * out = NULL;
+  size_t length = 0;
+  size_t count = 0;
+  GPDF_Result result;
+  const uint32_t classes =
+      flags & 0x02 ? GPDF_SANITIZE_ALL : 1u + size % GPDF_SANITIZE_ALL;
+
+  open_for_change(data, size, strict, &source, &doc);
+  memset(&file, 0, sizeof file);
+  file.name = "added";
+  file.data = data;
+  file.length = size < 16 ? size : 16;
+  memset(&values, 0, sizeof values);
+  values.values[GPDF_INFO_TITLE] = "title";
+  result = gpdf_doc_attach(doc, &file);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_set_metadata(doc, &values, 1u << GPDF_INFO_TITLE);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_attachment_count(doc, &count);
+  }
+  if (result == GPDF_OK && count) {
+    result = gpdf_doc_detach(doc, size % count);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_sanitize(doc, classes);
+  }
+  if (result != GPDF_OK) {
+    /* A name the document has already is invalid. */
+    if (!may_refuse(result) && result != GPDF_ERR_INVALID) {
+      abort();
+    }
+    goto done;
+  }
+  memset(&save, 0, sizeof save);
+  save.mode = GPDF_SAVE_REWRITE;
+  save.break_signatures = true;
+  result = gpdf_doc_save_to_memory(doc, &save, &out, &length);
+  if (result != GPDF_OK) {
+    if (!may_refuse(result)) {
+      abort();
+    }
+    goto done;
+  }
+  memset(&options, 0, sizeof options);
+  options.strict = true;
+  if (gpdf_source_create_memory(NULL, out, length, &written) != GPDF_OK ||
+      gpdf_doc_load(NULL, written, &options, &back) != GPDF_OK ||
+      gpdf_doc_is_repaired(back)) {
+    abort();
+  }
+  saw[25] = 1;
+  if (classes == GPDF_SANITIZE_ALL) {
+    result = gpdf_doc_action_count(back, &count);
+    for (size_t i = 0; result == GPDF_OK && i < count; i++) {
+      GPDF_Action action;
+      if (gpdf_doc_action(back, i, &action) != GPDF_OK ||
+          action.kind != GPDF_ACTION_INTERNAL) {
+        abort();
+      }
+    }
+    if (result == GPDF_OK) {
+      result = gpdf_doc_attachment_count(back, &count);
+      if (result == GPDF_OK && count) {
+        abort();
+      }
+    }
+  }
+
+done:
+  free(out);
+  gpdf_doc_free(back);
+  gpdf_source_destroy(written);
+  gpdf_doc_free(doc);
+  gpdf_source_destroy(source);
+}
+
 static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   Bytes bytes = {data, size};
   GPDF_Source * memory = NULL;
@@ -808,6 +975,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     rewritten(data, size, from_memory, options.strict, flags);
     appended(data, size, options.strict, flags);
     assembled(data, size, options.strict, flags);
+    sanitized(data, size, options.strict, flags);
   } else if (first == GPDF_ERR_CORRUPT) {
     saw[9] = 1;
   } else if (first == GPDF_ERR_LIMIT) {
