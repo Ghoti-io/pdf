@@ -114,6 +114,44 @@ GPDF_API GPDF_Result gpdf_doc_metadata_compare(GPDF_Doc * doc,
 GPDF_API GPDF_Result gpdf_doc_set_metadata(GPDF_Doc * doc,
     const GPDF_Metadata * values, uint32_t fields);
 
+/** How an XMP property is written. */
+typedef enum {
+  GPDF_XMP_TEXT = 0, ///< A text or URI: one item.
+  GPDF_XMP_ALT,      ///< Alternatives, `rdf:Alt`, mostly by language.
+  GPDF_XMP_SEQ,      ///< An ordered array, `rdf:Seq`.
+  GPDF_XMP_BAG,      ///< An unordered array, `rdf:Bag`.
+  GPDF_XMP_STRUCT,   ///< A structure: its fields are not broken down.
+  GPDF_XMP_FORM_COUNT ///< Number of forms; not itself one.
+} GPDF_XmpForm;
+
+/** One statement of an XMP packet about the document. */
+typedef struct GPDF_XmpProperty {
+  const char * ns;   ///< The namespace URI, which names it with `name`.
+  const char * name; ///< The local name.
+  GPDF_XmpForm form;
+  size_t item_count; ///< 0 for a structure or an empty array.
+  /** The values; NULL where an item of an array is itself a structure. */
+  const char * const * items;
+  /** For each item its `xml:lang`, or NULL where it has none. */
+  const char * const * languages;
+} GPDF_XmpProperty;
+
+/**
+ * How many properties the XMP states, the nine of GPDF_Metadata among them.
+ * One stated twice is listed twice.  Errors are those of gpdf_doc_xmp().
+ *
+ * A structure, such as the extension schema descriptions of PDF/A, is listed
+ * but not broken down: the packet itself is the stream `/Metadata` of the
+ * catalog, which gpdf_doc_stream_decode() gives.
+ */
+GPDF_API GPDF_Result gpdf_doc_xmp_property_count(
+    GPDF_Doc * doc, size_t * out);
+
+/** The property at an index, in the order written.  ::GPDF_ERR_INVALID for an
+ * index past the last. */
+GPDF_API GPDF_Result gpdf_doc_xmp_property(
+    GPDF_Doc * doc, size_t index, GPDF_XmpProperty * out);
+
 /** Flags of GPDF_ViewerPreferences. */
 typedef enum {
   GPDF_VIEW_HIDE_TOOLBAR = 1u << 0,

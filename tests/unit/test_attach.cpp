@@ -27,6 +27,7 @@
 #include "../files.hpp"
 
 #include <cstring>
+#include <map>
 
 using namespace files;
 
@@ -307,16 +308,67 @@ TEST(Attachment, BytesAnotherNameHoldsStay) {
   EXPECT_EQ(data(l, 0), "shared");
 }
 
-/* A page that is no object of its own cannot be changed, so nothing is. */
+/* An annotation list of a page that is no object of its own cannot be changed,
+ * so nothing is.  An association there can: the object that holds it is. */
 TEST(Attachment, OneHeldByAnInlinePageStays) {
   Loaded l(file({"<</Type /Catalog /Pages 2 0 R>>",
       "<</Type /Pages /Count 1 /Kids [<</Type /Page /Parent 2 0 R"
-      " /MediaBox [0 0 10 10] /AF [3 0 R]>>]>>",
+      " /MediaBox [0 0 10 10] /Annots [<</Type /Annot /Subtype /FileAttachment"
+      " /Rect [0 0 1 1] /FS 3 0 R>>]>>]>>",
       "<</F (n) /EF <</F 4 0 R>>>>", stream("", "stays")}));
   ASSERT_EQ(count(l), 1u);
   EXPECT_EQ(gpdf_doc_detach(l.doc, 0), GPDF_ERR_UNSUPPORTED);
   EXPECT_FALSE(gpdf_doc_is_changed(l.doc));
   EXPECT_EQ(data(l, 0), "stays");
+
+  Loaded associated(file({"<</Type /Catalog /Pages 2 0 R>>",
+      "<</Type /Pages /Count 1 /Kids [<</Type /Page /Parent 2 0 R"
+      " /MediaBox [0 0 10 10] /AF [3 0 R]>>]>>",
+      "<</F (n) /EF <</F 4 0 R>>>>", stream("", "goes")}));
+  ASSERT_EQ(gpdf_doc_detach(associated.doc, 0), GPDF_OK);
+  EXPECT_EQ(count(associated), 0u);
+  EXPECT_FALSE(holds(saved(associated), "goes"));
+}
+
+/* 3 a page with an XObject, 4 the XObject, 5 an annotation, 6 to 11 three
+ * files, 12 a structure tree root, 13 an element with one of them. */
+string everywhere() {
+  return file({"<</Type /Catalog /Pages 2 0 R /StructTreeRoot 12 0 R>>", PAGES,
+      "<</Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [5 0 R]"
+      " /Resources <</XObject <</X 4 0 R>>>>>>",
+      stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /AF [6 0 R]", "q Q"),
+      "<</Type /Annot /Subtype /Link /Rect [0 0 1 1] /AF [8 0 R]>>",
+      "<</F (form) /EF <</F 7 0 R>>>>", stream("", "of the form"),
+      "<</F (link) /EF <</F 9 0 R>>>>", stream("", "of the link"),
+      "<</F (element) /EF <</F 11 0 R>>>>", stream("", "of the element"),
+      "<</Type /StructTreeRoot /K [13 0 R]>>",
+      "<</S /P /P 12 0 R /AF [10 0 R]>>"});
+}
+
+TEST(Attachment, AssociationsAreFoundAndTakenOutWhereverTheyAre) {
+  Loaded l(everywhere());
+  ASSERT_EQ(count(l), 3u);
+  std::map<string, uint32_t> owners;
+  for (size_t i = 0; i < 3; i++) {
+    EXPECT_EQ(at(l, i).source, GPDF_ATTACHMENT_ASSOCIATED);
+    EXPECT_EQ(at(l, i).page, SIZE_MAX);
+    owners[text(at(l, i).name)] = at(l, i).owner.number;
+  }
+  EXPECT_EQ(owners["link"], 5u);
+  EXPECT_EQ(owners["element"], 13u);
+  EXPECT_EQ(owners["form"], 4u);
+  for (size_t i = 0; i < 3; i++) {
+    if (text(at(l, i).name) == "form") {
+      ASSERT_EQ(gpdf_doc_detach(l.doc, i), GPDF_OK);
+      break;
+    }
+  }
+  const string out = saved(l);
+  EXPECT_FALSE(holds(out, "of the form"));
+  Loaded back(out);
+  EXPECT_EQ(count(back), 2u);
+  /* The XObject keeps its content. */
+  EXPECT_TRUE(holds(out, "q Q"));
 }
 
 /* A name in the tree may be a bare string, and a specification may state no
@@ -335,8 +387,8 @@ TEST(Attachment, WhatIsNoFileIsReported) {
 }
 
 TEST(AllocationFailure, ListingAttachingAndDetaching) {
-  const string source = document();
-  for (size_t at_ = 0;; at_++) {
+  for (const string & source : {document(), everywhere()})
+    for (size_t at_ = 0;; at_++) {
     Failing failing;
     GPDF_Result r;
     {
@@ -353,7 +405,7 @@ TEST(AllocationFailure, ListingAttachingAndDetaching) {
         r = gpdf_doc_detach(l.doc, 0);
       }
       if (r == GPDF_OK) {
-        r = gpdf_doc_detach(l.doc, 3);
+        r = gpdf_doc_detach(l.doc, 2);
       }
       failing.left = SIZE_MAX;
     }

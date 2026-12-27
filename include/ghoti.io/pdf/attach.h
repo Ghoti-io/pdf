@@ -56,7 +56,9 @@ extern "C" {
  * once, but every name the document has for it is listed. */
 typedef enum {
   GPDF_ATTACHMENT_NAMED = 0, ///< In the `/EmbeddedFiles` name tree.
-  GPDF_ATTACHMENT_ASSOCIATED, ///< In an `/AF` of the catalog or a page.
+  /** In an `/AF`, of the catalog, a page, or anything else the document
+   * reaches: an XObject, an annotation, a structure element. */
+  GPDF_ATTACHMENT_ASSOCIATED,
   GPDF_ATTACHMENT_ANNOTATION, ///< Of a file attachment annotation.
   GPDF_ATTACHMENT_SOURCE_COUNT ///< Number of values; not itself one.
 } GPDF_AttachmentSource;
@@ -77,13 +79,16 @@ typedef struct GPDF_Attachment {
   bool has_checksum;
   size_t page;     ///< The page it is on, or SIZE_MAX for none.
   GPDF_Ref stream; ///< The stream that holds it; number 0 where none does.
+  /** The first object found whose `/AF` names it, or the annotation that
+   * holds it, where that is an object; number 0 otherwise. */
+  GPDF_Ref owner;
 } GPDF_Attachment;
 
 /** How many attachments there are. */
 GPDF_API GPDF_Result gpdf_doc_attachment_count(GPDF_Doc * doc, size_t * out);
 
-/** The attachment at an index: the named ones first, then the associated, then
- * the annotations by page. */
+/** The attachment at an index: the named ones first, then the associated (the
+ * catalog's, then the pages', then any other), then the annotations by page. */
 GPDF_API GPDF_Result gpdf_doc_attachment(GPDF_Doc * doc, size_t index,
     GPDF_Attachment * out);
 

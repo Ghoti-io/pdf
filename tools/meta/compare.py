@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
@@ -96,6 +97,174 @@ def xmp_of(packet):
                     out[f] = value_of(description.find(name))
         break
     return [None if v is None else v.encode('utf-8').hex() for v in out]
+
+
+RDFNS = RDF[1:-1]
+ARRAYS = {RDF + 'Alt': 1, RDF + 'Seq': 2, RDF + 'Bag': 3}
+NOT_PROPERTIES = (RDF, '{http://www.w3.org/XML/1998/namespace}')
+
+
+def properties_of(packet):
+    """Every property of an XMP packet as (name, form, items), or None."""
+    try:
+        root = ET.fromstring(packet)
+    except (ET.ParseError, ValueError, LookupError):
+        return None
+
+    def stated(name):
+        return name.startswith('{') and not name.startswith(NOT_PROPERTIES)
+
+    def value(element):
+        if RDF + 'resource' in element.attrib:
+            return element.attrib[RDF + 'resource']
+        if len(element) or RDF + 'parseType' in element.attrib or any(
+                stated(a) for a in element.attrib):
+            return None
+        return element.text or ''
+
+    out = []
+    for rdf in root.iter(RDF + 'RDF'):
+        for description in rdf.findall(RDF + 'Description'):
+            out += [(n, 0, [v]) for n, v in description.attrib.items()
+                    if stated(n)]
+            for child in description:
+                if not child.tag.startswith('{'):
+                    continue
+                holder = next(iter(child), None)
+                form = 0 if holder is None else ARRAYS.get(holder.tag, 0)
+                if form:
+                    items = [value(i) for i in holder.findall(RDF + 'li')]
+                else:
+                    one = value(child)
+                    form, items = (4, []) if one is None else (0, [one])
+                out.append((child.tag, form, items))
+        break
+    return out
+
+
+def our_properties(ours):
+    return [('{%s}%s' % (decoded(ns), decoded(name)), form,
+             [decoded(i) for i in items])
+            for ns, name, form, items in ours]
+
+
+ACTION_KINDS = {'JavaScript': 0, 'Launch': 1, 'URI': 2, 'GoToR': 3,
+                'GoToE': 4, 'SubmitForm': 5, 'ImportData': 6, 'Rendition': 7,
+                'RichMediaExecute': 7, 'Movie': 7, 'Sound': 7, 'GoTo': 8,
+                'Named': 8, 'Hide': 8, 'ResetForm': 8, 'SetOCGState': 8,
+                'Thread': 8, 'Trans': 8, 'GoTo3DView': 8}
+
+
+def walked(path):
+    """The files and actions of a file, found by going through what qpdf
+    reads of it, or None when qpdf will not say."""
+    try:
+        done = subprocess.run(
+            ['qpdf', '--json=2', '--json-key=qpdf',
+             '--json-stream-data=none', '--', path],
+            capture_output=True, timeout=60)
+        objects = json.loads(done.stdout)['qpdf'][1]
+    except (subprocess.TimeoutExpired, ValueError, KeyError, IndexError):
+        return None
+    if done.returncode != 0:
+        return None  # What it had to repair it may read otherwise.
+
+    def follow(v):
+        for _ in range(32):
+            if not (isinstance(v, str) and re.fullmatch(r'\d+ \d+ R', v)):
+                break
+            found = objects.get('obj:' + v, {})
+            v = (found['stream']['dict'] if 'stream' in found
+                 else found.get('value'))
+        return v
+
+    def string(v):
+        v = follow(v)
+        if not isinstance(v, str):
+            return None
+        if v.startswith('u:'):
+            return v[2:]
+        if v.startswith('b:'):
+            return bytes.fromhex(v[2:]).decode('latin-1')
+        return None
+
+    names, actions = set(), []
+
+    def spec(v):
+        v = follow(v)
+        if isinstance(v, dict):
+            name = string(v.get('/UF'))
+            names.add(plain(string(v.get('/F')) if name is None else name))
+        elif string(v) is not None:
+            names.add(plain(string(v)))
+
+    def act(v, trigger):
+        v = follow(v)
+        if isinstance(v, dict):
+            kind = follow(v.get('/S'))
+            if isinstance(kind, str) and kind.startswith('/'):
+                actions.append((ACTION_KINDS.get(kind[1:], 9), trigger))
+
+    def tree(node, take, depth=0):
+        node = follow(node)
+        if not isinstance(node, dict) or depth > 32:
+            return
+        for value in (follow(node.get('/Names')) or [])[1::2]:
+            take(value)
+        for kid in follow(node.get('/Kids')) or []:
+            tree(kid, take, depth + 1)
+
+    root = objects.get('trailer', {}).get('value', {}).get('/Root')
+    named = follow((follow(root) or {}).get('/Names')) or {}
+    tree(named.get('/EmbeddedFiles'), spec)
+    tree(named.get('/JavaScript'), lambda v: act(v, 1))
+    seen, queue = set(), [root]
+    while queue:
+        v = queue.pop()
+        if isinstance(v, str) and re.fullmatch(r'\d+ \d+ R', v):
+            if v in seen:
+                continue
+            seen.add(v)
+            v = follow(v)
+        if isinstance(v, list):
+            queue.extend(v)
+        if not isinstance(v, dict):
+            continue
+        for key, value in v.items():
+            if key == '/AF':
+                for item in follow(value) or []:
+                    spec(item)
+            elif key == '/AA':
+                for event in (follow(value) or {}).values():
+                    act(event, 2)
+            elif key == '/OpenAction':
+                act(value, 0)
+            elif key in ('/A', '/PA'):
+                act(value, 3)
+            elif key == '/Next':
+                after = follow(value)
+                for one in after if isinstance(after, list) else [value]:
+                    act(one, 4)
+            queue.append(value)
+        if v.get('/Subtype') == '/FileAttachment' and '/FS' in v:
+            spec(v['/FS'])
+    return names, sorted(actions)
+
+
+def against_walk(ours, found):
+    """How what we list differs from what the walk finds."""
+    if found is None or ours.get('result') != 'No error':
+        return []
+    names, actions = found
+    out = []
+    if 'files' in ours and {plain(decoded(n)) for _, _, n, _ in
+                            ours['files']} != names:
+        out.append('walked-files')
+    if 'actions' in ours and len(ours['actions']) < 3000 and sorted(
+            (kind, trigger) for kind, trigger, _, _ in
+            ours['actions']) != actions:
+        out.append('walked-actions')
+    return out
 
 
 def records(ours, theirs, name):
@@ -204,6 +373,16 @@ def self_test():
         got = left_over(ours, dict(theirs, clean=clean))
         assert got == [word], (key, got)
     assert left_over(dict(ours, left=1), theirs) == ['ours-left']
+    stated = [['http://ns.adobe.com/pdf/1.3/'.encode().hex(),
+               'Producer'.encode().hex(), 0, [text]]]
+    assert our_properties(stated) == properties_of(packet)[:1]
+    assert our_properties(stated) != properties_of(packet)
+    assert properties_of('<x') is None
+    mine = dict(ours, files=[[1, None, 'a'.encode().hex(), 2]],
+                actions=[[2, 3, None, None]])
+    assert not against_walk(mine, ({'a'}, [(2, 3)]))
+    assert against_walk(mine, ({'b'}, [(2, 2)])) == ['walked-files',
+                                                    'walked-actions']
     assert digits('2026-01-02T03:04:05.5Z') == digits("D:20260102030405Z00'00'")
 
 
@@ -226,7 +405,8 @@ def main():
                 expected[name] = words.split()
     found = {}
     counts = dict.fromkeys(('files', 'compared', 'disagree', 'attachments',
-                            'scripted', 'sanitized'), 0)
+                            'scripted', 'sanitized', 'listed',
+                            'walked'), 0)
     with open(args.listing, encoding='utf-8') as listing:
         paths = listing.read().splitlines()
     for number, path in enumerate(paths):
@@ -246,7 +426,20 @@ def main():
         counts['attachments'] += bool(ours.get('files'))
         counts['scripted'] += bool(ours.get('actions'))
         counts['sanitized'] += ours.get('reload') == 'No error'
-        words = differences(ours, theirs) + [
+        if 'properties' in ours and os.path.exists(stem + '.xmp'):
+            with open(stem + '.xmp', 'rb') as f:
+                read = properties_of(f.read())
+            if read is not None:
+                counts['listed'] += 1
+                extra = our_properties(ours['properties']) != read
+            else:
+                extra = False
+        else:
+            extra = False
+        found_by_walk = walked(path)
+        counts['walked'] += found_by_walk is not None
+        words = (['properties'] if extra else []) + against_walk(
+            ours, found_by_walk) + differences(ours, theirs) + [
             'clean:' + w for w in left_over(ours, theirs)]
         if words:
             found[path.split('third_party/corpus/', 1)[-1]] = words

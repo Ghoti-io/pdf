@@ -85,6 +85,26 @@ static void described(FILE * out, GPDF_Doc * doc) {
           compared.differ, compared.info_only, compared.xmp_only);
     }
   }
+  if (gpdf_doc_xmp_property_count(doc, &count) == GPDF_OK) {
+    fputs(",\"properties\":[", out);
+    for (size_t i = 0; i < count && i < ENTRIES; i++) {
+      GPDF_XmpProperty p;
+      if (gpdf_doc_xmp_property(doc, i, &p) != GPDF_OK) {
+        exit(3);
+      }
+      fprintf(out, "%s[", i ? "," : "");
+      word(out, p.ns);
+      fputc(',', out);
+      word(out, p.name);
+      fprintf(out, ",%d,[", (int)p.form);
+      for (size_t k = 0; k < p.item_count; k++) {
+        fputs(k ? "," : "", out);
+        word(out, p.items[k]);
+      }
+      fputs("]]", out);
+    }
+    fputc(']', out);
+  }
   result = gpdf_doc_attachment_count(doc, &count);
   if (result == GPDF_OK) {
     fputs(",\"files\":[", out);

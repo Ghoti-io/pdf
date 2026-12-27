@@ -1858,8 +1858,8 @@
  {
   "id": "sanitize-events-kept",
   "file": "doc/sanitize.c",
-  "find": "    if (top->as == AS_EVENTS) {",
-  "replace": "    if (top->as == AS_EVENTS && !w->classes) {",
+  "find": "    } else if (top->as == AS_EVENTS) {",
+  "replace": "    } else if (top->as == AS_EVENTS && !w->classes) {",
   "tests": [
    "testSanitize"
   ]
@@ -2240,6 +2240,87 @@
   "replace": "if (im->whole) {",
   "tests": [
    "testAssemble"
+  ]
+ },
+ {
+  "id": "attach-associations-elsewhere",
+  "file": "doc/attach.c",
+  "find": "result = gpdf_doc_walk_associates(doc, anywhere, NULL, false);",
+  "replace": "result = GPDF_OK;",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "attach-detach-elsewhere",
+  "file": "doc/attach.c",
+  "find": "result = gpdf_doc_walk_associates(doc, disassociate, &gone, true);",
+  "replace": "result = GPDF_OK;",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "attach-owner-unset",
+  "file": "doc/attach.c",
+  "find": "  info->owner = owner;\n",
+  "replace": "",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "walk-associates-skips-streams",
+  "file": "doc/sanitize.c",
+  "find": "result = w->associate(w->doc, w->context, w->arena, w->owner,",
+  "replace": "result = TYPE(top->source) == GPDF_OBJECT_STREAM ? GPDF_OK : w->associate(w->doc, w->context, w->arena, w->owner,",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "xmp-attributes-unlisted",
+  "file": "doc/metadata.c",
+  "find": "!states_property(&a)) {\n        continue;",
+  "replace": "states_property(&a)) {\n        continue;",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "xmp-language-lost",
+  "file": "doc/metadata.c",
+  "find": "doc, language.value, strlen(language.value), &items[count + i]);",
+  "replace": "doc, language.value, 0, &items[count + i]);",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "xmp-structure-as-text",
+  "file": "doc/metadata.c",
+  "find": "  return is_structure(node) ? GPDF_OK : text_of(doc, node, out);",
+  "replace": "  return text_of(doc, node, out);",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "xmp-properties-remembered-empty",
+  "file": "doc/metadata.c",
+  "find": "doc->features->xmp_count = 0;\n  result = load(doc, &xml);",
+  "replace": "doc->features->xmp_count = 0;\n  doc->features->have_xmp = true;\n  result = load(doc, &xml);",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "walk-wrong-generation-marks-seen",
+  "file": "doc/sanitize.c",
+  "find": "      gpdf_doc_named(w->doc, ref) == w->doc->slot_count) {",
+  "replace": "      false) {",
+  "tests": [
+   "testSanitize"
   ]
  }
 ]

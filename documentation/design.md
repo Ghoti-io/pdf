@@ -356,24 +356,33 @@ caller's to set.
 The XMP is parsed with the DTD off and external entities refused. A packet
 that cannot be read is reported when read, and replaced when metadata is set.
 Where a property has alternatives in several languages, the default one is
-read; several authors are one text joined with commas. The other properties of
-a packet, and schemas of an application's own, are kept and not read.
+read; several authors are one text joined with commas.
+
+Every property of a packet can also be listed, with its namespace, its form and
+its items, which is where a PDF/A claim or an application's own schema is read.
+A structure is listed and not broken down: the packet is an ordinary stream,
+and whoever needs the fields of one, as a PDF/A checker does for extension
+schemas, has an XML parser to read it with.
 
 Of the sample files, 53 have records that disagree. `make meta-check` holds
 what is read to pdf.js and, for the XMP, to Python's XML parser, because
-pdf.js takes no property written as an attribute.
+pdf.js takes no property written as an attribute. pdf.js does not show
+associated files, annotation files or most actions, so those are also held to a
+walk of the objects as qpdf reads them.
 
 ## Attached files
 
-Files are listed from the `/EmbeddedFiles` name tree, the `/AF` of the catalog
-and pages, and file attachment annotations. Every name in the tree is listed; a
-file met again elsewhere is not. `/AF` on other objects is not looked at. A
-file kept outside the document is listed with no bytes and never opened. The
+Files are listed from the `/EmbeddedFiles` name tree, every `/AF` the document
+reaches (the catalog's, the pages', and those of XObjects, annotations and
+structure elements), and file attachment annotations. Every name in the tree is
+listed; a file met again elsewhere is not. Finding the associations means
+reading the whole document, once. A file kept outside the document is listed with no bytes and never opened. The
 size and checksum a file states are returned and not checked.
 
 Attaching writes the name tree as one node. Detaching takes a file out of the
-tree, those `/AF` arrays and annotations, and deletes its bytes unless another
-name holds them.
+tree, every `/AF` and the annotations, and deletes its bytes unless another
+name holds them. An annotation list written inside a page that is itself no
+object cannot be changed, and then nothing is.
 
 ## Actions and sanitizing
 

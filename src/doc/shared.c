@@ -66,6 +66,7 @@ void gpdf_doc_features_free(GPDF_Doc * doc) {
   doc->allocator->free_fn(doc->allocator->ctx, f->states);
   doc->allocator->free_fn(doc->allocator->ctx, f->files);
   doc->allocator->free_fn(doc->allocator->ctx, f->actions);
+  doc->allocator->free_fn(doc->allocator->ctx, f->xmp);
   gpdf_arena_destroy(f->arena);
   doc->allocator->free_fn(doc->allocator->ctx, f);
   doc->features = NULL;

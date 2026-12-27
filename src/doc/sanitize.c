@@ -31,6 +31,7 @@
 
 #include "../object/internal.h"
 #include "assemble.h"
+#include "doc.h"
 
 #include <ghoti.io/pdf/edit.h>
 #include <ghoti.io/pdf/sanitize.h>
@@ -78,14 +79,19 @@ typedef struct Walk {
   GPDF_Ref owner; /* The object being gone through. */
   bool xfa;        /* Seen while listing, and reported once. */
   bool postscript;
+  gpdf_AssociateFn associate; /* Set when only `/AF` is looked at. */
+  void * context;
 } Walk;
 
 static GPDF_Result enqueue(Walk * w, const GPDF_Object * value, As as) {
   GPDF_Ref ref;
   GPDF_Result result;
 
+  /* A reference of another generation names nothing: it must not stand for
+   * the one that does. */
   if (gpdf_object_reference(value, &ref) != GPDF_OK ||
-      ref.number >= w->limit || w->seen[ref.number] & 1u << as) {
+      ref.number >= w->limit || w->seen[ref.number] & 1u << as ||
+      gpdf_doc_named(w->doc, ref) == w->doc->slot_count) {
     return GPDF_OK;
   }
   w->seen[ref.number] |= (uint8_t)(1u << as);
@@ -241,6 +247,9 @@ static GPDF_Result act(Walk * w, const GPDF_Object * value,
   GPDF_Result result = gpdf_doc_reach(w->doc, value, &action);
 
   *drop = false;
+  if (w->associate) {
+    return GPDF_OK;
+  }
   if (result != GPDF_OK || TYPE(action) != GPDF_OBJECT_DICTIONARY) {
     return result;
   }
@@ -388,7 +397,12 @@ static GPDF_Result step(Walk * w) {
     key = gpdf_dictionary_key(entries(top->source), i);
     value = gpdf_dictionary_value(entries(top->source), i);
     (void)gpdf_object_name(key, &bytes, &length);
-    if (top->as == AS_EVENTS) {
+    if (w->associate && top->as != AS_EVENTS && key_is(key, "AF")) {
+      const GPDF_Object * had = value;
+      result = w->associate(w->doc, w->context, w->arena, w->owner,
+          entries(top->source), &value, &drop);
+      top->changed = top->changed || value != had;
+    } else if (top->as == AS_EVENTS) {
       result = act(w, value, GPDF_TRIGGER_EVENT, bytes, length, &drop);
     } else if (drops_key(w, top->source, key, value)) {
       drop = true;
@@ -414,7 +428,7 @@ static GPDF_Result step(Walk * w) {
   if (result != GPDF_OK) {
     return result;
   }
-  if (key && !w->classes) {
+  if (key && !w->classes && !w->associate) {
     w->xfa = w->xfa || key_is(key, "XFA");
     w->postscript = w->postscript ||
         (TYPE(top->source) == GPDF_OBJECT_STREAM &&
@@ -504,15 +518,19 @@ static GPDF_Result visit(Walk * w, Queued at) {
       : GPDF_OK;
 }
 
-static GPDF_Result walk(GPDF_Doc * doc, uint32_t classes) {
-  Walk w = {.doc = doc, .classes = classes};
+static GPDF_Result walk(GPDF_Doc * doc, uint32_t classes,
+    gpdf_AssociateFn associate, void * context, bool changes) {
+  Walk w = {.doc = doc,
+      .classes = classes,
+      .associate = associate,
+      .context = context};
   const GPDF_Object * root;
   GPDF_Ref ref = {0, 0};
   GPDF_Result result = GPDF_OK;
 
   /* Taking out needs a catalog that can be replaced; listing changes
    * nothing. */
-  if (classes) {
+  if (changes) {
     result = gpdf_catalog_ref(doc, &ref);
   }
   if (result != GPDF_OK) {
@@ -532,7 +550,7 @@ static GPDF_Result walk(GPDF_Doc * doc, uint32_t classes) {
   }
   for (size_t done = 0; result == GPDF_OK && done < w.queued; done++) {
     /* Nothing read is held from one object to the next. */
-    if (classes &&
+    if (changes &&
         gpdf_doc_cached_bytes(doc) > doc->limits.max_cache_bytes / 2) {
       result = gpdf_doc_trim(doc);
     }
@@ -555,6 +573,11 @@ static GPDF_Result walk(GPDF_Doc * doc, uint32_t classes) {
   doc->allocator->free_fn(doc->allocator->ctx, w.seen);
   gpdf_arena_destroy(w.arena);
   return result;
+}
+
+GPDF_Result gpdf_doc_walk_associates(
+    GPDF_Doc * doc, gpdf_AssociateFn fn, void * context, bool changes) {
+  return walk(doc, 0, fn, context, changes);
 }
 
 /* ---- Listing ----------------------------------------------------------- */
@@ -603,7 +626,7 @@ static GPDF_Result collect(GPDF_Doc * doc) {
     result = gpdf_doc_tree(doc, tree, "Names", script, &w);
   }
   if (result == GPDF_OK) {
-    result = walk(doc, 0);
+    result = walk(doc, 0, NULL, NULL, false);
   }
   if (result == GPDF_OK) {
     doc->features->have_actions = true;
@@ -723,7 +746,7 @@ GPDF_Result gpdf_doc_sanitize(GPDF_Doc * doc, uint32_t classes) {
     result = gpdf_doc_set_info(doc, NULL);
   }
   if (result == GPDF_OK) {
-    result = walk(doc, classes);
+    result = walk(doc, classes, NULL, NULL, true);
   }
   return result;
 }

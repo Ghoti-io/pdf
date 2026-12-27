@@ -218,6 +218,18 @@ TEST(Sanitize, AnOpeningDestinationStays) {
 }
 
 /* A catalog written in the trailer, which makes it no object. */
+/* A reference of a generation that is not there names nothing, and must not
+ * pass for having looked at the object that is. */
+TEST(Sanitize, AReferenceOfAnotherGenerationHidesNothing) {
+  Loaded l(file({"<</Type /Catalog /Pages 2 0 R /Dests <</a [4 2 R /Fit]"
+                 " /b [3 0 R /Fit]>>>>",
+      "<</Type /Pages /Count 1 /Kids [3 0 R]>>",
+      "<</Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] /Next 4 0 R>>",
+      "<</AA <</O <</S /URI /URI (gone)>>>>>>"}));
+  ASSERT_EQ(gpdf_doc_sanitize(l.doc, GPDF_SANITIZE_ALL), GPDF_OK);
+  EXPECT_FALSE(holds(saved(l), "gone"));
+}
+
 TEST(Action, ListingChangesNothing) {
   const string catalog = "<</Type /Catalog /Pages 1 0 R"
                          " /OpenAction <</S /JavaScript /JS (s-direct)>>>>";

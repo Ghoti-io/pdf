@@ -381,6 +381,212 @@ GPDF_Result gpdf_doc_xmp(GPDF_Doc * doc, GPDF_Metadata * out) {
   return result;
 }
 
+/* ---- Every property ---------------------------------------------------- */
+
+/* Whether an attribute states a property, not something about the XML. */
+static bool states_property(const GMARK_Tree_Attribute * a) {
+  return a->ns && strcmp(a->ns, RDF) && strcmp(a->ns, XMLNS) &&
+      strcmp(a->ns, GMARK_TREE_NS_XMLNS);
+}
+
+/* Whether an element holds fields: it has element children, is marked as a
+ * resource, or states them as attributes. */
+static bool is_structure(const GMARK_Tree_Node * node) {
+  size_t count = gmark_tree_element_attribute_count(node);
+  if (element_after(node, NULL)) {
+    return true;
+  }
+  for (size_t i = 0; i < count; i++) {
+    GMARK_Tree_Attribute a;
+    if (gmark_tree_element_attribute_at(node, i, &a) == GMARK_TREE_OK &&
+        (states_property(&a) ||
+            (a.ns && !strcmp(a.ns, RDF) && !strcmp(a.local, "parseType")))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* The text of an element, or the URI it names; NULL for a structure. */
+static GPDF_Result value_of(
+    GPDF_Doc * doc, const GMARK_Tree_Node * node, const char ** out) {
+  GMARK_Tree_Attribute resource;
+  *out = NULL;
+  if (gmark_tree_element_get_attribute(node, RDF, "resource", &resource)) {
+    return keep(doc, resource.value, strlen(resource.value), out);
+  }
+  return is_structure(node) ? GPDF_OK : text_of(doc, node, out);
+}
+
+static GPDF_Result add_property(GPDF_Doc * doc, const char * ns,
+    const char * name, GPDF_XmpProperty made) {
+  gpdf_Features * f = doc->features;
+  GPDF_Result result = keep(doc, ns, strlen(ns), &made.ns);
+
+  if (result == GPDF_OK) {
+    result = keep(doc, name, strlen(name), &made.name);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_grow(
+        doc, &f->xmp, &f->xmp_capacity, f->xmp_count, sizeof *f->xmp);
+  }
+  if (result == GPDF_OK) {
+    f->xmp[f->xmp_count++] = made;
+  }
+  return result;
+}
+
+/* Room for the items of a property, and their languages. */
+static GPDF_Result items_for(
+    GPDF_Doc * doc, size_t count, const char *** items) {
+  *items = gpdf_arena_alloc(
+      doc->features->arena, (count ? count : 1) * 2 * sizeof **items);
+  if (!*items) {
+    return GPDF_ERR_OOM;
+  }
+  memset((void *)*items, 0, (count ? count : 1) * 2 * sizeof **items);
+  return GPDF_OK;
+}
+
+/* A property written as an element. */
+static GPDF_Result element_property(
+    GPDF_Doc * doc, const GMARK_Tree_Node * property) {
+  const GMARK_Tree_Node * inner = element_after(property, NULL);
+  GPDF_XmpProperty made = {0};
+  const char ** items = NULL;
+  GPDF_Result result = GPDF_OK;
+  size_t count = 0;
+
+  made.form = inner && is_element(inner, RDF, "Alt") ? GPDF_XMP_ALT
+      : inner && is_element(inner, RDF, "Seq")       ? GPDF_XMP_SEQ
+      : inner && is_element(inner, RDF, "Bag")       ? GPDF_XMP_BAG
+                                                     : GPDF_XMP_TEXT;
+  if (made.form == GPDF_XMP_TEXT) {
+    const char * value = NULL;
+    result = value_of(doc, property, &value);
+    if (result == GPDF_OK && !value) {
+      made.form = GPDF_XMP_STRUCT;
+    } else if (result == GPDF_OK) {
+      result = items_for(doc, 1, &items);
+      if (result == GPDF_OK) {
+        items[0] = value;
+        made.item_count = 1;
+        made.items = items;
+        made.languages = items + 1;
+      }
+    }
+  } else {
+    GMARK_Tree_Node * item = NULL;
+    size_t i = 0;
+    while ((item = element_after(inner, item)) != NULL) {
+      count += is_element(item, RDF, "li");
+    }
+    result = items_for(doc, count, &items);
+    while (result == GPDF_OK && (item = element_after(inner, item)) != NULL) {
+      GMARK_Tree_Attribute language;
+      if (!is_element(item, RDF, "li")) {
+        continue;
+      }
+      result = value_of(doc, item, &items[i]);
+      if (result == GPDF_OK &&
+          gmark_tree_element_get_attribute(item, XMLNS, "lang", &language)) {
+        result = keep(
+            doc, language.value, strlen(language.value), &items[count + i]);
+      }
+      i++;
+    }
+    made.item_count = count;
+    made.items = items;
+    made.languages = items ? items + (count ? count : 1) : NULL;
+  }
+  return result == GPDF_OK
+      ? add_property(doc, gmark_tree_element_namespace(property),
+            gmark_tree_element_local_name(property), made)
+      : result;
+}
+
+static GPDF_Result properties(GPDF_Doc * doc, const GMARK_Tree_Node * root) {
+  GMARK_Tree_Node * at = NULL;
+  GPDF_Result result = GPDF_OK;
+
+  while (result == GPDF_OK && (at = description(root, at)) != NULL) {
+    size_t count = gmark_tree_element_attribute_count(at);
+    GMARK_Tree_Node * child = NULL;
+    for (size_t i = 0; result == GPDF_OK && i < count; i++) {
+      GMARK_Tree_Attribute a;
+      GPDF_XmpProperty made = {0};
+      const char ** items = NULL;
+      if (gmark_tree_element_attribute_at(at, i, &a) != GMARK_TREE_OK ||
+          !states_property(&a)) {
+        continue;
+      }
+      result = items_for(doc, 1, &items);
+      if (result == GPDF_OK) {
+        result = keep(doc, a.value, strlen(a.value), &items[0]);
+      }
+      if (result == GPDF_OK) {
+        made.item_count = 1;
+        made.items = items;
+        made.languages = items + 1;
+        result = add_property(doc, a.ns, a.local, made);
+      }
+    }
+    while (result == GPDF_OK && (child = element_after(at, child)) != NULL) {
+      if (gmark_tree_element_namespace(child)) {
+        result = element_property(doc, child);
+      }
+    }
+  }
+  return result;
+}
+
+static GPDF_Result collect_properties(GPDF_Doc * doc) {
+  GMARK_Tree_Document * xml = NULL;
+  GPDF_Result result = ready(doc);
+
+  if (result != GPDF_OK || doc->features->have_xmp) {
+    return result;
+  }
+  doc->features->xmp_count = 0;
+  result = load(doc, &xml);
+  if (result == GPDF_OK && xml) {
+    result = properties(doc, gmark_tree_document_root(xml));
+  }
+  gmark_tree_document_free(xml);
+  if (result == GPDF_OK) {
+    doc->features->have_xmp = true;
+  }
+  return result;
+}
+
+GPDF_Result gpdf_doc_xmp_property_count(GPDF_Doc * doc, size_t * out) {
+  GPDF_Result result;
+  if (!doc || !out) {
+    return GPDF_ERR_INVALID;
+  }
+  result = collect_properties(doc);
+  if (result == GPDF_OK) {
+    *out = doc->features->xmp_count;
+  }
+  return result;
+}
+
+GPDF_Result gpdf_doc_xmp_property(
+    GPDF_Doc * doc, size_t index, GPDF_XmpProperty * out) {
+  GPDF_Result result;
+  if (!doc || !out) {
+    return GPDF_ERR_INVALID;
+  }
+  result = collect_properties(doc);
+  if (result == GPDF_OK && index >= doc->features->xmp_count) {
+    result = GPDF_ERR_INVALID;
+  }
+  if (result == GPDF_OK) {
+    *out = doc->features->xmp[index];
+  }
+  return result;
+}
+
 /* A date of the information dictionary as precise as it is written there: XMP
  * has no form for an hour alone, so the text read of one says more. */
 static GPDF_Result stated_date(

@@ -49,7 +49,7 @@ The library has not had its first release, so any of this can still change.
   scripts and output intents. You choose what happens when two documents use
   the same name, and a diagnostic says what was left behind.
 - What the document says about itself: the information dictionary and XMP,
-  where they disagree, and the viewer preferences
+  where they disagree, every XMP property, and the viewer preferences
   ([`metadata.h`](include/ghoti.io/pdf/metadata.h)). Setting a field writes
   both records.
 - Attached files: listing, reading, adding and removing them

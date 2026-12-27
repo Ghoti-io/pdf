@@ -30,6 +30,7 @@
 
 #include "doc.h"
 
+#include <ghoti.io/pdf/metadata.h>
 #include <ghoti.io/pdf/attach.h>
 #include <ghoti.io/pdf/layer.h>
 #include <ghoti.io/pdf/macros.h>
@@ -113,7 +114,24 @@ typedef struct gpdf_Features {
   GPDF_Action * actions;
   size_t action_count, action_capacity;
   bool have_actions;
+
+  GPDF_XmpProperty * xmp;
+  size_t xmp_count, xmp_capacity;
+  bool have_xmp;
 } gpdf_Features;
+
+/*
+ * Called for each `/AF` entry of the dictionaries the document reaches:
+ * `dictionary` holds it, in the object `owner`, and `*value` is the entry.
+ * Listing, it is left alone; changing, it may be replaced or dropped.
+ */
+typedef GPDF_Result (*gpdf_AssociateFn)(GPDF_Doc * doc, void * context,
+    GPDF_Arena * arena, GPDF_Ref owner, const GPDF_Object * dictionary,
+    const GPDF_Object ** value, bool * drop);
+
+/* Go through everything the trailer's `/Root` leads to. */
+GPDF_Result gpdf_doc_walk_associates(
+    GPDF_Doc * doc, gpdf_AssociateFn fn, void * context, bool changes);
 
 /* The document's features, made on first use. */
 GPDF_Result gpdf_doc_features(GPDF_Doc * doc, gpdf_Features ** out);

@@ -515,6 +515,23 @@ static GPDF_Result metadata(GPDF_Doc * doc, uint64_t * sum) {
     MIX(*sum, viewer.flags);
     *sum = text_mix(*sum, viewer.page_mode);
   }
+  if (result == GPDF_OK) {
+    size_t count = 0;
+    result = gpdf_doc_xmp_property_count(doc, &count);
+    for (size_t i = 0; result == GPDF_OK && i < count && i < ASKED; i++) {
+      GPDF_XmpProperty property;
+      result = gpdf_doc_xmp_property(doc, i, &property);
+      if (result != GPDF_OK) {
+        return result;
+      }
+      *sum = text_mix(*sum, property.ns);
+      *sum = text_mix(*sum, property.name);
+      for (size_t k = 0; k < property.item_count && k < ASKED; k++) {
+        *sum = text_mix(*sum, property.items[k]);
+        *sum = text_mix(*sum, property.languages[k]);
+      }
+    }
+  }
   return result;
 }
 

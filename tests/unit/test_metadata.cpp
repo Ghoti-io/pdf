@@ -378,6 +378,91 @@ TEST(Viewer, ReadsThePreferences) {
   EXPECT_EQ(v.copies, 0u);
 }
 
+/** Every property as "name form item|item", an item's language after '@'. */
+string listed(Loaded & l) {
+  static const char * const FORMS[] = {"text", "alt", "seq", "bag", "struct"};
+  size_t count = 0;
+  EXPECT_EQ(gpdf_doc_xmp_property_count(l.doc, &count), GPDF_OK);
+  string out;
+  for (size_t i = 0; i < count; i++) {
+    GPDF_XmpProperty p = {};
+    EXPECT_EQ(gpdf_doc_xmp_property(l.doc, i, &p), GPDF_OK);
+    out += string(p.name) + " " + FORMS[p.form];
+    for (size_t k = 0; k < p.item_count; k++) {
+      out += string(k ? "|" : " ") + (p.items[k] ? p.items[k] : "?");
+      if (p.languages[k]) {
+        out += string("@") + p.languages[k];
+      }
+    }
+    out += ";";
+  }
+  GPDF_XmpProperty p = {};
+  EXPECT_EQ(gpdf_doc_xmp_property(l.doc, count, &p), GPDF_ERR_INVALID);
+  return out;
+}
+
+const char * const PROPERTIES =
+    "<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">T</rdf:li>"
+    "<rdf:li xml:lang=\"de\">U</rdf:li></rdf:Alt></dc:title>"
+    "<dc:creator><rdf:Seq><rdf:li>A</rdf:li><rdf:li>B</rdf:li></rdf:Seq>"
+    "</dc:creator>"
+    "<dc:subject><rdf:Bag/></dc:subject>"
+    "<xmp:BaseURL rdf:resource=\"http://example.invalid/\"/>"
+    "<xmp:Thing rdf:parseType=\"Resource\"><xmp:Field>f</xmp:Field>"
+    "</xmp:Thing>"
+    "<xmp:Other xmp:Field=\"g\"/>"
+    "<xmp:Held><rdf:Bag><rdf:li rdf:parseType=\"Resource\">"
+    "<xmp:Field>h</xmp:Field></rdf:li></rdf:Bag></xmp:Held>"
+    "<xmp:Empty></xmp:Empty>";
+
+TEST(Metadata, ListsEveryProperty) {
+  Loaded l(document("", packet(PROPERTIES,
+                            " xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\""
+                            " pdfaid:part=\"2\"")));
+  EXPECT_EQ(listed(l),
+      "part text 2;title alt T@x-default|U@de;creator seq A|B;subject bag;"
+      "BaseURL text http://example.invalid/;Thing struct;Other struct;"
+      "Held bag ?;Empty text ;");
+  GPDF_XmpProperty p = {};
+  ASSERT_EQ(gpdf_doc_xmp_property(l.doc, 0, &p), GPDF_OK);
+  EXPECT_STREQ(p.ns, "http://www.aiim.org/pdfa/ns/id/");
+
+  Loaded none(document("", ""));
+  EXPECT_EQ(listed(none), "");
+  /* A change is seen. */
+  GPDF_Metadata values = {};
+  values.values[GPDF_INFO_PRODUCER] = "P";
+  ASSERT_EQ(gpdf_doc_set_metadata(
+                none.doc, &values, bit(GPDF_INFO_PRODUCER)),
+      GPDF_OK);
+  EXPECT_EQ(listed(none), "Producer text P;");
+}
+
+TEST(AllocationFailure, ListingEveryProperty) {
+  const string source = document("", packet(PROPERTIES, " pdf:Keywords=\"k\""));
+  for (size_t at = 0;; at++) {
+    Failing failing;
+    GPDF_Result r;
+    {
+      Loaded l(source, &failing.allocator);
+      ASSERT_EQ(l.result, GPDF_OK);
+      failing.left = at;
+      size_t n = 0;
+      r = gpdf_doc_xmp_property_count(l.doc, &n);
+      failing.left = SIZE_MAX;
+      /* A failure is not remembered as a packet with nothing in it. */
+      EXPECT_EQ(gpdf_doc_xmp_property_count(l.doc, &n), GPDF_OK) << at;
+      EXPECT_EQ(n, 9u) << at;
+    }
+    EXPECT_EQ(failing.live, 0u) << at;
+    if (!failing.failed) {
+      EXPECT_EQ(r, GPDF_OK);
+      break;
+    }
+    ASSERT_EQ(r, GPDF_ERR_OOM) << at;
+  }
+}
+
 TEST(AllocationFailure, ReadingAndSettingMetadata) {
   const string source = document(
       "/Title <FEFF0041> /ModDate (D:2026) /Trapped /True",

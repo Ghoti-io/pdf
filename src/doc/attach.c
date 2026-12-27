@@ -135,7 +135,8 @@ static bool listed(const gpdf_Features * f, GPDF_Ref stream, GPDF_Ref spec) {
 
 /* List what a file specification says, unless it is listed already. */
 static GPDF_Result list(GPDF_Doc * doc, GPDF_AttachmentSource source,
-    const GPDF_Object * written, const GPDF_Object * key, size_t page) {
+    const GPDF_Object * written, const GPDF_Object * key, size_t page,
+    GPDF_Ref owner) {
   gpdf_Features * f = doc->features;
   const GPDF_Object * spec = NULL;
   const GPDF_Object * stream = NULL;
@@ -151,6 +152,7 @@ static GPDF_Result list(GPDF_Doc * doc, GPDF_AttachmentSource source,
   (void)gpdf_object_reference(written, &file.spec);
   info->source = source;
   info->page = page;
+  info->owner = owner;
   if (result != GPDF_OK) {
     return result;
   }
@@ -236,18 +238,38 @@ static GPDF_Result named(GPDF_Doc * doc, void * context,
     const GPDF_Object * key, const GPDF_Object * value) {
   (void)context;
   return TYPE(key) == GPDF_OBJECT_STRING
-      ? list(doc, GPDF_ATTACHMENT_NAMED, value, key, SIZE_MAX)
+      ? list(doc, GPDF_ATTACHMENT_NAMED, value, key, SIZE_MAX,
+            (GPDF_Ref){0, 0})
       : gpdf_doc_fault(doc, GPDF_DIAG_TREE_BROKEN);
 }
 
-static GPDF_Result associated(
-    GPDF_Doc * doc, const GPDF_Object * owner, size_t page) {
+static GPDF_Result associated(GPDF_Doc * doc, const GPDF_Object * owner,
+    GPDF_Ref ref, size_t page) {
   const GPDF_Object * files = NULL;
   GPDF_Result result = gpdf_doc_entry_of(doc, owner, "AF", &files);
 
   for (size_t i = 0; result == GPDF_OK && i < gpdf_array_count(files); i++) {
-    result = list(
-        doc, GPDF_ATTACHMENT_ASSOCIATED, gpdf_array_get(files, i), NULL, page);
+    result = list(doc, GPDF_ATTACHMENT_ASSOCIATED, gpdf_array_get(files, i),
+        NULL, page, ref);
+  }
+  return result;
+}
+
+/* An `/AF` met anywhere else; the catalog's and the pages' are listed by then,
+ * and listing them again adds nothing. */
+static GPDF_Result anywhere(GPDF_Doc * doc, void * context,
+    GPDF_Arena * arena, GPDF_Ref owner, const GPDF_Object * dictionary,
+    const GPDF_Object ** value, bool * drop) {
+  const GPDF_Object * files = NULL;
+  GPDF_Result result = gpdf_doc_reach(doc, *value, &files);
+  (void)context;
+  (void)arena;
+  (void)dictionary;
+  (void)drop;
+
+  for (size_t i = 0; result == GPDF_OK && i < gpdf_array_count(files); i++) {
+    result = list(doc, GPDF_ATTACHMENT_ASSOCIATED, gpdf_array_get(files, i),
+        NULL, SIZE_MAX, owner);
   }
   return result;
 }
@@ -266,7 +288,10 @@ static GPDF_Result annotations(
     if (result == GPDF_OK && spec &&
         gpdf_name_is(
             gpdf_dictionary_find(annotation, "Subtype"), "FileAttachment")) {
-      result = list(doc, GPDF_ATTACHMENT_ANNOTATION, spec, NULL, index);
+      GPDF_Ref owner = {0, 0};
+      (void)gpdf_object_reference(gpdf_array_get(list_of, i), &owner);
+      result =
+          list(doc, GPDF_ATTACHMENT_ANNOTATION, spec, NULL, index, owner);
     }
   }
   return result;
@@ -304,15 +329,25 @@ static GPDF_Result collect(GPDF_Doc * doc) {
     result = gpdf_doc_tree(doc, tree, "Names", named, NULL);
   }
   if (result == GPDF_OK) {
-    result = associated(doc, catalog, SIZE_MAX);
+    GPDF_Ref root = {0, 0};
+    (void)gpdf_object_reference(
+        gpdf_dictionary_find(doc->trailer, "Root"), &root);
+    result = associated(doc, catalog, root, SIZE_MAX);
   }
   /* All the associations before any annotation, as the header says. */
   for (size_t i = 0; result == GPDF_OK && i < f->page_count; i++) {
     gpdf_PageEntry page;
     result = gpdf_doc_page_entry(doc, f, i, &page);
     if (result == GPDF_OK) {
-      result = associated(doc, page.dictionary, i);
+      result = associated(doc, page.dictionary, page.ref, i);
     }
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_walk_associates(doc, anywhere, NULL, false);
+  }
+  /* The walk reads the whole document, and the tree of pages with it. */
+  if (result == GPDF_OK) {
+    result = gpdf_doc_page_tree(doc, &f);
   }
   for (size_t i = 0; result == GPDF_OK && i < f->page_count; i++) {
     gpdf_PageEntry page;
@@ -794,21 +829,39 @@ static GPDF_Result without(GPDF_Doc * doc, GPDF_Arena * arena,
   return result;
 }
 
+/* An `/AF` met anywhere, without what is gone. */
+static GPDF_Result disassociate(GPDF_Doc * doc, void * context,
+    GPDF_Arena * arena, GPDF_Ref owner, const GPDF_Object * dictionary,
+    const GPDF_Object ** value, bool * drop) {
+  const GPDF_Object * out = NULL;
+  bool changed = false;
+  GPDF_Result result =
+      without(doc, arena, dictionary, "AF", context, &changed, &out);
+  (void)owner;
+
+  if (result == GPDF_OK && changed) {
+    *drop = !out;
+    if (out) {
+      *value = out;
+    }
+  }
+  return result;
+}
+
 /* ::GPDF_ERR_UNSUPPORTED when an inline page holds what is going. */
 static GPDF_Result held_inline(
     GPDF_Doc * doc, GPDF_Arena * arena, const Gone * gone) {
-  static const char * const KEYS[2] = {"AF", "Annots"};
   gpdf_Features * f = NULL;
   GPDF_Result result = gpdf_doc_page_tree(doc, &f);
 
   for (size_t i = 0; result == GPDF_OK && i < f->page_count; i++) {
     gpdf_PageEntry page;
     result = gpdf_doc_page_entry(doc, f, i, &page);
-    for (int k = 0; result == GPDF_OK && !page.ref.number && k < 2; k++) {
+    if (result == GPDF_OK && !page.ref.number) {
       const GPDF_Object * array = NULL;
       bool taken = false;
       result =
-          without(doc, arena, page.dictionary, KEYS[k], gone, &taken, &array);
+          without(doc, arena, page.dictionary, "Annots", gone, &taken, &array);
       if (result == GPDF_OK && taken) {
         result = GPDF_ERR_UNSUPPORTED;
       }
@@ -823,7 +876,6 @@ GPDF_Result gpdf_doc_detach(GPDF_Doc * doc, size_t index) {
   Gone gone = {{0, 0}, {0, 0}, false};
   Pairs pairs = {0};
   const GPDF_Object * names = NULL;
-  const GPDF_Object * catalog = NULL;
   const GPDF_Object * array = NULL;
   GPDF_Ref * refs = NULL;
   size_t page_count = 0;
@@ -878,15 +930,10 @@ GPDF_Result gpdf_doc_detach(GPDF_Doc * doc, size_t index) {
     pairs.count = kept;
     result = write_tree(doc, arena, names, &pairs);
   }
+  /* Before the pages are read: a page written inside its parent can lose an
+   * association this way, though not an annotation. */
   if (result == GPDF_OK) {
-    result = gpdf_doc_catalog(doc, &catalog);
-  }
-  if (result == GPDF_OK) {
-    result = without(doc, arena, catalog, "AF", &gone, &taken, &array);
-  }
-  if (result == GPDF_OK && taken) {
-    static const char * const KEY[1] = {"AF"};
-    result = gpdf_doc_edit_catalog(doc, arena, KEY, &array, 1);
+    result = gpdf_doc_walk_associates(doc, disassociate, &gone, true);
   }
   /* The pages, listed first: each change forgets the walk of the tree. */
   if (result == GPDF_OK) {
@@ -905,8 +952,8 @@ GPDF_Result gpdf_doc_detach(GPDF_Doc * doc, size_t index) {
     }
   }
   for (size_t i = 0; result == GPDF_OK && i < page_count; i++) {
-    static const char * const KEYS[2] = {"AF", "Annots"};
-    for (int k = 0; result == GPDF_OK && k < 2; k++) {
+    static const char * const KEYS[1] = {"Annots"};
+    for (int once = 0; result == GPDF_OK && !once; once++) {
       const GPDF_Object * page = NULL;
       const GPDF_Object * changed = NULL;
       /* A page written inside its parent has no object to change. */
@@ -915,11 +962,11 @@ GPDF_Result gpdf_doc_detach(GPDF_Doc * doc, size_t index) {
       }
       result = gpdf_doc_resolve(doc, refs[i], &page);
       if (result == GPDF_OK) {
-        result = without(doc, arena, page, KEYS[k], &gone, &taken, &array);
+        result = without(doc, arena, page, KEYS[0], &gone, &taken, &array);
       }
       if (result == GPDF_OK && taken) {
         result = gpdf_dictionary_with(
-            doc, arena, page, &KEYS[k], &array, 1, &changed);
+            doc, arena, page, KEYS, &array, 1, &changed);
         if (result == GPDF_OK) {
           result = gpdf_doc_set(doc, refs[i], changed);
         }
