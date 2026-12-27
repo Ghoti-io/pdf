@@ -138,6 +138,21 @@ def one(path, result):
         name = buffer.raw[:size.value - 2].decode('utf-16-le', 'replace')
         named.append([text(name), index if index >= 0 else None])
     out['named'] = named
+    out['title'] = text(doc.get_metadata_value('Title'))
+    scripts = []
+    for i in range(min(max(raw.FPDFDoc_GetJavaScriptActionCount(doc), 0),
+                       ENTRIES)):
+        action = raw.FPDFDoc_GetJavaScriptAction(doc, i)
+        if not action:
+            continue
+        size = raw.FPDFJavaScriptAction_GetName(action, None, 0)
+        buffer = ctypes.create_string_buffer(size + 2)
+        raw.FPDFJavaScriptAction_GetName(
+            action, ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR)), size)
+        name = buffer.raw[:max(size - 2, 0)].decode('utf-16-le', 'replace')
+        scripts.append(text(name))
+        raw.FPDFDoc_CloseJavaScriptAction(action)
+    out['scripts'] = scripts
     with open(result, 'w') as f:
         json.dump(out, f)
 

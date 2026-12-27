@@ -99,7 +99,16 @@ typedef struct gpdf_ParentKey {
   bool used;
 } gpdf_ParentKey;
 
-#define GPDF_CHANGES 12
+/* A bead of an article thread made, and the page of the destination it is on. */
+typedef struct gpdf_Bead {
+  uint32_t page;
+  GPDF_Ref bead;
+} gpdf_Bead;
+
+/* The categories of the form's default resources that a /DA string names. */
+#define GPDF_APPEARANCE_RESOURCES 4
+
+#define GPDF_CHANGES 20
 
 /* Keys to be set on a dictionary of the destination. */
 typedef struct gpdf_Changes {
@@ -145,6 +154,16 @@ typedef struct gpdf_Import {
   gpdf_Names roles;
   gpdf_Names classes;
   gpdf_Names identifiers;
+  gpdf_Names scripts; /* The document's scripts. */
+
+  /* Default resources of the source that go by another name. */
+  gpdf_Names resources[GPDF_APPEARANCE_RESOURCES];
+  bool renaming; /* Whether there is any. */
+
+  bool empty; /* The destination had no pages. */
+  gpdf_Bead * beads;
+  size_t bead_count;
+  size_t bead_capacity;
 
   /* The structure tree. */
   bool tagged; /* The source has one. */
@@ -180,6 +199,22 @@ GPDF_Result gpdf_import_reserve(gpdf_Import * im, GPDF_Ref * out);
 
 GPDF_Result gpdf_changes_add(gpdf_Changes * changes, const char * key,
     const GPDF_Object * value);
+
+/* A /DA string of the source with its resources under their new names. */
+GPDF_Result gpdf_import_appearance(gpdf_Import * im, GPDF_Arena * arena,
+    const GPDF_Object * value, const GPDF_Object ** out);
+
+/* The next number of the destination is taken for `object`. */
+GPDF_Result gpdf_import_make(
+    gpdf_Import * im, const GPDF_Object * object, GPDF_Ref * out);
+
+/* What belongs to the document: metadata, viewer preferences, open action,
+ * output intents and article threads. */
+GPDF_Result gpdf_carry_document_begin(gpdf_Import * im);
+GPDF_Result gpdf_carry_document_finish(gpdf_Import * im);
+/* Whether two values, the first the source's, say the same. */
+GPDF_Result gpdf_import_equal(gpdf_Import * im, const GPDF_Object * a,
+    const GPDF_Object * b, bool * out);
 
 /* Read what there is to carry, and refuse what the options refuse. */
 GPDF_Result gpdf_carry_plan(gpdf_Import * im);

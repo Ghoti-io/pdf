@@ -80,6 +80,13 @@ async function one(path, task) {
   for (const [name, dest] of entries.slice(0, ENTRIES)) {
     out.named.push([hex(name), await pageOf(doc, dest)]);
   }
+  // Newer pdf.js answers these with a Map, older with an object.
+  const plainly = (m) => m instanceof Map ? Object.fromEntries(m) : {...m};
+  const opened = plainly(await doc.getOpenAction());
+  out.open = opened.dest ? await pageOf(doc, opened.dest) : null;
+  out.viewer = plainly(await doc.getViewerPreferences());
+  const {metadata} = await doc.getMetadata();
+  out.xmp = metadata ? hex(metadata.getRaw()) : null;
   out.layers = [];
   const config = await doc.getOptionalContentConfig();
   for (const [id, group] of config ?? []) {

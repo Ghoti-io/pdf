@@ -44,9 +44,10 @@ The library has not had its first release, so any of this can still change.
   information dictionary ([`edit.h`](include/ghoti.io/pdf/edit.h)).
 - Making documents from pages: merging, splitting, removing and moving them
   ([`assemble.h`](include/ghoti.io/pdf/assemble.h)). Form fields, links and
-  named destinations, outline items, page labels, layers, tags and attachments
-  come along, and you choose what happens when two documents use the same
-  name.
+  named destinations, outline items, page labels, layers, tags, article
+  threads and attachments come along, as do metadata, viewer preferences,
+  scripts and output intents. You choose what happens when two documents use
+  the same name, and a diagnostic says what was left behind.
 - What the document says about itself: the information dictionary and XMP,
   where they disagree, and the viewer preferences
   ([`metadata.h`](include/ghoti.io/pdf/metadata.h)). Setting a field writes

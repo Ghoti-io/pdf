@@ -301,6 +301,8 @@ result. So take all the pages wanted from one document in one call.
 | Layers | Those the pages use | Kept apart, or joined |
 | Structure tree | Elements with content on a taken page | Role and class names and IDs: renamed, kept, or refused |
 | Attachments | With all the pages | Renamed, left behind, or refused |
+| Scripts of the document | With all the pages, or with form fields | Renamed, left behind, or refused |
+| Article threads | The beads on taken pages, as a ring of their own | None to share |
 
 With all the pages, every outline item and layer comes, and the form even when
 no field does. Renaming adds `_2`, `_3` and so on. A refused collision is found
@@ -315,14 +317,26 @@ Some choices that the format leaves open:
   from the marked content the elements name.
 - A custom role with no mapping means itself. Where one document uses a name so
   and the other maps it, the incoming one is renamed.
-- Where both forms have a default resource of one name, the destination's
-  stands. The incoming fields keep their appearance streams; only an appearance
-  made again would use it.
+- Where both forms have a default resource of one name for different things,
+  the incoming one is renamed, and the incoming `/DA` strings with it. A font
+  whose program is embedded counts as different from another copy of itself,
+  since stream contents are not compared.
 
-**Not carried:** article threads, XFA, the document information and XMP
-metadata, open actions, document-level scripts, viewer preferences and output
-intents. Locked documents are refused, and pages taken from an encrypted
-document are not encrypted unless the destination is saved that way.
+**What a document says of itself** there is one of, so the destination's stands
+where it has one, and a `GPDF_DIAG_IMPORT_*` diagnostic says what was left
+behind:
+
+- **Information and XMP** come together, to a destination with neither: taken
+  apart, the two records would disagree.
+- **Viewer preferences** come one by one. `/PrintPageRange` names pages by
+  number, so only all of them into an empty document bring it.
+- **The open action** comes if it leads to a page taken. One that is not a
+  jump, and the document's other actions, come only with all the pages.
+- **Output intents** say what color the pages are in, so they come with any.
+- **An XFA form** describes a whole form and cannot be joined with another.
+
+Locked documents are refused, and pages taken from an encrypted document are
+not encrypted unless the destination is saved that way.
 
 `make assemble` merges each sample file with the one before it and splits each
 off at its middle; `make assemble-check` shows the results to qpdf, PDFium and

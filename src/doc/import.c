@@ -68,6 +68,15 @@ GPDF_Result gpdf_import_carried(
   return result;
 }
 
+GPDF_Result gpdf_import_make(
+    gpdf_Import * im, const GPDF_Object * object, GPDF_Ref * out) {
+  GPDF_Result result = gpdf_import_reserve(im, out);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_set(im->dst, *out, object);
+  }
+  return result;
+}
+
 GPDF_Result gpdf_changes_add(gpdf_Changes * changes, const char * key,
     const GPDF_Object * value) {
   if (changes->count >= GPDF_CHANGES) {
@@ -166,6 +175,16 @@ static GPDF_Result convert_entry(gpdf_Import * im,
     const GPDF_Object ** out) {
   bool destination = is_key(key, "Dest");
 
+  if (im->renaming && is_key(key, "DA")) {
+    const GPDF_Object * string = NULL;
+    GPDF_Result result = gpdf_doc_reach(im->src, value, &string);
+    if (result != GPDF_OK) {
+      return result;
+    }
+    if (string->type == GPDF_OBJECT_STRING) {
+      return gpdf_import_appearance(im, im->dst->edits, string, out);
+    }
+  }
   if (is_key(key, "StructParents") || is_key(key, "StructParent")) {
     int64_t old = 0;
     *out = NULL;
@@ -443,8 +462,8 @@ static void exclude_value(gpdf_Import * im, const GPDF_Object * value) {
  */
 static GPDF_Result mark(gpdf_Import * im, const gpdf_Features * f,
     const gpdf_PageEntry * entries, size_t count) {
-  static const char * const HELD[] = {
-      "AcroForm", "StructTreeRoot", "Outlines", "OCProperties", "Names"};
+  static const char * const HELD[] = {"AcroForm", "StructTreeRoot",
+      "Outlines", "OCProperties", "Names", "Threads"};
   const GPDF_Object * catalog = NULL;
   GPDF_Result result = gpdf_doc_catalog(im->src, &catalog);
 
@@ -619,6 +638,7 @@ static bool options_known(const GPDF_ImportOptions * o) {
              o->fields == GPDF_COLLISION_REFUSE) &&
       (unsigned)o->destinations < GPDF_COLLISION_MODE_COUNT &&
       (unsigned)o->attachments < GPDF_COLLISION_MODE_COUNT &&
+      (unsigned)o->scripts < GPDF_COLLISION_MODE_COUNT &&
       (unsigned)o->structure < GPDF_COLLISION_MODE_COUNT;
 }
 
@@ -682,6 +702,7 @@ GPDF_Result gpdf_doc_import_pages(GPDF_Doc * destination, size_t at,
   memset(&had, 0, sizeof had);
   im.dst = destination;
   im.src = source;
+  im.empty = !have;
   if (options) {
     im.options = *options;
   }

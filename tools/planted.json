@@ -2124,5 +2124,122 @@
   "tests": [
    "testCrypt"
   ]
+ },
+ {
+  "id": "carry-metadata-overwrites",
+  "file": "doc/carry_document.c",
+  "find": "if (!nothing(had) || !nothing(ours)) {",
+  "replace": "if (false) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-viewer-page-range",
+  "file": "doc/carry_document.c",
+  "find": "&& !(im->whole && im->empty)) {",
+  "replace": "&& !im->whole) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-open-action-left-page",
+  "file": "doc/carry_document.c",
+  "find": "return slot < im->src->slot_count && (im->flags[slot] & GPDF_AT_TAKEN);",
+  "replace": "return slot < im->src->slot_count;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-actions-of-part",
+  "file": "doc/carry_document.c",
+  "find": "if (nothing(ours) && im->whole) {",
+  "replace": "if (nothing(ours)) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-output-intents-replaced",
+  "file": "doc/carry_document.c",
+  "find": "if (!nothing(ours)) {\n    left(im, GPDF_DIAG_IMPORT_OUTPUT_INTENT);",
+  "replace": "if (false) {\n    left(im, GPDF_DIAG_IMPORT_OUTPUT_INTENT);",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-thread-ring",
+  "file": "doc/carry_document.c",
+  "find": "refs[(i + 1) % count], &values[3]);",
+  "replace": "refs[i], &values[3]);",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-thread-loss-silent",
+  "file": "doc/carry_document.c",
+  "find": "result == GPDF_OK && (lost || !found)",
+  "replace": "result == GPDF_OK && !found",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-encrypted-silent",
+  "file": "doc/carry_document.c",
+  "find": "if (gpdf_doc_is_encrypted(im->src)) {",
+  "replace": "if (false) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-page-beads-unlisted",
+  "file": "doc/carry_document.c",
+  "find": "if (!im->bead_count) {",
+  "replace": "if (true) {",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-font-not-renamed",
+  "file": "doc/carry.c",
+  "find": "if (result == GPDF_OK && !same) {\n        result = fresh(",
+  "replace": "if (false) {\n        result = fresh(",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-appearance-unrewritten",
+  "file": "doc/carry.c",
+  "find": "const gpdf_Name * renamed = find(&im->resources[category], name);",
+  "replace": "const gpdf_Name * renamed = NULL;",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-scripts-kept-anyway",
+  "file": "doc/carry.c",
+  "find": "result = settle(im, &im->scripts, &ours, im->options.scripts, false);",
+  "replace": "result = settle(im, &im->scripts, &ours, GPDF_COLLISION_RENAME, false);",
+  "tests": [
+   "testAssemble"
+  ]
+ },
+ {
+  "id": "carry-xfa-joined",
+  "file": "doc/carry.c",
+  "find": "if (im->whole && TYPE(ours) != GPDF_OBJECT_DICTIONARY) {",
+  "replace": "if (im->whole) {",
+  "tests": [
+   "testAssemble"
+  ]
  }
 ]

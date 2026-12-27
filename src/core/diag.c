@@ -221,6 +221,20 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "A string or stream did not decrypt cleanly";
   case GPDF_DIAG_PERMISSIONS:
     return "The stated permissions have been altered";
+  case GPDF_DIAG_IMPORT_METADATA:
+    return "An import's document information and XMP were left behind";
+  case GPDF_DIAG_IMPORT_VIEWER:
+    return "A viewer preference of an import was left behind";
+  case GPDF_DIAG_IMPORT_ACTION:
+    return "An action or script of an import was left behind";
+  case GPDF_DIAG_IMPORT_OUTPUT_INTENT:
+    return "An import's output intents were left behind";
+  case GPDF_DIAG_IMPORT_XFA:
+    return "An XFA form was left behind or removed by an import";
+  case GPDF_DIAG_IMPORT_THREAD:
+    return "An article thread lost beads in an import";
+  case GPDF_DIAG_IMPORT_DECRYPTED:
+    return "Pages of an encrypted file were imported in clear";
   case GPDF_DIAG_SAVE_ENCRYPTION:
     return "An incremental save cannot change the encryption";
   case GPDF_DIAG_SAVE_WEAK:

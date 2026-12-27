@@ -31,6 +31,8 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -40,7 +42,8 @@ using std::string;
 namespace {
 
 /** A file of the objects given by number, with its table. */
-string file(const std::map<int, string> & objects) {
+string file(const std::map<int, string> & objects,
+    const string & trailer = "") {
   const int size = objects.rbegin()->first + 1;
   string out = "%PDF-1.7\n";
   std::map<int, size_t> offsets;
@@ -59,7 +62,8 @@ string file(const std::map<int, string> & objects) {
     out += line;
   }
   out += "trailer\n<</Size " + std::to_string(size) +
-      " /Root 1 0 R>>\nstartxref\n" + std::to_string(at) + "\n%%EOF\n";
+      " /Root 1 0 R" + trailer +
+      ">>\nstartxref\n" + std::to_string(at) + "\n%%EOF\n";
   return out;
 }
 
@@ -138,6 +142,43 @@ std::map<int, string> rich() {
           "/Obj 14 0 R>>]>>"},
       {55, "<</Nums [0 [52 0 R] 1 [53 0 R] 2 53 0 R]>>"},
   };
+}
+
+/** Adds to a dictionary written as text. */
+void add(std::map<int, string> & objects, int n, const string & entries) {
+  string & at = objects[n];
+  at.insert(at.rfind(">>"), " " + entries);
+}
+
+/** rich() with everything that belongs to the document as a whole. */
+string documented(const string & font = "/Helvetica",
+    const string & extra = "") {
+  std::map<int, string> o = rich();
+  add(o, 1,
+      "/Metadata 60 0 R /ViewerPreferences <</HideToolbar true "
+      "/PrintPageRange [0 1]>> /OpenAction 61 0 R "
+      "/AA <</WC <</S /JavaScript /JS (w)>>>> /OutputIntents [62 0 R] "
+      "/Threads [70 0 R]");
+  o[1].replace(o[1].find("/Names <<"), 9, "/Names <</JavaScript 63 0 R ");
+  o[16] = "<</Type /Font /Subtype /Type1 /BaseFont " + font + ">>";
+  add(o, 3, "/B [71 0 R]");
+  add(o, 4, "/B [72 0 R]");
+  add(o, 11, "/DA (/Helv 9 Tf 1 0 0 rg)");
+  o[60] = "<</Type /Metadata /Subtype /XML /Length 6>>\nstream\n<x:x/>\n"
+          "endstream";
+  o[61] = "<</S /GoTo /D [4 0 R /Fit]>>";
+  o[62] = "<</Type /OutputIntent /S /GTS_PDFA1 "
+          "/OutputConditionIdentifier (sRGB)>>";
+  o[63] = "<</Names [(init) 64 0 R]>>";
+  o[64] = "<</S /JavaScript /JS (var a;)>>";
+  o[65] = "<</Title (Source)>>";
+  o[70] = "<</F 71 0 R /I <</Title (t)>>>>";
+  o[71] = "<</T 70 0 R /N 72 0 R /V 72 0 R /P 3 0 R /R [0 0 1 1]>>";
+  o[72] = "<</T 70 0 R /N 71 0 R /V 71 0 R /P 4 0 R /R [0 0 2 2]>>";
+  if (!extra.empty()) {
+    add(o, 10, extra);
+  }
+  return file(o, " /Info 65 0 R");
 }
 
 struct Loaded {
@@ -795,8 +836,8 @@ struct With {
 };
 
 TEST(AllocationFailure, MergingAndSplitting) {
-  const string bytes = file(rich());
-  const string other = file(otherwise());
+  const string bytes = documented();
+  const string other = documented("/Courier");
   each_failure([&](Failing & failing, size_t fail) {
     With first;
     With second;
@@ -836,6 +877,171 @@ TEST(AllocationFailure, RemovingAndMoving) {
 }
 
 } // namespace
+
+const GPDF_DiagnosticCode LEFT[] = {GPDF_DIAG_IMPORT_METADATA,
+    GPDF_DIAG_IMPORT_VIEWER, GPDF_DIAG_IMPORT_ACTION,
+    GPDF_DIAG_IMPORT_OUTPUT_INTENT, GPDF_DIAG_IMPORT_XFA,
+    GPDF_DIAG_IMPORT_THREAD, GPDF_DIAG_IMPORT_DECRYPTED};
+
+TEST(Document, AllOfItComesWithAllThePages) {
+  Loaded source(documented());
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, source.doc), GPDF_OK);
+  for (GPDF_DiagnosticCode code : LEFT) {
+    EXPECT_FALSE(reported(made.doc, code)) << code;
+  }
+  EXPECT_EQ(show(made.doc, "Info/Title"), "(Source)");
+  EXPECT_NE(show(made.doc, "Root/Metadata"), "none");
+  EXPECT_EQ(show(made.doc, "Root/ViewerPreferences/HideToolbar"), "true");
+  EXPECT_EQ(show(made.doc, "Root/ViewerPreferences/PrintPageRange"),
+      "[0 1]");
+  EXPECT_EQ(page_named(made.doc, "Root/OpenAction/D/0"), 1u);
+  EXPECT_EQ(show(made.doc, "Root/AA/WC/JS"), "(w)");
+  EXPECT_EQ(show(made.doc, "Root/OutputIntents/0/OutputConditionIdentifier"),
+      "(sRGB)");
+  EXPECT_EQ(tree(made.doc, "Root/Names/JavaScript"), "init");
+  EXPECT_EQ(items(made.doc, "Root/Threads"), 1u);
+  EXPECT_EQ(show(made.doc, "Root/Threads/0/I/Title"), "(t)");
+  EXPECT_EQ(page_named(made.doc, "Root/Threads/0/F/P"), 0u);
+  EXPECT_EQ(page_named(made.doc, "Root/Threads/0/F/N/P"), 1u);
+  EXPECT_EQ(show(made.doc, "Root/Threads/0/F/N/N/R"), "[0 0 1 1]");
+  EXPECT_EQ(show(made.doc, "Root/Threads/0/F/V/R"), "[0 0 2 2]");
+  EXPECT_EQ(show(made.doc, "Root/Pages/Kids/0/B/0/R"), "[0 0 1 1]");
+  EXPECT_EQ(show(made.doc, "Root/Pages/Kids/1/B/0/R"), "[0 0 2 2]");
+  sound(made.doc);
+}
+
+TEST(Document, APageAloneTakesWhatIsAboutIt) {
+  Loaded source(documented());
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, source.doc, {0}), GPDF_OK);
+  EXPECT_EQ(show(made.doc, "Info/Title"), "(Source)");
+  /* The open action leads to the page left, and the other actions are of the
+   * whole document. */
+  EXPECT_EQ(show(made.doc, "Root/OpenAction"), "none");
+  EXPECT_EQ(show(made.doc, "Root/AA"), "none");
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_ACTION));
+  EXPECT_EQ(show(made.doc, "Root/ViewerPreferences/PrintPageRange"), "none");
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_VIEWER));
+  /* The page has a field, so the scripts that may compute it come. */
+  EXPECT_EQ(tree(made.doc, "Root/Names/JavaScript"), "init");
+  /* The thread keeps the bead on this page, which is its own neighbor. */
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_THREAD));
+  EXPECT_EQ(show(made.doc, "Root/Threads/0/F/N/R"), "[0 0 1 1]");
+  EXPECT_EQ(items(made.doc, "Root/Pages/Kids/0/B"), 1u);
+  sound(made.doc);
+}
+
+TEST(Document, TheDestinationsStandsWhereThereIsOne) {
+  Loaded first(documented());
+  Loaded second(documented());
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, first.doc), GPDF_OK);
+  ASSERT_EQ(import(made.doc, 2, second.doc), GPDF_OK);
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_METADATA));
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_OUTPUT_INTENT));
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_ACTION));
+  /* Preferences that agree are no loss; a page range names other pages. */
+  EXPECT_FALSE(reported(made.doc, GPDF_DIAG_IMPORT_XFA));
+  EXPECT_EQ(page_named(made.doc, "Root/OpenAction/D/0"), 1u);
+  EXPECT_EQ(tree(made.doc, "Root/Names/JavaScript"), "init init_2");
+  EXPECT_EQ(items(made.doc, "Root/Threads"), 2u);
+  EXPECT_EQ(page_named(made.doc, "Root/Threads/1/F/P"), 2u);
+  EXPECT_EQ(items(made.doc, "Root/OutputIntents"), 1u);
+  sound(made.doc);
+}
+
+TEST(Document, APageRangeDoesNotComeAfterOtherPages) {
+  Loaded plain(file(rich()));
+  Loaded source(documented());
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, plain.doc), GPDF_OK);
+  ASSERT_EQ(import(made.doc, 2, source.doc), GPDF_OK);
+  EXPECT_EQ(show(made.doc, "Root/ViewerPreferences/HideToolbar"), "true");
+  EXPECT_EQ(show(made.doc, "Root/ViewerPreferences/PrintPageRange"), "none");
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_VIEWER));
+}
+
+TEST(Document, AnOpenActionByPageNumberComesWithItsPage) {
+  std::map<int, string> objects = rich();
+  add(objects, 1, "/OpenAction [1 /Fit]");
+  Loaded source(file(objects));
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, source.doc), GPDF_OK);
+  EXPECT_EQ(page_named(made.doc, "Root/OpenAction/0"), 1u);
+  Made part;
+  ASSERT_EQ(import(part.doc, 0, source.doc, {0}), GPDF_OK);
+  EXPECT_EQ(show(part.doc, "Root/OpenAction"), "none");
+  EXPECT_TRUE(reported(part.doc, GPDF_DIAG_IMPORT_ACTION));
+}
+
+TEST(Document, ScriptsAreKeptOrRefusedAsAsked) {
+  Loaded first(documented());
+  Loaded second(documented());
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, first.doc), GPDF_OK);
+  GPDF_ImportOptions options = {};
+  options.scripts = GPDF_COLLISION_REFUSE;
+  EXPECT_EQ(
+      import(made.doc, 2, second.doc, {}, &options), GPDF_ERR_INVALID);
+  EXPECT_EQ(pages(made.doc), 2u);
+  options.scripts = GPDF_COLLISION_KEEP;
+  ASSERT_EQ(import(made.doc, 2, second.doc, {}, &options), GPDF_OK);
+  EXPECT_EQ(tree(made.doc, "Root/Names/JavaScript"), "init");
+}
+
+TEST(Document, AFontTwoFormsNameForDifferentThingsIsRenamed) {
+  Loaded first(documented("/Helvetica"));
+  Loaded second(documented("/Courier"));
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, first.doc), GPDF_OK);
+  ASSERT_EQ(import(made.doc, 2, second.doc), GPDF_OK);
+  EXPECT_EQ(show(made.doc, "Root/AcroForm/DR/Font/Helv/BaseFont"),
+      "/Helvetica");
+  EXPECT_EQ(show(made.doc, "Root/AcroForm/DR/Font/Helv_2/BaseFont"),
+      "/Courier");
+  EXPECT_EQ(show(made.doc, "Root/AcroForm/Fields/0/DA"),
+      "(/Helv 9 Tf 1 0 0 rg)");
+  EXPECT_EQ(show(made.doc, "Root/AcroForm/Fields/2/DA"),
+      "(/Helv_2 9 Tf 1 0 0 rg)");
+  /* The second field had none of its own: the form's, renamed. */
+  EXPECT_EQ(show(made.doc, "Root/AcroForm/Fields/3/DA"),
+      "(/Helv_2 0 Tf 0 g)");
+  sound(made.doc);
+
+  /* One that is the same in both stands for both. */
+  Made same;
+  ASSERT_EQ(import(same.doc, 0, first.doc), GPDF_OK);
+  Loaded again(documented("/Helvetica"));
+  ASSERT_EQ(import(same.doc, 2, again.doc), GPDF_OK);
+  EXPECT_EQ(show(same.doc, "Root/AcroForm/DR/Font/Helv_2"), "none");
+}
+
+TEST(Document, AnXfaFormComesOnlyAsTheOnlyForm) {
+  Loaded source(documented("/Helvetica", "/XFA (form)"));
+  Made alone;
+  ASSERT_EQ(import(alone.doc, 0, source.doc), GPDF_OK);
+  EXPECT_EQ(show(alone.doc, "Root/AcroForm/XFA"), "(form)");
+  EXPECT_FALSE(reported(alone.doc, GPDF_DIAG_IMPORT_XFA));
+
+  Loaded first(documented());
+  Made joined;
+  ASSERT_EQ(import(joined.doc, 0, first.doc), GPDF_OK);
+  ASSERT_EQ(import(joined.doc, 2, source.doc), GPDF_OK);
+  EXPECT_EQ(show(joined.doc, "Root/AcroForm/XFA"), "none");
+  EXPECT_TRUE(reported(joined.doc, GPDF_DIAG_IMPORT_XFA));
+}
+
+TEST(Document, PagesOfAnEncryptedFileSayTheyAreNowInClear) {
+  std::ifstream in("tests/data/crypt/r6-empty-user.pdf", std::ios::binary);
+  std::ostringstream bytes;
+  bytes << in.rdbuf();
+  Loaded source(bytes.str());
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, source.doc), GPDF_OK);
+  EXPECT_TRUE(reported(made.doc, GPDF_DIAG_IMPORT_DECRYPTED));
+  EXPECT_FALSE(gpdf_doc_is_encrypted(made.doc));
+}
 
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);

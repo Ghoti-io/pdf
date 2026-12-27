@@ -145,6 +145,13 @@ typedef enum {
   GPDF_DIAG_SECURITY_HANDLER,    ///< Encrypted in a way that is not understood.
   GPDF_DIAG_DECRYPT,             ///< A string or stream did not decrypt cleanly.
   GPDF_DIAG_PERMISSIONS,         ///< `/Perms` does not agree with `/P`.
+  GPDF_DIAG_IMPORT_METADATA,     ///< Info and XMP of an import left behind.
+  GPDF_DIAG_IMPORT_VIEWER,       ///< A viewer preference of one left behind.
+  GPDF_DIAG_IMPORT_ACTION,       ///< An action or script of one left behind.
+  GPDF_DIAG_IMPORT_OUTPUT_INTENT, ///< Its output intents left behind.
+  GPDF_DIAG_IMPORT_XFA,          ///< An XFA form left behind or removed.
+  GPDF_DIAG_IMPORT_THREAD,       ///< An article thread lost beads, or all.
+  GPDF_DIAG_IMPORT_DECRYPTED,    ///< Pages of an encrypted file, now in clear.
   GPDF_DIAG_SAVE_ENCRYPTION,     ///< Appending cannot change the encryption.
   GPDF_DIAG_SAVE_WEAK,           ///< Weak encryption is written only on request.
 

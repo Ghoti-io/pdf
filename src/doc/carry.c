@@ -32,6 +32,7 @@
  */
 
 #include "../object/internal.h"
+#include "../object/lex.h"
 #include "import.h"
 
 #include <ghoti.io/pdf/edit.h>
@@ -533,6 +534,181 @@ static GPDF_Result form_default(gpdf_Import * im, const GPDF_Object * ours,
       im->scratch, a, im->dst->limits.max_nesting, out);
 }
 
+/* ---- Names of the default resources ------------------------------------- */
+
+static const char * const RESOURCES[GPDF_APPEARANCE_RESOURCES] = {
+    "Font", "ExtGState", "ColorSpace", "Pattern"};
+
+/*
+ * Where both forms have a resource of one name and they differ, the source's
+ * is given another, which its /DA strings are then written with.
+ */
+static GPDF_Result plan_resources(
+    gpdf_Import * im, const GPDF_Object * ours, const GPDF_Object * theirs) {
+  const GPDF_Object * a = NULL;
+  const GPDF_Object * b = NULL;
+  GPDF_Result result = gpdf_doc_entry_of(im->src, theirs, "DR", &a);
+
+  if (result == GPDF_OK) {
+    result = gpdf_doc_entry_of(im->dst, ours, "DR", &b);
+  }
+  for (int c = 0; result == GPDF_OK && c < GPDF_APPEARANCE_RESOURCES; c++) {
+    const GPDF_Object * x = NULL;
+    const GPDF_Object * y = NULL;
+    gpdf_Names have = {0};
+    gpdf_Names coming = {0};
+    gpdf_Names given = {0};
+    result = gpdf_doc_entry_of(im->src, a, RESOURCES[c], &x);
+    if (result == GPDF_OK) {
+      result = gpdf_doc_entry_of(im->dst, b, RESOURCES[c], &y);
+    }
+    if (result == GPDF_OK && TYPE(x) == GPDF_OBJECT_DICTIONARY &&
+        TYPE(y) == GPDF_OBJECT_DICTIONARY) {
+      result = dictionary_names(im, x, &coming);
+      if (result == GPDF_OK) {
+        result = dictionary_names(im, y, &have);
+      }
+    }
+    for (size_t i = 0; result == GPDF_OK && i < coming.count; i++) {
+      const char * key = terminated(im, coming.items[i].name);
+      const GPDF_Object * other;
+      const GPDF_Object * to = NULL;
+      bool same = false;
+      if (!key) {
+        result = GPDF_ERR_OOM;
+        break;
+      }
+      other = gpdf_dictionary_find(y, key);
+      if (!other) {
+        continue;
+      }
+      result = gpdf_import_equal(im, coming.items[i].value, other, &same);
+      if (result == GPDF_OK && !same) {
+        result = fresh(im, &coming, &have, &given, coming.items[i].name,
+            false, &to);
+        if (result == GPDF_OK) {
+          result = add_name(
+              im, &im->resources[c], coming.items[i].name, NULL);
+        }
+        if (result == GPDF_OK) {
+          im->resources[c].items[im->resources[c].count - 1].to = to;
+          im->renaming = true;
+        }
+      }
+    }
+    sort_names(&im->resources[c]);
+    names_free(im, &have);
+    names_free(im, &coming);
+    im->dst->allocator->free_fn(im->dst->allocator->ctx, given.items);
+  }
+  return result;
+}
+
+/* A byte of a name as it is written, `#xx` where it has to be. */
+static size_t write_name_byte(uint8_t * out, uint8_t c) {
+  static const char HEX[] = "0123456789ABCDEF";
+  if (c > 32 && c < 127 && c != '#' && gpdf_is_regular(c)) {
+    out[0] = c;
+    return 1;
+  }
+  out[0] = '#';
+  out[1] = (uint8_t)HEX[c >> 4];
+  out[2] = (uint8_t)HEX[c & 15];
+  return 3;
+}
+
+/* The category an operator takes a resource's name from, or -1. */
+static int category_of(const gpdf_Token * token) {
+  static const struct {
+    const char * word;
+    int category;
+  } OPERATORS[] = {{"Tf", 0}, {"gs", 1}, {"cs", 2}, {"CS", 2}, {"scn", 3},
+      {"SCN", 3}};
+  for (size_t i = 0; i < sizeof OPERATORS / sizeof OPERATORS[0]; i++) {
+    if (gpdf_token_is(token, OPERATORS[i].word)) {
+      return OPERATORS[i].category;
+    }
+  }
+  return -1;
+}
+
+GPDF_Result gpdf_import_appearance(gpdf_Import * im, GPDF_Arena * arena,
+    const GPDF_Object * value, const GPDF_Object ** out) {
+  const GPDF_Allocator * a = im->dst->allocator;
+  const uint8_t * bytes = value->as.text.bytes;
+  size_t length = value->as.text.length;
+  gpdf_Lexer lexer;
+  gpdf_Token token;
+  /* The last name since an operator: where it is, and what it says. */
+  const GPDF_Object * name = NULL;
+  size_t start = 0;
+  size_t end = 0;
+  uint8_t * made = NULL;
+  size_t size = 0;
+  size_t capacity = 0;
+  size_t copied = 0;
+  GPDF_Result result = GPDF_OK;
+
+  gpdf_lexer_init(&lexer, bytes, length, a, &im->src->limits);
+  while (result == GPDF_OK) {
+    int category;
+    /* What does not lex is left as it is, from there on. */
+    result = gpdf_lex(&lexer, &token);
+    if (result == GPDF_ERR_CORRUPT || result == GPDF_ERR_LIMIT) {
+      result = GPDF_OK;
+      break;
+    }
+    if (result != GPDF_OK || token.type == GPDF_TOKEN_END) {
+      break;
+    }
+    if (token.type == GPDF_TOKEN_NAME) {
+      start = token.offset;
+      end = lexer.position;
+      result = gpdf_object_new_name(
+          im->scratch, token.bytes, token.length, &name);
+      continue;
+    }
+    if (token.type != GPDF_TOKEN_KEYWORD) {
+      continue;
+    }
+    category = category_of(&token);
+    if (category >= 0 && name) {
+      const gpdf_Name * renamed = find(&im->resources[category], name);
+      if (renamed) {
+        size_t n = renamed->to->as.text.length;
+        size_t need = size + (start - copied) + 1 + 3 * n + (length - end);
+        if (need > capacity) {
+          uint8_t * more = a->realloc_fn(a->ctx, made, need * 2);
+          if (!more) {
+            result = GPDF_ERR_OOM;
+            break;
+          }
+          made = more;
+          capacity = need * 2;
+        }
+        memcpy(made + size, bytes + copied, start - copied);
+        size += start - copied;
+        made[size++] = '/';
+        for (size_t i = 0; i < n; i++) {
+          size += write_name_byte(made + size, renamed->to->as.text.bytes[i]);
+        }
+        copied = end;
+      }
+    }
+    name = NULL;
+  }
+  gpdf_lexer_clear(&lexer);
+  if (result == GPDF_OK && !made) {
+    result = gpdf_object_new_string(arena, bytes, length, out);
+  } else if (result == GPDF_OK) {
+    memcpy(made + size, bytes + copied, length - copied);
+    result = gpdf_object_new_string(
+        arena, made, size + (length - copied), out);
+  }
+  a->free_fn(a->ctx, made);
+  return result;
+}
+
 static GPDF_Result plan_form(gpdf_Import * im) {
   const GPDF_Object * theirs = NULL;
   const GPDF_Object * ours = NULL;
@@ -552,12 +728,6 @@ static GPDF_Result plan_form(gpdf_Import * im) {
   }
   if (result == GPDF_OK && gpdf_array_count(fields)) {
     result = field_names(im, ours, &used);
-    if (result == GPDF_OK) {
-      result = form_default(im, ours, theirs, "DA", &appearance);
-    }
-    if (result == GPDF_OK) {
-      result = form_default(im, ours, theirs, "Q", &quadding);
-    }
   }
   for (size_t i = 0; result == GPDF_OK && i < gpdf_array_count(fields); i++) {
     const GPDF_Object * item = gpdf_array_get(fields, i);
@@ -582,6 +752,26 @@ static GPDF_Result plan_form(gpdf_Import * im) {
     }
   }
   sort_names(&coming);
+  /* The names matter only where the form comes. */
+  if (result == GPDF_OK &&
+      (im->root_count ||
+          (im->whole && TYPE(theirs) == GPDF_OBJECT_DICTIONARY))) {
+    result = plan_resources(im, ours, theirs);
+  }
+  if (result == GPDF_OK && im->root_count) {
+    result = form_default(im, ours, theirs, "DA", &appearance);
+    if (result == GPDF_OK && im->renaming) {
+      const GPDF_Object * given_ = NULL;
+      result = gpdf_doc_entry_of(im->src, theirs, "DA", &given_);
+      if (result == GPDF_OK && TYPE(given_) == GPDF_OBJECT_STRING) {
+        result = gpdf_import_appearance(
+            im, im->scratch, given_, &appearance);
+      }
+    }
+    if (result == GPDF_OK) {
+      result = form_default(im, ours, theirs, "Q", &quadding);
+    }
+  }
   /* A field's patch is found by the reference of the root it is for. */
   for (size_t i = 0; result == GPDF_OK && i < im->root_count; i++) {
     gpdf_FieldPatch patch = {im->roots[i], NULL, NULL, NULL};
@@ -671,6 +861,14 @@ static GPDF_Result join_resources(gpdf_Import * im, const GPDF_Object * ours,
         const GPDF_Object * sub = gpdf_dictionary_key(brought, k);
         const GPDF_Object * value = NULL;
         const char * entry = terminated(im, sub);
+        for (int c = 0; entry && c < GPDF_APPEARANCE_RESOURCES; c++) {
+          const gpdf_Name * other = strcmp(name, RESOURCES[c])
+              ? NULL
+              : find(&im->resources[c], sub);
+          if (other) {
+            entry = terminated(im, other->to);
+          }
+        }
         if (!entry) {
           result = GPDF_ERR_OOM;
         } else if (!gpdf_dictionary_find(made, entry)) {
@@ -694,6 +892,7 @@ static GPDF_Result join_resources(gpdf_Import * im, const GPDF_Object * ours,
 static GPDF_Result begin_form(gpdf_Import * im) {
   static const char * const KEYS[] = {
       "Fields", "DR", "CO", "SigFlags", "NeedAppearances", "XFA"};
+  static const char * const RENDERING = "NeedsRendering";
   const GPDF_Object * values[6] = {0};
   const GPDF_Object * theirs = NULL;
   const GPDF_Object * ours = NULL;
@@ -787,7 +986,42 @@ static GPDF_Result begin_form(gpdf_Import * im) {
           (gpdf_object_boolean(brought, &needed) == GPDF_OK && needed))) {
     result = gpdf_object_new_boolean(im->dst->edits, true, &values[4]);
   }
-  /* An XFA form of the destination would hide the fields brought. */
+  /*
+   * An XFA form describes a whole form and cannot be joined: it comes only
+   * with all of a document that brings the only form, and one the destination
+   * has goes, since it would hide the fields brought.
+   */
+  if (result == GPDF_OK) {
+    result = gpdf_doc_entry_of(im->src, theirs, "XFA", &brought);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_entry_of(im->dst, ours, "XFA", &had);
+  }
+  if (result == GPDF_OK && TYPE(had) != GPDF_OBJECT_NULL) {
+    gpdf_diagnostics_add(im->dst->diagnostics, GPDF_DIAG_IMPORT_XFA, 0);
+  }
+  if (result == GPDF_OK && TYPE(brought) != GPDF_OBJECT_NULL) {
+    if (im->whole && TYPE(ours) != GPDF_OBJECT_DICTIONARY) {
+      const GPDF_Object * catalog = NULL;
+      const GPDF_Object * rendering = NULL;
+      result = gpdf_import_value(im, brought, &values[5]);
+      if (result == GPDF_OK) {
+        result = gpdf_doc_catalog(im->src, &catalog);
+      }
+      if (result == GPDF_OK) {
+        result =
+            gpdf_doc_entry_of(im->src, catalog, RENDERING, &rendering);
+      }
+      if (result == GPDF_OK && TYPE(rendering) == GPDF_OBJECT_BOOLEAN) {
+        result = gpdf_import_value(im, rendering, &rendering);
+        if (result == GPDF_OK) {
+          result = gpdf_changes_add(&im->catalog, RENDERING, rendering);
+        }
+      }
+    } else {
+      gpdf_diagnostics_add(im->dst->diagnostics, GPDF_DIAG_IMPORT_XFA, 0);
+    }
+  }
   if (result == GPDF_OK) {
     result = with(im, ours, KEYS, values, 6, &made);
   }
@@ -1181,6 +1415,43 @@ static GPDF_Result begin_attachments(gpdf_Import * im) {
       result = gpdf_changes_add(&im->catalog, "AF", had);
     }
     list_free(im, &list);
+  }
+  return result;
+}
+
+/* ---- Scripts ----------------------------------------------------------- */
+
+/* The document's scripts come with all of it, and with the fields they may
+ * compute. */
+static GPDF_Result plan_scripts(gpdf_Import * im) {
+  gpdf_Names ours = {0};
+  GPDF_Result result = tree_names(im, im->src, "JavaScript", &im->scripts);
+
+  if (result == GPDF_OK && !im->whole && !im->root_count) {
+    if (im->scripts.count) {
+      gpdf_diagnostics_add(im->dst->diagnostics, GPDF_DIAG_IMPORT_ACTION, 0);
+    }
+    for (size_t i = 0; i < im->scripts.count; i++) {
+      im->scripts.items[i].add = false;
+    }
+    return result;
+  }
+  if (result == GPDF_OK) {
+    result = tree_names(im, im->dst, "JavaScript", &ours);
+  }
+  if (result == GPDF_OK) {
+    result = settle(im, &im->scripts, &ours, im->options.scripts, false);
+  }
+  names_free(im, &ours);
+  return result;
+}
+
+static GPDF_Result begin_scripts(gpdf_Import * im) {
+  const GPDF_Object * tree = NULL;
+  GPDF_Result result = join_tree(im, "JavaScript", &im->scripts, &tree);
+
+  if (result == GPDF_OK && tree) {
+    result = gpdf_changes_add(&im->names, "JavaScript", tree);
   }
   return result;
 }
@@ -1981,6 +2252,11 @@ static GPDF_Result equal(gpdf_Import * im, const GPDF_Object * a,
   default:
     return GPDF_OK;
   }
+}
+
+GPDF_Result gpdf_import_equal(gpdf_Import * im, const GPDF_Object * a,
+    const GPDF_Object * b, bool * out) {
+  return equal(im, a, b, im->dst->limits.max_nesting, out);
 }
 
 /* The types of a destination's elements. */
@@ -2917,18 +3193,20 @@ static GPDF_Result run(gpdf_Import * im, const Step * steps, size_t count) {
 
 GPDF_Result gpdf_carry_plan(gpdf_Import * im) {
   static const Step STEPS[] = {plan_form, plan_destinations,
-      plan_attachments, plan_layers, plan_tags};
+      plan_attachments, plan_scripts, plan_layers, plan_tags};
   return run(im, STEPS, sizeof STEPS / sizeof STEPS[0]);
 }
 
 GPDF_Result gpdf_carry_begin(gpdf_Import * im) {
   static const Step STEPS[] = {begin_tags, begin_form, begin_destinations,
-      begin_attachments, begin_outlines, begin_layers};
+      begin_attachments, begin_scripts, begin_outlines, begin_layers,
+      gpdf_carry_document_begin};
   return run(im, STEPS, sizeof STEPS / sizeof STEPS[0]);
 }
 
 GPDF_Result gpdf_carry_finish(gpdf_Import * im) {
-  static const Step STEPS[] = {finish_form, finish_layers, finish_tags};
+  static const Step STEPS[] = {finish_form, finish_layers, finish_tags,
+      gpdf_carry_document_finish};
   return run(im, STEPS, sizeof STEPS / sizeof STEPS[0]);
 }
 
@@ -2946,4 +3224,9 @@ void gpdf_carry_free(gpdf_Import * im) {
   names_free(im, &im->roles);
   names_free(im, &im->classes);
   names_free(im, &im->identifiers);
+  names_free(im, &im->scripts);
+  for (int c = 0; c < GPDF_APPEARANCE_RESOURCES; c++) {
+    names_free(im, &im->resources[c]);
+  }
+  allocator->free_fn(allocator->ctx, im->beads);
 }

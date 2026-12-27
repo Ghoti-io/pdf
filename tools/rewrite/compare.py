@@ -133,6 +133,45 @@ def part_of(found, first, count):
     return out
 
 
+def document(parts, after):
+    """The keys of what belongs to a document as a whole that differ.
+
+    The first part's stands, and the second's fills what the first has not.
+    """
+    keys = []
+    found = [f for f, _, _, _ in parts]
+    for key in ('title', 'xmp'):
+        first = next((f[key] for f in found if f.get(key)), None)
+        # A first part may have information that says nothing here.
+        allowed = {first} if found[0].get(key) else {
+            first, None, ''}
+        if key in after and after[key] not in allowed:
+            keys.append(key)
+    if 'viewer' in after:
+        wanted = {}
+        for f in reversed(found):
+            wanted.update(f.get('viewer', {}))
+        wanted.pop('PrintPageRange', None)
+        got = dict(after['viewer'])
+        got.pop('PrintPageRange', None)
+        if got != wanted:
+            keys.append('viewer')
+    offset = 0
+    for f, first, count, pages in parts:
+        at = f.get('open')
+        if at is not None and first <= at < first + count:
+            if after.get('open') != at - first + offset:
+                keys.append('open')
+            break
+        offset += count
+    whole = all(count == pages for _, _, count, pages in parts)
+    if whole and 'scripts' in after:
+        if len(after['scripts']) != sum(len(f.get('scripts', []))
+                                        for f in found):
+            keys.append('scripts')
+    return keys
+
+
 def differences(parts, after):
     """The keys in which a reader differs from what the parts make."""
     keys = []
@@ -167,7 +206,7 @@ def differences(parts, after):
     named = sum(len(f['named']) for f, _, count, pages in parts)
     if whole and len(got['named']) != named:
         keys.append('named')
-    return keys
+    return keys + document(parts, after)
 
 
 def assembled(directory, expected_file):
