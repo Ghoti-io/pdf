@@ -28,8 +28,11 @@
 #include "doc.h"
 #include "shared.h"
 
+#include "../crypt/secure.h"
 #include "../object/internal.h"
 #include "../object/lex.h"
+
+#include <ghoti.io/security/secret.h>
 
 #include <string.h>
 
@@ -241,7 +244,54 @@ static GPDF_Result at_offset(GPDF_Doc * doc, uint32_t number,
         doc, GPDF_ERR_CORRUPT, GPDF_DIAG_OBJECT_MISPLACED, where);
   }
   *out = parsed.object;
-  return GPDF_OK;
+  if (doc->security) {
+    bool sound = true;
+    result = gpdf_security_open(doc->security, doc->cache, parsed.ref,
+        parsed.object, doc->limits.max_nesting, out, &sound);
+    if (result == GPDF_OK && !sound) {
+      if (doc->strict) {
+        return gpdf_doc_refuse(
+            doc, GPDF_ERR_CORRUPT, GPDF_DIAG_DECRYPT, where);
+      }
+      gpdf_diagnostics_add(doc->diagnostics, GPDF_DIAG_DECRYPT, where);
+    }
+  }
+  return result;
+}
+
+GPDF_Result gpdf_doc_check_open(GPDF_Doc * doc) {
+  bool unknown;
+  if (!doc->encrypted ||
+      (doc->security && !gpdf_security_locked(doc->security))) {
+    return GPDF_OK;
+  }
+  unknown = !doc->security || doc->security->usable != GPDF_OK;
+  return gpdf_doc_refuse(doc,
+      unknown ? GPDF_ERR_UNSUPPORTED : GPDF_ERR_MISMATCH,
+      GPDF_DIAG_ENCRYPTED, 0);
+}
+
+GPDF_Result gpdf_doc_check_attachments(GPDF_Doc * doc) {
+  if (!doc->security || doc->security->unlocked ||
+      doc->security->attachments == GPDF_CRYPT_NONE) {
+    return GPDF_OK;
+  }
+  return gpdf_doc_refuse(doc, GPDF_ERR_MISMATCH, GPDF_DIAG_ENCRYPTED, 0);
+}
+
+GPDF_Result gpdf_doc_secure(
+    GPDF_Doc * doc, const GPDF_Object * value, const GPDF_Object * id) {
+  GPDF_Result result;
+  if (doc->security) {
+    return GPDF_OK;
+  }
+  result = gpdf_security_read(doc, value, id);
+  if (result != GPDF_OK || doc->security->usable != GPDF_OK) {
+    return result;
+  }
+  result = gpdf_security_try(doc, doc->password, doc->password_length);
+  /* A wrong password leaves the document locked, which is not a failure. */
+  return result == GPDF_ERR_MISMATCH ? GPDF_OK : result;
 }
 
 void gpdf_doc_free_stream(GPDF_Doc * doc, gpdf_ObjectStream * stream) {
@@ -384,11 +434,10 @@ static GPDF_Result compressed(GPDF_Doc * doc, uint32_t number,
   GPDF_Result result;
   size_t at;
 
-  if (doc->encrypted) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  result = gpdf_doc_check_open(doc);
+  if (result == GPDF_OK) {
+    result = object_stream(doc, holder, &stream);
   }
-  result = object_stream(doc, holder, &stream);
   if (result != GPDF_OK) {
     return result;
   }
@@ -591,6 +640,13 @@ GPDF_Result gpdf_doc_dictionary_get(GPDF_Doc * doc,
   return gpdf_doc_get(doc, value ? value : doc->null, out);
 }
 
+static bool is_name(const GPDF_Object * object, const char * name) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  return gpdf_object_name(object, &bytes, &length) == GPDF_OK &&
+      length == strlen(name) && !memcmp(bytes, name, length);
+}
+
 static GPDF_Result decode(GPDF_Doc * doc, const GPDF_Object * stream,
     GPDF_ObjectResolver resolve, GPDF_Decoded * out) {
   GPDF_DecodeOptions options;
@@ -602,10 +658,14 @@ static GPDF_Result decode(GPDF_Doc * doc, const GPDF_Object * stream,
   if (!doc || !stream || !out || stream->type != GPDF_OBJECT_STREAM) {
     return GPDF_ERR_INVALID;
   }
-  if (doc->encrypted) {
+  result = gpdf_doc_check_open(doc);
+  if (result == GPDF_OK &&
+      is_name(gpdf_dictionary_find(stream, "Type"), "EmbeddedFile")) {
+    result = gpdf_doc_check_attachments(doc);
+  }
+  if (result != GPDF_OK) {
     out->failure.code = GPDF_DIAG_ENCRYPTED;
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+    return result;
   }
   memset(&options, 0, sizeof options);
   options.allocator = doc->allocator;
@@ -667,6 +727,7 @@ void gpdf_doc_free(GPDF_Doc * doc) {
   }
   forget(doc);
   gpdf_doc_features_free(doc);
+  gpdf_security_free(doc->allocator, doc->security);
   gpdf_arena_destroy(doc->edits);
   gpdf_source_destroy(doc->own_source);
   doc->allocator->free_fn(doc->allocator->ctx, doc->own_bytes);
@@ -710,13 +771,6 @@ static GPDF_Result header(GPDF_Doc * doc) {
   return GPDF_OK;
 }
 
-static bool is_name(const GPDF_Object * object, const char * name) {
-  const uint8_t * bytes = NULL;
-  size_t length = 0;
-  return gpdf_object_name(object, &bytes, &length) == GPDF_OK &&
-      length == strlen(name) && !memcmp(bytes, name, length);
-}
-
 static GPDF_Result catalog(GPDF_Doc * doc) {
   const GPDF_Object * encrypt =
       gpdf_dictionary_find(doc->trailer, "Encrypt");
@@ -725,6 +779,13 @@ static GPDF_Result catalog(GPDF_Doc * doc) {
   GPDF_Result result;
 
   doc->encrypted = encrypt && encrypt->type != GPDF_OBJECT_NULL;
+  if (doc->encrypted) {
+    result = gpdf_doc_secure(
+        doc, encrypt, gpdf_dictionary_find(doc->trailer, "ID"));
+    if (result != GPDF_OK) {
+      return result;
+    }
+  }
   /* The catalog written in the trailer itself, where a reference belongs. */
   if (root && root->type == GPDF_OBJECT_DICTIONARY && !doc->strict) {
     doc->repaired = true;
@@ -735,7 +796,8 @@ static GPDF_Result catalog(GPDF_Doc * doc) {
   }
   result = gpdf_doc_resolve(doc, root->as.ref, &object);
   /* A catalog in an encrypted object stream cannot be looked at. */
-  if (result == GPDF_ERR_UNSUPPORTED && doc->encrypted) {
+  if ((result == GPDF_ERR_MISMATCH || result == GPDF_ERR_UNSUPPORTED) &&
+      doc->encrypted && gpdf_security_locked(doc->security)) {
     return GPDF_OK;
   }
   if (result == GPDF_OK && object->type != GPDF_OBJECT_DICTIONARY) {
@@ -747,6 +809,24 @@ static GPDF_Result catalog(GPDF_Doc * doc) {
       !gpdf_dictionary_find(object, "Pages") &&
       !is_name(gpdf_dictionary_find(object, "Type"), "Catalog")) {
     return gpdf_doc_refuse(doc, GPDF_ERR_CORRUPT, GPDF_DIAG_NO_CATALOG, 0);
+  }
+  return result;
+}
+
+/* The catalog of the chain read, or else of a scan of the file. */
+static GPDF_Result settle(GPDF_Doc * doc, GPDF_Result result) {
+  if (result == GPDF_OK) {
+    result = catalog(doc);
+  }
+  /* A chain that cannot be read, or that leads to no catalog. */
+  if (result == GPDF_ERR_CORRUPT && !doc->strict) {
+    result = gpdf_doc_trim(doc);
+    if (result == GPDF_OK) {
+      result = gpdf_doc_rebuild(doc);
+    }
+    if (result == GPDF_OK) {
+      result = catalog(doc);
+    }
   }
   return result;
 }
@@ -772,6 +852,10 @@ GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
   }
   doc->allocator = allocator;
   doc->source = source;
+  if (options && !options->password && options->password_length) {
+    allocator->free_fn(allocator->ctx, doc);
+    return GPDF_ERR_INVALID;
+  }
   doc->strict = options && options->strict;
   if (options && options->limits) {
     doc->limits = *options->limits;
@@ -801,20 +885,13 @@ GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
     }
   }
   if (result == GPDF_OK) {
-    result = gpdf_doc_read_xref(doc);
-    if (result == GPDF_OK) {
-      result = catalog(doc);
+    if (options) {
+      doc->password = options->password;
+      doc->password_length = options->password_length;
     }
-    /* A chain that cannot be read, or that leads to no catalog. */
-    if (result == GPDF_ERR_CORRUPT && !doc->strict) {
-      result = gpdf_doc_trim(doc);
-      if (result == GPDF_OK) {
-        result = gpdf_doc_rebuild(doc);
-      }
-      if (result == GPDF_OK) {
-        result = catalog(doc);
-      }
-    }
+    result = settle(doc, gpdf_doc_read_xref(doc));
+    doc->password = NULL;
+    doc->password_length = 0;
   }
   if (headerless) {
     if (result == GPDF_OK) {
@@ -860,6 +937,69 @@ bool gpdf_doc_is_repaired(const GPDF_Doc * doc) {
 
 bool gpdf_doc_is_encrypted(const GPDF_Doc * doc) {
   return doc && doc->encrypted;
+}
+
+bool gpdf_doc_is_locked(const GPDF_Doc * doc) {
+  return doc && doc->encrypted &&
+      (!doc->security || gpdf_security_locked(doc->security));
+}
+
+GPDF_Result gpdf_doc_encryption(
+    const GPDF_Doc * doc, GPDF_Encryption * out) {
+  const gpdf_Security * s;
+  if (!doc || !out || !doc->encrypted) {
+    return GPDF_ERR_INVALID;
+  }
+  s = doc->security;
+  if (!s || s->usable != GPDF_OK) {
+    return GPDF_ERR_UNSUPPORTED;
+  }
+  memset(out, 0, sizeof *out);
+  out->version = s->secrets.version;
+  out->revision = s->secrets.revision;
+  out->key_bits = (unsigned)s->secrets.key_length * 8;
+  out->streams = s->streams;
+  out->strings = s->strings;
+  out->attachments = s->attachments;
+  out->permissions = s->secrets.p & GPDF_PERMIT_ALL;
+  out->encrypt_metadata = s->secrets.encrypt_metadata;
+  out->unlocked = s->unlocked;
+  out->owner = s->owner;
+  out->weak = s->secrets.revision < 6;
+  return GPDF_OK;
+}
+
+GPDF_Result gpdf_doc_authenticate(
+    GPDF_Doc * doc, const char * password, size_t length) {
+  GPDF_Result result;
+
+  if (!doc || !doc->encrypted || (!password && length) || doc->changed ||
+      doc->depth) {
+    return GPDF_ERR_INVALID;
+  }
+  if (!doc->security) {
+    return GPDF_ERR_UNSUPPORTED;
+  }
+  result = gpdf_security_try(doc, password, length);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  /* What was read before may be ciphertext, or have been found wanting. */
+  result = gpdf_doc_trim(doc);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  gpdf_doc_features_free(doc);
+  doc->features = NULL;
+  /* A scan made without the key could not see into the object streams. */
+  doc->allocator->free_fn(doc->allocator->ctx, doc->found);
+  doc->found = NULL;
+  doc->found_count = 0;
+  doc->scanned = false;
+  if (doc->rebuilt) {
+    result = gpdf_doc_rebuild(doc);
+  }
+  return settle(doc, result);
 }
 
 uint32_t gpdf_doc_object_limit(const GPDF_Doc * doc) {

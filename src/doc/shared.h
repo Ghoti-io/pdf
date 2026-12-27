@@ -202,4 +202,9 @@ GPDF_Result gpdf_doc_edit_catalog(GPDF_Doc * doc, GPDF_Arena * arena,
     const char * const * keys, const GPDF_Object * const * values,
     size_t count);
 
+/* UTF-8 in PDFDocEncoding, `out` having room for `length` bytes; false for a
+ * character it does not have. */
+bool gpdf_text_to_pdfdoc(const uint8_t * bytes, size_t length, uint8_t * out,
+    size_t * out_length);
+
 #endif // GHOTI_IO_GPDF_SRC_DOC_SHARED_H

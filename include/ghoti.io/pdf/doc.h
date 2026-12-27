@@ -37,10 +37,8 @@
  * through gpdf_doc_diagnostics() and gpdf_doc_is_repaired().  A repair is a
  * guess: what it yields need not be what the writer of the file meant.
  *
- * Encrypted files load, and their cross-reference sections and the objects
- * outside object streams can be read, but nothing is decrypted: their strings
- * and stream data are as stored.  An object inside an object stream, and
- * gpdf_doc_stream_decode(), are ::GPDF_ERR_UNSUPPORTED for them.
+ * An encrypted file is opened with the password given, or the empty one, and
+ * then reads like any other; see crypt.h for one that neither opens.
  *
  * A document is used from one thread at a time.
  */
@@ -50,6 +48,7 @@
 
 #include <ghoti.io/pdf/allocator.h>
 #include <ghoti.io/pdf/core.h>
+#include <ghoti.io/pdf/crypt.h>
 #include <ghoti.io/pdf/diag.h>
 #include <ghoti.io/pdf/filter.h>
 #include <ghoti.io/pdf/limits.h>
@@ -75,6 +74,10 @@ typedef struct GPDF_LoadOptions {
   GPDF_Diagnostic * failure;
   /** Refuse a damaged file instead of repairing it. */
   bool strict;
+  /** The password of an encrypted file, in UTF-8; NULL for the empty one.  A
+   * wrong one does not fail the load: the document is locked (crypt.h). */
+  const char * password;
+  size_t password_length; ///< Its length in bytes.
 } GPDF_LoadOptions;
 
 /** What the cross-reference sections say of an object number. */

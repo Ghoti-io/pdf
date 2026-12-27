@@ -47,6 +47,19 @@ typedef struct Variant {
   const char * suffix; /* Of the file kept, or NULL to keep none. */
 } Variant;
 
+/* A file that was encrypted stays so, with initialization vectors that are the
+ * same at every save: two saves can then be held to be one. */
+static GPDF_Result fixed_bytes(void * context, void * out, size_t n) {
+  (void)context;
+  memset(out, 0x5A, n);
+  return GPDF_OK;
+}
+
+static void repeatable(GPDF_SaveOptions * options) {
+  options->keep_weak_encryption = true;
+  options->random = fixed_bytes;
+}
+
 static const Variant VARIANTS[] = {
     {"table", GPDF_STRUCTURE_TABLE, false, ".table.pdf"},
     {"streams", GPDF_STRUCTURE_STREAMS, false, NULL},
@@ -143,6 +156,7 @@ static void one(const char * path, const char * directory, unsigned number,
     options.mode = GPDF_SAVE_REWRITE;
     options.structure = variant->structure;
     options.compress_streams = variant->compress;
+    repeatable(&options);
     result = gpdf_doc_save_to_memory(a.doc, &options, &out, &length);
     if (result != GPDF_OK) {
       if (!v) {
@@ -251,6 +265,7 @@ static void append(const char * path, const char * directory, unsigned number,
     return;
   }
   options.mode = GPDF_SAVE_APPEND;
+  repeatable(&options);
   result = gpdf_change(a.doc);
   if (result == GPDF_OK) {
     result = gpdf_doc_save_to_memory(a.doc, &options, &out, &length);

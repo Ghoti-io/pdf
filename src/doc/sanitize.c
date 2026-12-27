@@ -579,8 +579,11 @@ static GPDF_Result collect(GPDF_Doc * doc) {
   Walk w = {.doc = doc};
   GPDF_Result result;
 
-  if (doc->encrypted) {
-    return GPDF_ERR_UNSUPPORTED;
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   result = gpdf_doc_features(doc, &f);
   if (result != GPDF_OK || f->have_actions) {
@@ -706,8 +709,11 @@ GPDF_Result gpdf_doc_sanitize(GPDF_Doc * doc, uint32_t classes) {
   if (!doc || !classes || classes > GPDF_SANITIZE_ALL) {
     return GPDF_ERR_INVALID;
   }
-  if (doc->encrypted) {
-    return GPDF_ERR_UNSUPPORTED;
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   /* Before anything: what is half taken out must not be appended either. */
   doc->sanitized = true;

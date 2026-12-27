@@ -38,8 +38,8 @@
  * (::GPDF_DIAG_SAVE_OBJECT_LOST); in a document loaded `strict` it fails the
  * save.
  *
- * The same document and options give the same bytes.  Nothing is taken from a
- * clock.  Of `/ID`, the first string is the file's own, and the second is made
+ * The same document and options give the same bytes, but for encryption, whose
+ * randomness is GPDF_SaveOptions `random`'s.  Nothing is taken from a clock.  Of `/ID`, the first string is the file's own, and the second is made
  * from what is written unless GPDF_SaveOptions gives one.
  *
  * Saving does not keep what it read: as after gpdf_doc_trim(), every object the
@@ -50,6 +50,7 @@
 #define GHOTI_IO_GPDF_SAVE_H
 
 #include <ghoti.io/pdf/core.h>
+#include <ghoti.io/pdf/crypt.h>
 #include <ghoti.io/pdf/doc.h>
 #include <ghoti.io/pdf/macros.h>
 
@@ -90,6 +91,16 @@ typedef enum {
   GPDF_STRUCTURE_COUNT ///< Number of values; not itself one.
 } GPDF_Structure;
 
+/** What becomes of the document's encryption. */
+typedef enum {
+  /** An encrypted document stays so, with the same passwords and method, and
+   * another stays plain. */
+  GPDF_ENCRYPTION_KEEP = 0,
+  GPDF_ENCRYPTION_REMOVE, ///< Write it plain.
+  GPDF_ENCRYPTION_SET,    ///< Encrypt it as GPDF_SaveOptions `encrypt` says.
+  GPDF_ENCRYPTION_COUNT   ///< Number of values; not itself one.
+} GPDF_EncryptionMode;
+
 /** How to save.  All zero is the default. */
 typedef struct GPDF_SaveOptions {
   GPDF_SaveMode mode;
@@ -104,6 +115,18 @@ typedef struct GPDF_SaveOptions {
    * make it from the content. */
   const uint8_t * id;
   size_t id_length; ///< Its length.
+  /** Only a rewrite can change the encryption. */
+  GPDF_EncryptionMode encryption;
+  /** The passwords and permissions of ::GPDF_ENCRYPTION_SET. */
+  const GPDF_EncryptOptions * encrypt;
+  /** Write, under ::GPDF_ENCRYPTION_KEEP, with a method that is weak (see
+   * GPDF_Encryption `weak`). */
+  bool keep_weak_encryption;
+  /** Where keys, salts and initialization vectors come from; NULL for the
+   * system's generator.  Encrypted output is the same from one save to the
+   * next only if this is. */
+  GPDF_Random random;
+  void * random_context; ///< Passed to it.
 } GPDF_SaveOptions;
 
 /**
@@ -117,8 +140,10 @@ typedef struct GPDF_SaveOptions {
  * @param options How, or NULL for the default.
  * @param write Takes the bytes.
  * @param context Passed to it.
- * @return ::GPDF_OK; ::GPDF_ERR_UNSUPPORTED for an encrypted document, for a
- *   rewrite of a signed one without `break_signatures` (::GPDF_DIAG_SIGNED),
+ * @return ::GPDF_OK; ::GPDF_ERR_MISMATCH for an encrypted document no password
+ *   has opened (crypt.h); ::GPDF_ERR_UNSUPPORTED for appending with another
+ *   encryption (::GPDF_DIAG_SAVE_ENCRYPTION), for keeping a weak one unasked
+ *   (::GPDF_DIAG_SAVE_WEAK), for a rewrite of a signed one without `break_signatures` (::GPDF_DIAG_SIGNED),
  *   for appending to a repaired one (::GPDF_DIAG_SAVE_REPAIRED), or for an
  *   object in a filter that is not decoded; ::GPDF_ERR_CORRUPT;
  *   ::GPDF_ERR_LIMIT; ::GPDF_ERR_OOM; ::GPDF_ERR_IO; ::GPDF_ERR_INVALID; or

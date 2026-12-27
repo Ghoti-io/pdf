@@ -279,8 +279,11 @@ static GPDF_Result collect(GPDF_Doc * doc) {
   const GPDF_Object * tree = NULL;
   GPDF_Result result;
 
-  if (doc->encrypted) {
-    return GPDF_ERR_UNSUPPORTED;
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   result = gpdf_doc_features(doc, &f);
   if (result != GPDF_OK || f->have_files) {
@@ -364,6 +367,9 @@ GPDF_Result gpdf_doc_attachment_data(
     result = GPDF_ERR_INVALID;
   }
   if (result == GPDF_OK) {
+    result = gpdf_doc_check_attachments(doc);
+  }
+  if (result == GPDF_OK) {
     result = gpdf_doc_resolve(doc, file.stream, &stream);
   }
   return result == GPDF_OK ? gpdf_doc_stream_decode(doc, stream, out)
@@ -378,8 +384,11 @@ GPDF_Result gpdf_doc_is_portfolio(GPDF_Doc * doc, bool * out) {
   if (!doc || !out) {
     return GPDF_ERR_INVALID;
   }
-  if (doc->encrypted) {
-    return GPDF_ERR_UNSUPPORTED;
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   result = gpdf_doc_catalog(doc, &catalog);
   if (result == GPDF_OK) {
@@ -609,8 +618,11 @@ GPDF_Result gpdf_doc_attach(GPDF_Doc * doc, const GPDF_AttachmentFile * file) {
       (!file->data && file->length)) {
     return GPDF_ERR_INVALID;
   }
-  if (doc->encrypted) {
-    return GPDF_ERR_UNSUPPORTED;
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   if (file->length > doc->limits.max_stream_bytes) {
     return gpdf_doc_refuse(doc, GPDF_ERR_LIMIT, GPDF_DIAG_LIMIT_STREAM, 0);

@@ -497,9 +497,10 @@
  {
   "id": "doc-encrypted-stream-decoded",
   "file": "doc/doc.c",
-  "find": "  if (doc->encrypted) {\n    out->failure.code = GPDF_DIAG_ENCRYPTED;",
-  "replace": "  if (!doc) {\n    out->failure.code = GPDF_DIAG_ENCRYPTED;",
+  "find": "  result = gpdf_doc_check_open(doc);\n  if (result == GPDF_OK &&",
+  "replace": "  result = GPDF_OK;\n  if (result == GPDF_OK &&",
   "tests": [
+   "testCrypt",
    "testDoc"
   ]
  },
@@ -587,8 +588,8 @@
  {
   "id": "repair-strict-ignored",
   "file": "doc/doc.c",
-  "find": "if (result == GPDF_ERR_CORRUPT && !doc->strict) {\n      result = gpdf_doc_trim(doc);",
-  "replace": "if (result == GPDF_ERR_CORRUPT) {\n      result = gpdf_doc_trim(doc);",
+  "find": "if (result == GPDF_ERR_CORRUPT && !doc->strict) {\n    result = gpdf_doc_trim(doc);",
+  "replace": "if (result == GPDF_ERR_CORRUPT) {\n    result = gpdf_doc_trim(doc);",
   "tests": [
    "testDoc"
   ]
@@ -857,7 +858,7 @@
  {
   "id": "outline-encrypted",
   "file": "doc/outline.c",
-  "find": "  *out = f;\n  if (doc->encrypted) {\n    return gpdf_doc_refuse(\n        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);\n  }\n  if (f->have_outline)",
+  "find": "  *out = f;\n  {\n    GPDF_Result open = gpdf_doc_check_open(doc);\n    if (open != GPDF_OK) {\n      return open;\n    }\n  }\n  if (f->have_outline)",
   "replace": "  *out = f;\n  if (f->have_outline)",
   "tests": [
    "testPages"
@@ -1028,9 +1029,10 @@
  {
   "id": "save-encrypted-allowed",
   "file": "doc/save.c",
-  "find": "  if (doc->encrypted) {\n    return gpdf_doc_refuse(",
-  "replace": "  if (false) {\n    return gpdf_doc_refuse(",
+  "find": "  result = gpdf_doc_check_open(doc);\n  if (result != GPDF_OK) {\n    return result;\n  }\n  /* Attachments alone",
+  "replace": "  /* Attachments alone",
   "tests": [
+   "testCrypt",
    "testSave"
   ]
  },
@@ -1100,8 +1102,8 @@
  {
   "id": "save-first-id-replaced",
   "file": "doc/save.c",
-  "find": "  if (!id->first) {\n    id->first = id->second;",
-  "replace": "  if (true) {\n    id->first = id->second;",
+  "find": "  } else if (!id->first) {\n    id->first = id->second;",
+  "replace": "  } else if (true) {\n    id->first = id->second;",
   "tests": [
    "testSave"
   ]
@@ -1244,8 +1246,8 @@
  {
   "id": "edit-encrypted-allowed",
   "file": "doc/edit.c",
-  "find": "  if (doc->encrypted) {",
-  "replace": "  if (false) {",
+  "find": "    GPDF_Result open = gpdf_doc_check_open(doc);\n    if (open != GPDF_OK) {",
+  "replace": "    GPDF_Result open = GPDF_OK;\n    if (open != GPDF_OK) {",
   "tests": [
    "testEdit"
   ]
@@ -1415,8 +1417,8 @@
  {
   "id": "append-signed-rewritten",
   "file": "doc/save.c",
-  "find": "    if (s->options.mode == GPDF_SAVE_AUTO && !s->doc->sanitized) {",
-  "replace": "    if (false) {",
+  "find": "    if (s->options.mode == GPDF_SAVE_AUTO && !s->doc->sanitized &&",
+  "replace": "    if (false && !s->doc->sanitized &&",
   "tests": [
    "testEdit"
   ]
@@ -1763,175 +1765,364 @@
    "testSave"
   ]
  },
-    {
-      "id": "metadata-compare-as-text",
-      "file": "doc/metadata.c",
-      "find": "      same = read && gpdf_date_same(&x, &y);",
-      "replace": "      same = false;",
-      "tests": [
-        "testMetadata"
-      ]
-    },
-    {
-      "id": "metadata-hour-read-as-minutes",
-      "file": "doc/metadata.c",
-      "find": "      same = read && gpdf_date_same(&x, &y);",
-      "replace": "      same = gpdf_date_from_xmp(a, strlen(a), &x) && gpdf_date_same(&x, &y);",
-      "tests": [
-        "testMetadata"
-      ]
-    },
-    {
-      "id": "attach-listed-twice",
-      "file": "doc/attach.c",
-      "find": "      (source != GPDF_ATTACHMENT_NAMED &&\n          listed(f, info->stream, file.spec))) {",
-      "replace": "      false) {",
-      "tests": [
-        "testAttach"
-      ]
-    },
-    {
-      "id": "attach-tree-unsorted",
-      "file": "doc/attach.c",
-      "find": "    qsort(pairs->items, pairs->count, sizeof *pairs->items, compare_pairs);\n",
-      "replace": "",
-      "tests": [
-        "testAttach"
-      ]
-    },
-    {
-      "id": "attach-name-taken-twice",
-      "file": "doc/attach.c",
-      "find": "        result = GPDF_ERR_INVALID;\n      }\n      doc->allocator->free_fn(doc->allocator->ctx, text);",
-      "replace": "      }\n      doc->allocator->free_fn(doc->allocator->ctx, text);",
-      "tests": [
-        "testAttach"
-      ]
-    },
-    {
-      "id": "detach-shared-bytes-deleted",
-      "file": "doc/attach.c",
-      "find": "  if (result == GPDF_OK && !gone.shared && gone.stream.number) {",
-      "replace": "  if (result == GPDF_OK && gone.stream.number) {",
-      "tests": [
-        "testAttach"
-      ]
-    },
-    {
-      "id": "detach-bytes-kept",
-      "file": "doc/attach.c",
-      "find": "    result = gpdf_doc_delete(doc, gone.stream);\n",
-      "replace": "",
-      "tests": [
-        "testAttach"
-      ]
-    },
-    {
-      "id": "sanitize-append-allowed",
-      "file": "doc/sanitize.c",
-      "find": "  doc->sanitized = true;\n",
-      "replace": "",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "sanitize-next-not-followed",
-      "file": "doc/sanitize.c",
-      "find": "        as = AS_ACTIONS;\n",
-      "replace": "",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "sanitize-streams-skipped",
-      "file": "doc/sanitize.c",
-      "find": "  return TYPE(object) == GPDF_OBJECT_STREAM ? gpdf_stream_dictionary(object)\n                                            : object;",
-      "replace": "  return object;",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "sanitize-events-kept",
-      "file": "doc/sanitize.c",
-      "find": "    if (top->as == AS_EVENTS) {",
-      "replace": "    if (top->as == AS_EVENTS && !w->classes) {",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "sanitize-info-kept",
-      "file": "doc/sanitize.c",
-      "find": "    result = gpdf_doc_set_info(doc, NULL);\n",
-      "replace": "",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "sanitize-annotations-kept",
-      "file": "doc/sanitize.c",
-      "find": "      drop = result == GPDF_OK &&\n",
-      "replace": "      drop = false && result == GPDF_OK &&\n",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "sanitize-unknown-action-kept",
-      "file": "doc/sanitize.c",
-      "find": "  case GPDF_ACTION_INTERNAL:\n    return false;",
-      "replace": "  case GPDF_ACTION_UNKNOWN:\n  case GPDF_ACTION_INTERNAL:\n    return false;",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "sanitize-direct-containers-skipped",
-      "file": "doc/sanitize.c",
-      "find": "  return is_container(value) ? push(w, value, as) : GPDF_OK;",
-      "replace": "  return GPDF_OK;",
-      "tests": [
-        "testSanitize"
-      ]
-    },
-    {
-      "id": "metadata-date-offset-sign",
-      "file": "doc/date.c",
-      "find": "  out->offset = sign * (hours * 60 + minutes);",
-      "replace": "  out->offset = hours * 60 + minutes;",
-      "tests": [
-        "testMetadata"
-      ]
-    },
-    {
-      "id": "metadata-xmp-old-statement-stays",
-      "file": "doc/metadata.c",
-      "find": "    result = forget(root, f);\n",
-      "replace": "",
-      "tests": [
-        "testMetadata"
-      ]
-    },
-    {
-      "id": "metadata-one-author",
-      "file": "doc/metadata.c",
-      "find": "      memcpy(made + a, \", \", 2);\n      memcpy(made + a + 2, text, b + 1);",
-      "replace": "      memcpy(made + a, \"  \", 2);\n      memcpy(made + a + 2, text, b + 1);",
-      "tests": [
-        "testMetadata"
-      ]
-    },
-    {
-      "id": "detach-inline-page-ignored",
-      "file": "doc/attach.c",
-      "find": "        result = GPDF_ERR_UNSUPPORTED;\n      }\n    }\n  }\n  return result;",
-      "replace": "      }\n    }\n  }\n  return result;",
-      "tests": [
-        "testAttach"
-      ]
-    }
+ {
+  "id": "metadata-compare-as-text",
+  "file": "doc/metadata.c",
+  "find": "      same = read && gpdf_date_same(&x, &y);",
+  "replace": "      same = false;",
+  "tests": [
+   "testMetadata"
   ]
+ },
+ {
+  "id": "metadata-hour-read-as-minutes",
+  "file": "doc/metadata.c",
+  "find": "      same = read && gpdf_date_same(&x, &y);",
+  "replace": "      same = gpdf_date_from_xmp(a, strlen(a), &x) && gpdf_date_same(&x, &y);",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "attach-listed-twice",
+  "file": "doc/attach.c",
+  "find": "      (source != GPDF_ATTACHMENT_NAMED &&\n          listed(f, info->stream, file.spec))) {",
+  "replace": "      false) {",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "attach-tree-unsorted",
+  "file": "doc/attach.c",
+  "find": "    qsort(pairs->items, pairs->count, sizeof *pairs->items, compare_pairs);\n",
+  "replace": "",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "attach-name-taken-twice",
+  "file": "doc/attach.c",
+  "find": "        result = GPDF_ERR_INVALID;\n      }\n      doc->allocator->free_fn(doc->allocator->ctx, text);",
+  "replace": "      }\n      doc->allocator->free_fn(doc->allocator->ctx, text);",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "detach-shared-bytes-deleted",
+  "file": "doc/attach.c",
+  "find": "  if (result == GPDF_OK && !gone.shared && gone.stream.number) {",
+  "replace": "  if (result == GPDF_OK && gone.stream.number) {",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "detach-bytes-kept",
+  "file": "doc/attach.c",
+  "find": "    result = gpdf_doc_delete(doc, gone.stream);\n",
+  "replace": "",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "sanitize-append-allowed",
+  "file": "doc/sanitize.c",
+  "find": "  doc->sanitized = true;\n",
+  "replace": "",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "sanitize-next-not-followed",
+  "file": "doc/sanitize.c",
+  "find": "        as = AS_ACTIONS;\n",
+  "replace": "",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "sanitize-streams-skipped",
+  "file": "doc/sanitize.c",
+  "find": "  return TYPE(object) == GPDF_OBJECT_STREAM ? gpdf_stream_dictionary(object)\n                                            : object;",
+  "replace": "  return object;",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "sanitize-events-kept",
+  "file": "doc/sanitize.c",
+  "find": "    if (top->as == AS_EVENTS) {",
+  "replace": "    if (top->as == AS_EVENTS && !w->classes) {",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "sanitize-info-kept",
+  "file": "doc/sanitize.c",
+  "find": "    result = gpdf_doc_set_info(doc, NULL);\n",
+  "replace": "",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "sanitize-annotations-kept",
+  "file": "doc/sanitize.c",
+  "find": "      drop = result == GPDF_OK &&\n",
+  "replace": "      drop = false && result == GPDF_OK &&\n",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "sanitize-unknown-action-kept",
+  "file": "doc/sanitize.c",
+  "find": "  case GPDF_ACTION_INTERNAL:\n    return false;",
+  "replace": "  case GPDF_ACTION_UNKNOWN:\n  case GPDF_ACTION_INTERNAL:\n    return false;",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "sanitize-direct-containers-skipped",
+  "file": "doc/sanitize.c",
+  "find": "  return is_container(value) ? push(w, value, as) : GPDF_OK;",
+  "replace": "  return GPDF_OK;",
+  "tests": [
+   "testSanitize"
+  ]
+ },
+ {
+  "id": "metadata-date-offset-sign",
+  "file": "doc/date.c",
+  "find": "  out->offset = sign * (hours * 60 + minutes);",
+  "replace": "  out->offset = hours * 60 + minutes;",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "metadata-xmp-old-statement-stays",
+  "file": "doc/metadata.c",
+  "find": "    result = forget(root, f);\n",
+  "replace": "",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "metadata-one-author",
+  "file": "doc/metadata.c",
+  "find": "      memcpy(made + a, \", \", 2);\n      memcpy(made + a + 2, text, b + 1);",
+  "replace": "      memcpy(made + a, \"  \", 2);\n      memcpy(made + a + 2, text, b + 1);",
+  "tests": [
+   "testMetadata"
+  ]
+ },
+ {
+  "id": "detach-inline-page-ignored",
+  "file": "doc/attach.c",
+  "find": "        result = GPDF_ERR_UNSUPPORTED;\n      }\n    }\n  }\n  return result;",
+  "replace": "      }\n    }\n  }\n  return result;",
+  "tests": [
+   "testAttach"
+  ]
+ },
+ {
+  "id": "crypt-key-rounds",
+  "file": "crypt/crypt.c",
+  "find": "s->revision >= 3 && i < 50; i++) {\n    result = gsec_md5(digest, s->key_length, digest);\n  }\n  memcpy(key",
+  "replace": "s->revision >= 3 && i < 49; i++) {\n    result = gsec_md5(digest, s->key_length, digest);\n  }\n  memcpy(key",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-metadata-key",
+  "file": "crypt/crypt.c",
+  "find": "s->revision >= 4 && !s->encrypt_metadata",
+  "replace": "s->revision >= 5 && !s->encrypt_metadata",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-user-unchecked",
+  "file": "crypt/crypt.c",
+  "find": "return gsec_equal(made, s->u, compared) == GSEC_OK ? GPDF_OK",
+  "replace": "return gsec_equal(made, s->u, 0) == GSEC_OK ? GPDF_OK",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-owner-not-tried",
+  "file": "crypt/crypt.c",
+  "find": "for (whose = 1; whose >= 0; whose--) {",
+  "replace": "for (whose = 0; whose >= 0; whose--) {",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-r6-hash-short",
+  "file": "crypt/crypt.c",
+  "find": "(round >= 64 && (unsigned)e[all - 1] <= round - 32)",
+  "replace": "(round >= 64 && (unsigned)e[all - 1] <= round - 31)",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-r6-hash-is-r5",
+  "file": "crypt/crypt.c",
+  "find": "if (result != GSEC_OK || revision < 6) {",
+  "replace": "if (result != GSEC_OK || revision < 7) {",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-object-generation",
+  "file": "crypt/crypt.c",
+  "find": "input[length++] = (uint8_t)generation;",
+  "replace": "input[length++] = 1;",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-padding-kept",
+  "file": "crypt/crypt.c",
+  "find": "*out_length = good ? whole - padding : whole;",
+  "replace": "*out_length = whole;",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-perms-unchecked",
+  "file": "crypt/crypt.c",
+  "find": "return !memcmp(plain + 9, \"adb\", 3) && !memcmp(plain, p, 4) &&",
+  "replace": "return !memcmp(plain + 9, \"adb\", 3) && memcmp(plain, p, 4) &&",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-strings-left",
+  "file": "crypt/secure.c",
+  "find": "return w->security->strings == GPDF_CRYPT_NONE",
+  "replace": "return w->security->strings != GPDF_CRYPT_NONE",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-metadata-always",
+  "file": "crypt/secure.c",
+  "find": "if (name_is(type, \"Metadata\") && !s->secrets.encrypt_metadata) {",
+  "replace": "if (false) {",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-attachment-method",
+  "file": "crypt/secure.c",
+  "find": "return name_is(type, \"EmbeddedFile\") ? s->attachments : s->streams;",
+  "replace": "return s->streams;",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-attachments-open",
+  "file": "doc/doc.c",
+  "find": "return gpdf_doc_refuse(doc, GPDF_ERR_MISMATCH, GPDF_DIAG_ENCRYPTED, 0);\n}\n\nGPDF_Result gpdf_doc_secure(",
+  "replace": "return GPDF_OK;\n}\n\nGPDF_Result gpdf_doc_secure(",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-scan-unsecured",
+  "file": "doc/repair.c",
+  "find": "    result = secure_found(&scan);",
+  "replace": "    result = GPDF_OK;\n    (void)secure_found;",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-weak-kept-unasked",
+  "file": "doc/save.c",
+  "find": "      s->doc->security->secrets.revision < 6 &&",
+  "replace": "      s->doc->security->secrets.revision < 2 &&",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-objstm-plain",
+  "file": "doc/save.c",
+  "find": "    s->hide = s->secure != NULL;\n    s->hidden.number = number;",
+  "replace": "    s->hide = false;\n    s->hidden.number = number;",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-append-plain",
+  "file": "doc/save.c",
+  "find": "    s->hide = s->secure && entry->number != s->doc->security->number;",
+  "replace": "    s->hide = false;",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-append-changes-encryption",
+  "file": "doc/save.c",
+  "find": "if (s->options.encryption != GPDF_ENCRYPTION_KEEP) {\n    return gpdf_doc_refuse(",
+  "replace": "if (false) {\n    return gpdf_doc_refuse(",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-extension-unsaid",
+  "file": "doc/save.c",
+  "find": "    result = declare_extension(s);",
+  "replace": "    result = GPDF_OK;\n    (void)declare_extension;",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-handler-read-twice",
+  "file": "crypt/secure.c",
+  "find": "  if (doc->security) {\n    gpdf_security_free(a, s);",
+  "replace": "  if (false) {\n    gpdf_security_free(a, s);",
+  "tests": [
+   "testCrypt"
+  ]
+ },
+ {
+  "id": "crypt-xref-strings-encrypted",
+  "file": "crypt/secure.c",
+  "find": "          \"XRef\")) {\n    return GPDF_OK;\n  }\n  result = walk(&w, object->as.stream.dictionary",
+  "replace": "          \"XRefs\")) {\n    return GPDF_OK;\n  }\n  result = walk(&w, object->as.stream.dictionary",
+  "tests": [
+   "testCrypt"
+  ]
+ }
+]

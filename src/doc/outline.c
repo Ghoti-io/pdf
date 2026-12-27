@@ -225,9 +225,11 @@ static GPDF_Result named(GPDF_Doc * doc, gpdf_Features ** out) {
     return result;
   }
   *out = f;
-  if (doc->encrypted) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   if (f->have_named) {
     return GPDF_OK;
@@ -301,9 +303,11 @@ GPDF_Result gpdf_doc_destination(
     return GPDF_ERR_INVALID;
   }
   no_destination(out);
-  if (doc->encrypted) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   result = gpdf_doc_get(doc, object, &object);
   if (result != GPDF_OK) {
@@ -560,9 +564,11 @@ static GPDF_Result outline(GPDF_Doc * doc, gpdf_Features ** out) {
     return result;
   }
   *out = f;
-  if (doc->encrypted) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   if (f->have_outline) {
     return GPDF_OK;

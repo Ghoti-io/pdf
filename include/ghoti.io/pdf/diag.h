@@ -92,7 +92,7 @@ typedef enum {
   GPDF_DIAG_OBJECT_STREAM,     ///< An object stream makes no sense.
   GPDF_DIAG_OBJECT_CYCLE,      ///< Reading an object needs the object itself.
   GPDF_DIAG_NO_CATALOG,        ///< `/Root` does not lead to a dictionary.
-  GPDF_DIAG_ENCRYPTED,         ///< It is encrypted, and nothing decrypts it yet.
+  GPDF_DIAG_ENCRYPTED,         ///< It is encrypted, and no password has opened it.
 
   /* Refused. */
   GPDF_DIAG_FILTER_DATA,       ///< Data its filter cannot decode.
@@ -142,6 +142,11 @@ typedef enum {
   GPDF_DIAG_SAVE_SANITIZED,      ///< Sanitized, so nothing can be appended.
   GPDF_DIAG_XFA,                 ///< An XFA form, which is kept and not read.
   GPDF_DIAG_POSTSCRIPT,          ///< A PostScript XObject, which is not run.
+  GPDF_DIAG_SECURITY_HANDLER,    ///< Encrypted in a way that is not understood.
+  GPDF_DIAG_DECRYPT,             ///< A string or stream did not decrypt cleanly.
+  GPDF_DIAG_PERMISSIONS,         ///< `/Perms` does not agree with `/P`.
+  GPDF_DIAG_SAVE_ENCRYPTION,     ///< Appending cannot change the encryption.
+  GPDF_DIAG_SAVE_WEAK,           ///< Weak encryption is written only on request.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

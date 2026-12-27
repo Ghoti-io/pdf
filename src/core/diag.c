@@ -215,6 +215,16 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "The document has no catalog";
   case GPDF_DIAG_ENCRYPTED:
     return "The document is encrypted";
+  case GPDF_DIAG_SECURITY_HANDLER:
+    return "The encryption is of a kind not understood";
+  case GPDF_DIAG_DECRYPT:
+    return "A string or stream did not decrypt cleanly";
+  case GPDF_DIAG_PERMISSIONS:
+    return "The stated permissions have been altered";
+  case GPDF_DIAG_SAVE_ENCRYPTION:
+    return "An incremental save cannot change the encryption";
+  case GPDF_DIAG_SAVE_WEAK:
+    return "Weak encryption is not written unless asked for";
   case GPDF_DIAG_LIMIT_XREF_SECTIONS:
     return "Too many cross-reference sections";
   case GPDF_DIAG_LIMIT_REVISIONS:

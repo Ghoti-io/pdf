@@ -28,7 +28,7 @@
  * copied: what these functions give lasts until gpdf_doc_free(), whatever is
  * trimmed.  Nothing an outline points at is opened or run.
  *
- * All are ::GPDF_ERR_UNSUPPORTED for an encrypted document.
+ * All are ::GPDF_ERR_MISMATCH for a locked document (crypt.h).
  */
 
 #ifndef GHOTI_IO_GPDF_OUTLINE_H

@@ -30,6 +30,7 @@
  * to nowhere, so that they cannot disagree about what is reached.
  */
 
+#include "../crypt/secure.h"
 #include "../filter/encode.h"
 #include "../object/internal.h"
 #include "doc.h"
@@ -94,6 +95,12 @@ typedef struct Save {
   gpdf_Text packed;
   uint32_t packed_count;
   uint32_t stream_count;
+
+  GPDF_Arena * own;       /* The encryption dictionary and catalog made. */
+  gpdf_Security * secure; /* What to encrypt with; or NULL. */
+  uint32_t encrypt;       /* The number of its dictionary, in a rewrite. */
+  bool hide;              /* The object being written is to be encrypted, */
+  GPDF_Ref hidden;        /* under this number and generation. */
 } Save;
 
 /* ---- Reading, with the cache emptied when it fills ---------------------- */
@@ -250,6 +257,31 @@ static bool unfiltered(const Save * s, const GPDF_Object * dictionary) {
       !name_is(type, "Metadata");
 }
 
+/* `*data` encrypted for the object being written, into `*made`. */
+static GPDF_Result encrypt_data(Save * s, GPDF_CryptMethod method,
+    const uint8_t ** data, size_t * length, uint8_t ** made) {
+  size_t room = gpdf_crypt_encrypted_size(method, *length);
+  GPDF_Result result;
+
+  if (method == GPDF_CRYPT_NONE) {
+    return GPDF_OK;
+  }
+  if (room == SIZE_MAX) {
+    return GPDF_ERR_LIMIT;
+  }
+  *made = s->allocator->malloc_fn(s->allocator->ctx, room ? room : 1);
+  if (!*made) {
+    return GPDF_ERR_OOM;
+  }
+  result = gpdf_crypt_encrypt(method, s->secure->key,
+      s->secure->secrets.key_length, s->hidden.number, s->hidden.generation,
+      *data, *length,
+      s->options.random ? s->options.random : gpdf_security_random,
+      s->options.random_context, *made, length);
+  *data = *made;
+  return result;
+}
+
 /*
  * A stream: its dictionary with a `/Length` of its own, then its data.  With
  * `whole` false, only the dictionary, for numbering.
@@ -260,6 +292,7 @@ static GPDF_Result put_stream(
   const uint8_t * data = stream->as.stream.bytes;
   size_t length = stream->as.stream.length;
   uint8_t * compressed = NULL;
+  uint8_t * hidden = NULL;
   GPDF_Result result = GPDF_OK;
 
   if (whole && s->options.compress_streams && unfiltered(s, dictionary) &&
@@ -275,6 +308,11 @@ static GPDF_Result put_stream(
       s->allocator->free_fn(s->allocator->ctx, compressed);
       compressed = NULL;
     }
+  }
+  if (result == GPDF_OK && whole && s->hide) {
+    result = encrypt_data(s,
+        gpdf_security_stream_method(s->secure, dictionary), &data, &length,
+        &hidden);
   }
   if (result == GPDF_OK) {
     result = emit_body(s, "<<", 2);
@@ -311,14 +349,30 @@ static GPDF_Result put_stream(
     }
   }
   s->allocator->free_fn(s->allocator->ctx, compressed);
+  s->allocator->free_fn(s->allocator->ctx, hidden);
   return result;
 }
 
 static GPDF_Result put_object(
     Save * s, const GPDF_Object * object, bool whole) {
+  GPDF_Arena * scratch = NULL;
+  GPDF_Result result = GPDF_OK;
+
   s->body.length = 0;
-  return object->type == GPDF_OBJECT_STREAM ? put_stream(s, object, whole)
-                                            : put_value(s, object);
+  if (whole && s->hide) {
+    result = gpdf_arena_create(s->allocator, &scratch);
+    if (result == GPDF_OK) {
+      result = gpdf_security_close(s->secure, scratch, s->hidden, object,
+          s->doc->limits.max_nesting, s->options.random,
+          s->options.random_context, &object);
+    }
+  }
+  if (result == GPDF_OK) {
+    result = object->type == GPDF_OBJECT_STREAM ? put_stream(s, object, whole)
+                                                : put_value(s, object);
+  }
+  gpdf_arena_destroy(scratch);
+  return result;
 }
 
 /* A signature's value: what a rewrite breaks. */
@@ -430,23 +484,32 @@ static GPDF_Result out_object(Save * s, uint32_t number) {
   return result;
 }
 
-/* Finish the Flate stream whose dictionary `body` has begun. */
+/* Finish the Flate stream whose dictionary `body` has begun, encrypting it if
+ * `s->hide` says so. */
 static GPDF_Result finish_packed(
     Save * s, const uint8_t * data, size_t length) {
   uint8_t * compressed = NULL;
+  uint8_t * hidden = NULL;
+  const uint8_t * stored = NULL;
   size_t size = 0;
   GPDF_Result result = gpdf_encode(s->allocator, GPDF_ENCODE_FLATE, data,
       length, &compressed, &size);
+  stored = compressed;
+  if (result == GPDF_OK && s->hide) {
+    result =
+        encrypt_data(s, s->secure->streams, &stored, &size, &hidden);
+  }
   if (result == GPDF_OK) {
     result = put_format(s, "/Filter /FlateDecode/Length %zu>>\nstream\n", size);
   }
   if (result == GPDF_OK) {
-    result = emit_body(s, compressed, size);
+    result = emit_body(s, stored, size);
   }
   if (result == GPDF_OK) {
     result = emit_body(s, "\nendstream", 10);
   }
   s->allocator->free_fn(s->allocator->ctx, compressed);
+  s->allocator->free_fn(s->allocator->ctx, hidden);
   return result;
 }
 
@@ -473,8 +536,13 @@ static GPDF_Result out_object_stream(Save * s) {
         (unsigned long)s->packed_count, first);
   }
   if (result == GPDF_OK) {
+    /* The stream is encrypted, and not the objects in it (7.5.7). */
+    s->hide = s->secure != NULL;
+    s->hidden.number = number;
+    s->hidden.generation = 0;
     result = out_packed(
         s, number, (const uint8_t *)s->pairs.bytes, s->pairs.length);
+    s->hide = false;
   }
   s->pairs.length = 0;
   s->packed.length = 0;
@@ -510,7 +578,15 @@ static GPDF_Result out_objects(Save * s) {
     const GPDF_Object * object = NULL;
     GPDF_Result result = fetch(s, n, true, &object);
     if (result == GPDF_OK) {
+      /* What goes into an object stream is encrypted with it, and the
+       * encryption dictionary not at all. */
+      s->hide = s->secure && n != s->encrypt &&
+          (!s->streams || object->type == GPDF_OBJECT_STREAM ||
+              object->type == GPDF_OBJECT_REFERENCE);
+      s->hidden.number = (uint32_t)n;
+      s->hidden.generation = 0;
       result = put_object(s, object, true);
+      s->hide = false;
     }
     if (result == GPDF_OK) {
       /* Streams go by themselves (7.5.7), and so, to be safe, does an object
@@ -519,7 +595,7 @@ static GPDF_Result out_objects(Save * s) {
       bool alone = object->type == GPDF_OBJECT_STREAM ||
           (object->type == GPDF_OBJECT_REFERENCE &&
               !(s->body.length == 4 && !memcmp(s->body.bytes, "null", 4)));
-      result = s->streams && !alone
+      result = s->streams && !alone && n != s->encrypt
           ? pack(s, (uint32_t)n)
           : out_object(s, (uint32_t)n);
     }
@@ -599,6 +675,9 @@ static GPDF_Result put_trailer(Save * s, const Id * id, size_t size) {
       (unsigned long)s->root);
   if (result == GPDF_OK && s->info) {
     result = put_format(s, "/Info %lu 0 R", (unsigned long)s->info);
+  }
+  if (result == GPDF_OK && s->encrypt) {
+    result = put_format(s, "/Encrypt %lu 0 R", (unsigned long)s->encrypt);
   }
   return result == GPDF_OK ? put_id(s, id) : result;
 }
@@ -692,7 +771,11 @@ static GPDF_Result out_xref_stream(Save * s, const Id * id) {
 static void choose_id(const Save * s, Id * id) {
   id->second = s->options.id ? s->options.id : id->made;
   id->second_length = s->options.id ? s->options.id_length : 16;
-  if (!id->first) {
+  if (!id->first && s->secure && s->secure->secrets.revision < 5) {
+    /* The key was made with a first string of nothing, which stays. */
+    id->first = (const uint8_t *)"";
+    id->first_length = 0;
+  } else if (!id->first) {
     id->first = id->second;
     id->first_length = id->second_length;
   }
@@ -782,7 +865,11 @@ static GPDF_Result out_changes(Save * s, Entry * entries, size_t * count) {
     }
     entry->used = 1;
     entry->field = s->offset - s->doc->base;
+    s->hide = s->secure && entry->number != s->doc->security->number;
+    s->hidden.number = entry->number;
+    s->hidden.generation = entry->generation;
     result = put_object(s, slot->edit, true);
+    s->hide = false;
     if (result == GPDF_OK) {
       result = out_format(s, "%lu %u obj\n", (unsigned long)entry->number,
           (unsigned)entry->generation);
@@ -1068,6 +1155,113 @@ static GPDF_Result version(Save * s, unsigned * out_version) {
   return result;
 }
 
+/* The handler the output is encrypted with, if it is. */
+static GPDF_Result choose_security(Save * s) {
+  if (s->options.encryption == GPDF_ENCRYPTION_SET) {
+    return gpdf_security_make(s->allocator, s->own, s->options.encrypt,
+        s->options.random, s->options.random_context, &s->secure);
+  }
+  if (s->options.encryption == GPDF_ENCRYPTION_KEEP && s->doc->encrypted) {
+    return gpdf_security_copy(s->allocator, s->own, s->doc->security,
+        s->doc->limits.max_nesting, &s->secure);
+  }
+  return GPDF_OK;
+}
+
+/* Whether keeping the document's encryption needs to be asked for. */
+static GPDF_Result check_weak(Save * s) {
+  if (s->options.encryption == GPDF_ENCRYPTION_KEEP && s->doc->encrypted &&
+      s->doc->security->secrets.revision < 6 &&
+      !s->options.keep_weak_encryption) {
+    return gpdf_doc_refuse(
+        s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SAVE_WEAK, 0);
+  }
+  return GPDF_OK;
+}
+
+static GPDF_Result appending(Save * s, Id * id) {
+  GPDF_Result result = GPDF_OK;
+  if (s->options.encryption != GPDF_ENCRYPTION_KEEP) {
+    return gpdf_doc_refuse(
+        s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SAVE_ENCRYPTION, 0);
+  }
+  if (s->doc->changed) {
+    result = check_weak(s);
+    if (result == GPDF_OK) {
+      result = choose_security(s);
+    }
+  }
+  return result == GPDF_OK ? append(s, id) : result;
+}
+
+/*
+ * Say in the catalog that the file uses revision 6, as a reader of a version
+ * before 2.0 needs to be told: `/Extensions /ADBE` of extension level 8.
+ */
+static GPDF_Result declare_extension(Save * s) {
+  const GPDF_Object * root = NULL;
+  const GPDF_Object * made = NULL;
+  const GPDF_Object * keys[2] = {NULL};
+  const GPDF_Object * values[2] = {NULL};
+  const GPDF_Object * name = NULL;
+  const GPDF_Object ** all = NULL;
+  size_t count;
+  size_t kept = 0;
+  GPDF_Result result = fetch(s, s->root, false, &root);
+
+  if (result != GPDF_OK || root->type != GPDF_OBJECT_DICTIONARY) {
+    return result;
+  }
+  result = gpdf_object_copy(s->own, root, s->doc->limits.max_nesting, &root);
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(s->own, "BaseVersion", 11, &keys[0]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(s->own, "1.7", 3, &values[0]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(s->own, "ExtensionLevel", 14, &keys[1]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_integer(s->own, 8, &values[1]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_dictionary(s->own, keys, values, 2, &made);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(s->own, "ADBE", 4, &name);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_dictionary(s->own, &name, &made, 1, &made);
+  }
+  if (result != GPDF_OK) {
+    return result;
+  }
+  count = root->as.dictionary.count;
+  all = gpdf_arena_alloc(s->own, (count + 1) * 2 * sizeof *all);
+  if (!all) {
+    return GPDF_ERR_OOM;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (name_is(root->as.dictionary.keys[i], "Extensions")) {
+      continue;
+    }
+    all[kept] = root->as.dictionary.keys[i];
+    all[count + 1 + kept] = root->as.dictionary.values[i];
+    kept++;
+  }
+  result = gpdf_object_new_name(s->own, "Extensions", 10, &all[kept]);
+  if (result == GPDF_OK) {
+    all[count + 1 + kept] = made;
+    result = gpdf_object_new_dictionary(
+        s->own, all, all + count + 1, kept + 1, &root);
+  }
+  if (result == GPDF_OK) {
+    s->items[s->root - 1].direct = root;
+  }
+  return result;
+}
+
 static GPDF_Result save(Save * s, Id * id) {
   unsigned stated = 0;
   GPDF_Result result;
@@ -1082,18 +1276,30 @@ static GPDF_Result save(Save * s, Id * id) {
       return gpdf_doc_refuse(
           s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SAVE_SANITIZED, 0);
     }
-    return append(s, id);
+    return appending(s, id);
   }
   result = discover(s);
   if (result == GPDF_OK && s->signed_ && !s->options.break_signatures) {
-    if (s->options.mode == GPDF_SAVE_AUTO && !s->doc->sanitized) {
-      return append(s, id);
+    if (s->options.mode == GPDF_SAVE_AUTO && !s->doc->sanitized &&
+        s->options.encryption == GPDF_ENCRYPTION_KEEP) {
+      return appending(s, id);
     }
     result =
         gpdf_doc_refuse(s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SIGNED, 0);
   }
   if (result == GPDF_OK) {
+    result = check_weak(s);
+  }
+  if (result == GPDF_OK) {
+    result = choose_security(s);
+  }
+  if (result == GPDF_OK) {
     result = version(s, &stated);
+  }
+  if (result == GPDF_OK && s->options.encryption == GPDF_ENCRYPTION_SET &&
+      stated < 20) {
+    stated = stated < 17 ? 17 : stated;
+    result = declare_extension(s);
   }
   if (result == GPDF_OK) {
     result = original_id(s, id);
@@ -1105,6 +1311,13 @@ static GPDF_Result save(Save * s, Id * id) {
       (s->options.structure == GPDF_STRUCTURE_AUTO && stated >= 15);
   if (s->streams && stated < 15) {
     stated = 15;
+  }
+  if (s->secure) {
+    GPDF_Ref none = {0, 0};
+    result = add_item(s, none, s->secure->dictionary, &s->encrypt);
+    if (result != GPDF_OK) {
+      return result;
+    }
   }
   /* Object 0, the objects, their object streams, and the table. */
   s->places = s->allocator->calloc_fn(s->allocator->ctx,
@@ -1145,12 +1358,21 @@ GPDF_Result gpdf_doc_save(GPDF_Doc * doc, const GPDF_SaveOptions * options,
               options->mode >= GPDF_SAVE_MODE_COUNT ||
               options->structure < GPDF_STRUCTURE_AUTO ||
               options->structure >= GPDF_STRUCTURE_COUNT ||
-              (options->id && !options->id_length)))) {
+              (options->id && !options->id_length) ||
+              options->encryption < GPDF_ENCRYPTION_KEEP ||
+              options->encryption >= GPDF_ENCRYPTION_COUNT ||
+              (options->encryption == GPDF_ENCRYPTION_SET &&
+                  !options->encrypt)))) {
     return GPDF_ERR_INVALID;
   }
-  if (doc->encrypted) {
+  result = gpdf_doc_check_open(doc);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  /* Attachments alone may be locked: they cannot be written without the key. */
+  if (doc->encrypted && !doc->security->unlocked) {
     return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+        doc, GPDF_ERR_MISMATCH, GPDF_DIAG_ENCRYPTED, 0);
   }
   memset(&s, 0, sizeof s);
   memset(&id, 0, sizeof id);
@@ -1166,8 +1388,13 @@ GPDF_Result gpdf_doc_save(GPDF_Doc * doc, const GPDF_SaveOptions * options,
 
   result = gpdf_doc_trim(doc);
   if (result == GPDF_OK) {
+    result = gpdf_arena_create(doc->allocator, &s.own);
+  }
+  if (result == GPDF_OK) {
     result = save(&s, &id);
   }
+  gpdf_security_free(s.allocator, s.secure);
+  gpdf_arena_destroy(s.own);
   s.allocator->free_fn(s.allocator->ctx, id.own);
   s.allocator->free_fn(s.allocator->ctx, s.items);
   s.allocator->free_fn(s.allocator->ctx, s.numbers);

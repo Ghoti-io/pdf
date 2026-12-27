@@ -532,9 +532,11 @@ static GPDF_Result page_count(GPDF_Doc * doc, size_t * out) {
   if (!doc) {
     return GPDF_ERR_INVALID;
   }
-  if (doc->encrypted) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   return gpdf_doc_page_count(doc, out);
 }

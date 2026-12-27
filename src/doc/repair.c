@@ -33,6 +33,8 @@
 
 #include "doc.h"
 
+#include "../crypt/secure.h"
+
 #include "../object/internal.h"
 #include "../object/lex.h"
 
@@ -537,6 +539,14 @@ static GPDF_Result members(Scan * scan, const gpdf_Slot * holder,
   if (result != GPDF_OK) {
     goto done;
   }
+  if (doc->security) {
+    bool sound = true;
+    result = gpdf_security_open(doc->security, arena, parsed.ref,
+        parsed.object, doc->limits.max_nesting, &parsed.object, &sound);
+    if (result != GPDF_OK) {
+      goto done;
+    }
+  }
   n = gpdf_dictionary_find(parsed.object, "N");
   first = gpdf_dictionary_find(parsed.object, "First");
   if (!n || n->type != GPDF_OBJECT_INTEGER || n->as.integer < 0 || !first ||
@@ -601,6 +611,8 @@ done:
   return result == GPDF_ERR_OOM || result == GPDF_ERR_LIMIT ? result : GPDF_OK;
 }
 
+static GPDF_Result secure_found(Scan * scan);
+
 GPDF_Result gpdf_doc_scan(GPDF_Doc * doc) {
   Scan scan;
   gpdf_View view;
@@ -643,6 +655,11 @@ GPDF_Result gpdf_doc_scan(GPDF_Doc * doc) {
   }
   if (result == GPDF_OK) {
     keep_latest(&scan);
+  }
+  /* The object streams of an encrypted file need its key, so the trailers
+   * found are asked for it first. */
+  if (result == GPDF_OK && holder_count) {
+    result = secure_found(&scan);
   }
   for (i = 0; result == GPDF_OK && i < holder_count; i++) {
     size_t low = 0;
@@ -728,6 +745,50 @@ static GPDF_Result gather(GPDF_Doc * doc, const GPDF_Object ** values) {
     }
   }
   return GPDF_OK;
+}
+
+/* Read the encryption the trailers name, if any and if not read already. */
+static GPDF_Result secure_found(Scan * scan) {
+  GPDF_Doc * doc = scan->doc;
+  const GPDF_Object * values[KEYS] = {NULL};
+  const GPDF_Object * encrypt;
+  GPDF_Result result;
+  size_t i;
+
+  if (doc->security) {
+    return GPDF_OK;
+  }
+  result = gather(doc, values);
+  encrypt = values[2];
+  if (result != GPDF_OK || !encrypt) {
+    return result;
+  }
+  if (encrypt->type == GPDF_OBJECT_REFERENCE) {
+    /* The slots are not the scan's yet: read it from where it was found. */
+    for (i = 0; i < scan->count; i++) {
+      const gpdf_Slot * slot = &scan->found[i];
+      if (slot->number == encrypt->as.ref.number &&
+          slot->kind == GPDF_ENTRY_OFFSET) {
+        GPDF_Parsed parsed;
+        result = gpdf_doc_parse_at(
+            doc, doc->fixed, slot->where, NULL, true, &parsed);
+        if (result == GPDF_ERR_OOM || result == GPDF_ERR_IO ||
+            result == GPDF_ERR_LIMIT) {
+          return result;
+        }
+        if (result != GPDF_OK) {
+          return GPDF_OK;
+        }
+        result = gpdf_doc_secure(doc, parsed.object, values[3]);
+        if (result == GPDF_OK) {
+          doc->security->number = slot->number;
+        }
+        return result;
+      }
+    }
+    return GPDF_OK;
+  }
+  return gpdf_doc_secure(doc, encrypt, values[3]);
 }
 
 static GPDF_Result build(
@@ -829,6 +890,12 @@ GPDF_Result gpdf_doc_rebuild(GPDF_Doc * doc) {
   }
   /* The catalog decides whether this is encrypted only once it is found. */
   doc->encrypted = values[2] != NULL;
+  if (doc->encrypted) {
+    result = gpdf_doc_secure(doc, values[2], values[3]);
+    if (result != GPDF_OK) {
+      return result;
+    }
+  }
   result = root_of(doc, values[0], &dictionary, &catalog);
   for (i = doc->slot_count; result == GPDF_OK && !catalog && i-- > 0;) {
     GPDF_Ref ref = {doc->slots[i].number,

@@ -52,7 +52,8 @@ is handed over still encoded.
 - **A repaired document says so** and cannot be saved incrementally.
 - **Deterministic output:** the same document and options give the same bytes.
 - **Weakly encrypted files are read and marked.** Nothing new is written with
-  RC4, MD5 key derivation or the withdrawn revision 5.
+  RC4, MD5 key derivation or the withdrawn revision 5 unless the caller asks to
+  keep what a file already has.
 - **Permission bits are reported, not enforced.** They are requests, not
   protection.
 - **A signature report has four separate answers** (integrity, signature,
@@ -195,7 +196,8 @@ objects in object streams and with them the structure tree.
   configuration has off is applied only where `/AS` names it: PDFium and pdf.js
   differ there without `/AS`, so the specification decides.
   `GPDF_LAYER_AS_CONFIGURED` applies neither.
-- **Encrypted documents** give pages but no text, since nothing decrypts it.
+- **A locked document**, one whose password was not given, gives its pages and
+  boxes, which are not encrypted, and no text, which is.
 
 `make pages` and `make pages-check` compare all of this with PDFium and pdf.js
 over the sample files. Of the 3,806 to 3,813 files compared on each point, the
@@ -256,8 +258,8 @@ rewritten.
 - **The same input gives the same bytes**, and rewriting a rewrite changes
   nothing. The second string of `/ID` is a digest of what is written.
 - **A signed document is refused** when a rewrite is asked for, unless the
-  caller says to break it; an encrypted one is refused until decryption exists.
-  Both refusals come before any byte is written.
+  caller says to break it, and a locked one is refused. Both refusals come
+  before any byte is written.
 - **The cache is emptied as it fills**, so a file larger than `max_cache_bytes`
   saves. At most sixteen times, which bounds what one save can be made to
   decode.
@@ -265,7 +267,7 @@ rewritten.
 `make rewrite` rewrites the sample files and holds each rewrite to all of this;
 `make rewrite-check` shows them to qpdf, PDFium and pdf.js. Of 3,841 files,
 3,794 are rewritten, 29 are refused as encrypted and 13 as signed, and 5 do not
-load. All 3,794 keep their object graph. Every one of the 3,146 that qpdf checks
+load. Those counts were taken without passwords, before decryption. All 3,794 keep their object graph. Every one of the 3,146 that qpdf checks
 clean is still clean; of the other 648, 627 are clean after. What qpdf still
 faults in the other 21 is content, which a rewrite keeps as it is: stream data
 that does not decode, strings in a content stream that are not hexadecimal, a
@@ -319,7 +321,8 @@ Some choices that the format leaves open:
 
 **Not carried:** article threads, XFA, the document information and XMP
 metadata, open actions, document-level scripts, viewer preferences and output
-intents. Encrypted documents are refused.
+intents. Locked documents are refused, and pages taken from an encrypted
+document are not encrypted unless the destination is saved that way.
 
 `make assemble` merges each sample file with the one before it and splits each
 off at its middle; `make assemble-check` shows the results to qpdf, PDFium and
@@ -379,6 +382,38 @@ signatures break. After a failure, part may be left: discard the document.
 
 `make meta` writes a sanitized copy of every sample file, and `make meta-check`
 asks pdf.js to find a script, attachment, address or metadata in any of them.
+
+## Encryption
+
+The standard password security handler, revisions 2 to 6 (`crypt.h`). Other
+handlers, public-key ones included, are reported and left locked.
+
+- **An object is decrypted as it is parsed**, object streams before their
+  members are read, so the rest of the library sees plaintext. Saving encrypts a
+  copy on the way out.
+- **A password is tried as the owner's and as the user's**, in the form the
+  revision asks (SASLprep, or PDFDocEncoding) and then as the bytes given, since
+  writers that skipped the preparation exist. A load with no password tries the
+  empty one, which opens a file that restricts and does not hide.
+- **A locked document is not an error.** It loads, says it is locked, and gives
+  what is in clear. `gpdf_doc_authenticate` unlocks it later.
+- **New encryption is revision 6, AES-256, and nothing else.** A file with
+  weaker encryption is not saved with it again unless the caller asks
+  (`keep_weak_encryption`), and one setting upgrades it.
+- **Permissions are reported, not enforced**, and the owner password is not
+  needed to remove encryption from a document the user password opened.
+- **Appending keeps the encryption the file has**; a change of it needs a
+  rewrite.
+- **A signature's `/Contents` is left as it is**, being outside the encryption.
+- **Randomness comes from `security`**, or from a function the caller gives,
+  which makes the output repeat.
+
+Revisions 2 to 4 follow ISO 32000-1 section 7.6, and revision 5 Adobe's
+extension level 3. Revision 6 is specified in ISO 32000-2, which these
+documents were not written from: its hash is implemented from published
+descriptions of the algorithm, and checked by opening files qpdf encrypts and
+by qpdf and MuPDF opening files encrypted here (`make crypt`,
+`make crypt-check`).
 
 ## Filters
 

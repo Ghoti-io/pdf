@@ -125,7 +125,7 @@ GPDF_API GPDF_Result gpdf_doc_create(const GPDF_Allocator * allocator,
  * @param options May be NULL.
  * @return ::GPDF_OK; ::GPDF_ERR_INVALID for an index that is no page, the
  *   same document twice, an unknown option or a refused collision, the last
- *   with ::GPDF_DIAG_COLLISION in the destination; ::GPDF_ERR_UNSUPPORTED for an encrypted document;
+ *   with ::GPDF_DIAG_COLLISION in the destination; ::GPDF_ERR_MISMATCH for a locked document (crypt.h);
  *   ::GPDF_ERR_CORRUPT; ::GPDF_ERR_LIMIT; ::GPDF_ERR_OOM; ::GPDF_ERR_IO.
  */
 GPDF_API GPDF_Result gpdf_doc_import_pages(GPDF_Doc * destination, size_t at,

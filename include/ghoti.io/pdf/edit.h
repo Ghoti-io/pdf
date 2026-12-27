@@ -37,7 +37,7 @@
  * gpdf_doc_trim(), gpdf_doc_save() or gpdf_doc_free(), and the changes
  * themselves until the document is freed.
  *
- * An encrypted document cannot be changed.
+ * A locked document (crypt.h) cannot be changed.
  */
 
 #ifndef GHOTI_IO_GPDF_EDIT_H
@@ -61,7 +61,7 @@ extern "C" {
  *
  * @return ::GPDF_OK; ::GPDF_ERR_INVALID for a reference that names nothing;
  *   an error of gpdf_doc_resolve() when such an object cannot be read;
- *   ::GPDF_ERR_UNSUPPORTED for an encrypted document; ::GPDF_ERR_LIMIT for an
+ *   ::GPDF_ERR_MISMATCH for a locked document; ::GPDF_ERR_LIMIT for an
  *   object nested past `max_nesting`; ::GPDF_ERR_OOM.
  */
 GPDF_API GPDF_Result gpdf_doc_set(GPDF_Doc * doc, GPDF_Ref ref,

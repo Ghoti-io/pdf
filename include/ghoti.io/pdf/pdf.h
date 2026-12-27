@@ -34,6 +34,7 @@
 #include <ghoti.io/pdf/attach.h>
 #include <ghoti.io/pdf/core.h>
 #include <ghoti.io/pdf/diag.h>
+#include <ghoti.io/pdf/crypt.h>
 #include <ghoti.io/pdf/doc.h>
 #include <ghoti.io/pdf/edit.h>
 #include <ghoti.io/pdf/encode.h>

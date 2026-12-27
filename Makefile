@@ -576,6 +576,24 @@ meta-check: ## Compare what `make meta` wrote with pdf.js
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/meta/pdfjs.mjs $(META_DIR) $(META_DIR)/list
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/meta/compare.py $(META_DIR) $(META_DIR)/list --self-test
 
+# Encryption against other readers.  `crypt` writes, where the library is
+# built, every sample file encrypted and every encrypted one decrypted;
+# `crypt-check` shows them to qpdf and MuPDF.
+CRYPT_DIR := build/crypt
+CRYPT_CHECK := $(APP_DIR)/crypt/check$(EXE_EXTENSION)
+
+$(CRYPT_CHECK): tools/crypt/check.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+crypt: $(CRYPT_CHECK) ## Write the pinned corpora encrypted and decrypted, for crypt-check
+	@rm -rf $(CRYPT_DIR) && mkdir -p $(CRYPT_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(CRYPT_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(CRYPT_CHECK) $(CRYPT_DIR) $(CRYPT_DIR)/list tools/crypt/passwords.txt
+
+crypt-check: ## Show what `make crypt` wrote to qpdf and MuPDF
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/crypt/compare.py $(CRYPT_DIR) $(CRYPT_DIR)/list tools/crypt/expected.txt
+
 # Every sample file rewritten, the rewrites held to what a rewrite promises, and
 # then shown to other readers.  `rewrite` runs where the library is built;
 # `rewrite-check` asks qpdf, PDFium and pdf.js, where the container program is.

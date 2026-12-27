@@ -26,7 +26,8 @@
  * all of it is returned as data.
  *
  * Both look at what the trailer's `/Root` leads to, which is what a rewrite
- * keeps.  Both are ::GPDF_ERR_UNSUPPORTED for an encrypted document.
+ * keeps.  Both are ::GPDF_ERR_MISMATCH for a locked document
+ * (crypt.h).
  */
 
 #ifndef GHOTI_IO_GPDF_SANITIZE_H

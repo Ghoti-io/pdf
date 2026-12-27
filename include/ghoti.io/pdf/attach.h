@@ -32,7 +32,8 @@
  *
  * Texts are UTF-8 and dates are in the form of metadata.h.  What these give
  * lasts until the document is changed, saved or trimmed.  All are
- * ::GPDF_ERR_UNSUPPORTED for an encrypted document.
+ * ::GPDF_ERR_MISMATCH for a locked document, or locked attachments
+ * (crypt.h).
  */
 
 #ifndef GHOTI_IO_GPDF_ATTACH_H

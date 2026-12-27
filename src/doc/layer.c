@@ -336,9 +336,11 @@ static GPDF_Result layers(GPDF_Doc * doc, gpdf_Features ** out) {
     return result;
   }
   *out = f;
-  if (doc->encrypted) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   if (f->have_layers) {
     return GPDF_OK;

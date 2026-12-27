@@ -86,8 +86,11 @@ static GPDF_Result keep(
 
 static GPDF_Result ready(GPDF_Doc * doc) {
   gpdf_Features * features = NULL;
-  if (doc->encrypted) {
-    return GPDF_ERR_UNSUPPORTED;
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   return gpdf_doc_features(doc, &features);
 }

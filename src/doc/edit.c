@@ -42,9 +42,11 @@ static void changed(GPDF_Doc * doc) {
 }
 
 static GPDF_Result ready(GPDF_Doc * doc) {
-  if (doc->encrypted) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   return doc->edits ? GPDF_OK : gpdf_arena_create(doc->allocator, &doc->edits);
 }

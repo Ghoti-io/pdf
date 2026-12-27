@@ -34,7 +34,7 @@
  *
  * The groups are read when first asked for and kept until gpdf_doc_free().
  *
- * All are ::GPDF_ERR_UNSUPPORTED for an encrypted document.
+ * All are ::GPDF_ERR_MISMATCH for a locked document (crypt.h).
  */
 
 #ifndef GHOTI_IO_GPDF_LAYER_H

@@ -1,0 +1,11 @@
+# Where crypt-check differs, and why: <file name><tab><reason>.
+PDFBOX-4352-0.pdf	Its encryption dictionary opens with `E<` for `<<`: there is no handler to read.
+auth-event-ef-open.pdf	Only the attachments are encrypted, and no password is published: a rewrite would need their plain bytes.
+encrypted-attachment.pdf	The same.
+issue19484_1.pdf	No password is published for it; qpdf does not open it either.
+issue19484_2.pdf	The same.
+print_protection.pdf	The same.
+saslprep-r6.pdf	Its password needs SASLprep, which qpdf does not apply.
+crypt_filters.pdf	qpdf decrypts a stream under /EFF /Identity and one with a bare /Crypt filter, both of which are not encrypted (7.6.5). Ours reads them as the text they are.
+issue17069.pdf	qpdf decrypts a signature's /Contents, which is not encrypted (7.6.1). Ours is the signature's DER.
+poppler-90-0-fuzzed.pdf	Content streams that do not decode: MuPDF recovers more of one from the encrypted copy. qpdf reads the two copies alike.

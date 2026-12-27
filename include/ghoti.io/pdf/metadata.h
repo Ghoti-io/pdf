@@ -33,7 +33,7 @@
  * the information dictionary that is not one is given as written.
  *
  * What these give lasts until the document is changed, saved or trimmed.
- * All are ::GPDF_ERR_UNSUPPORTED for an encrypted document.
+ * All are ::GPDF_ERR_MISMATCH for a locked document (crypt.h).
  */
 
 #ifndef GHOTI_IO_GPDF_METADATA_H

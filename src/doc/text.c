@@ -30,6 +30,7 @@
 #include <ghoti.io/pdf/text.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #define REPLACEMENT 0xFFFDu
 
@@ -159,6 +160,36 @@ static size_t pdfdoc(const uint8_t * bytes, size_t length, char * out) {
     made += put(out + made, c);
   }
   return made;
+}
+
+static uint32_t next_character(
+    const uint8_t * bytes, size_t length, size_t * at);
+
+bool gpdf_text_to_pdfdoc(const uint8_t * bytes, size_t length, uint8_t * out,
+    size_t * out_length) {
+  size_t made = 0;
+  size_t i = 0;
+
+  while (i < length) {
+    uint32_t c = next_character(bytes, length, &i);
+    uint32_t code;
+    for (code = 0; code < 256; code++) {
+      uint8_t one = (uint8_t)code;
+      char written[4];
+      char wanted[4];
+      size_t n = put(wanted, c);
+      if (c != UINT32_MAX && c != REPLACEMENT &&
+          pdfdoc(&one, 1, written) == n && !memcmp(written, wanted, n)) {
+        break;
+      }
+    }
+    if (code == 256) {
+      return false;
+    }
+    out[made++] = (uint8_t)code;
+  }
+  *out_length = made;
+  return true;
 }
 
 /* The next character of UTF-8 at `*at`, or UINT32_MAX for what is none. */

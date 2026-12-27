@@ -43,11 +43,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 26
+#define OUTCOMES 28
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
  * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
  * was built on a document: pages, an outline, layers, named destinations; then
- * saving: rewritten, refused; a change appended, not appended. */
+ * saving: rewritten, refused; a change appended, not appended; and after what
+ * those above list: an encrypted document opened, and one written encrypted. */
 static int saw[OUTCOMES];
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size);
@@ -273,6 +274,25 @@ static GPDF_Result read_at(void * context, uint64_t offset, void * buffer,
 }
 
 #define COMPARED 256
+
+/* How a file is loaded: with the password of the encrypted seeds. */
+static void options_of(GPDF_LoadOptions * options, bool strict) {
+  memset(options, 0, sizeof *options);
+  options->strict = strict;
+  options->password = "user pw";
+  options->password_length = 7;
+}
+
+/* Randomness that is the same each time `*state` starts the same. */
+static GPDF_Result counting(void * context, void * out, size_t n) {
+  unsigned * state = context;
+  uint8_t * bytes = out;
+  for (size_t i = 0; i < n; i++) {
+    *state = *state * 1103515245u + 12345u;
+    bytes[i] = (uint8_t)(*state >> 16);
+  }
+  return GPDF_OK;
+}
 
 /* One object's answer: the result, and the text of what was given. */
 static GPDF_Result ask(GPDF_Doc * doc, uint32_t n, char ** text) {
@@ -563,6 +583,11 @@ static void features(GPDF_Doc * one_doc, GPDF_Doc * other) {
   }
 }
 
+static bool may_refuse(GPDF_Result result) {
+  return result == GPDF_ERR_UNSUPPORTED || result == GPDF_ERR_LIMIT ||
+      result == GPDF_ERR_CORRUPT || result == GPDF_ERR_MISMATCH;
+}
+
 /*
  * A rewrite loads strictly, holds the same objects as what it was made from,
  * and rewrites to itself.
@@ -586,14 +611,28 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
   save.structure = (GPDF_Structure)(flags % GPDF_STRUCTURE_COUNT);
   save.compress_streams = (flags & 0x04) == 0;
   save.break_signatures = (flags & 0x02) != 0;
+  GPDF_EncryptOptions encrypt;
+  unsigned state = 1;
+  memset(&encrypt, 0, sizeof encrypt);
+  encrypt.user_password = "user pw";
+  encrypt.user_password_length = 7;
+  encrypt.leave_metadata = (flags & 0x20) != 0;
+  encrypt.attachments_only = (flags & 0x40) != 0;
+  save.encryption = (GPDF_EncryptionMode)(size % GPDF_ENCRYPTION_COUNT);
+  save.encrypt = &encrypt;
+  save.keep_weak_encryption = (flags & 0x10) == 0;
+  save.random = counting;
+  save.random_context = &state;
   result = gpdf_doc_save_to_memory(doc, &save, &out, &length);
   if (result != GPDF_OK) {
     saw[17] = 1;
-    if (result != GPDF_ERR_UNSUPPORTED && result != GPDF_ERR_LIMIT &&
-        result != GPDF_ERR_CORRUPT) {
+    if (!may_refuse(result)) {
       abort();
     }
     return;
+  }
+  if (save.encryption == GPDF_ENCRYPTION_SET) {
+    saw[27] = 1;
   }
   saw[16] = 1;
   memset(&options, 0, sizeof options);
@@ -601,17 +640,21 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
       gpdf_source_create_memory(NULL, data, size, &one_source) != GPDF_OK) {
     abort();
   }
-  options.strict = true;
+  options_of(&options, true);
   result = gpdf_doc_load(NULL, two_source, &options, &reloaded);
   options.strict = strict;
   if (result != GPDF_OK ||
       gpdf_doc_load(NULL, one_source, &options, &original) != GPDF_OK) {
     abort();
   }
-  if (gpdf_same_graph(original, reloaded, NULL) ||
+  /* New encryption says in the catalog that it is there, so those two
+   * differ by that. */
+  if ((save.encryption != GPDF_ENCRYPTION_SET &&
+          gpdf_same_graph(original, reloaded, NULL)) ||
       gpdf_doc_is_repaired(reloaded)) {
     abort();
   }
+  state = 1;
   if (gpdf_doc_save_to_memory(reloaded, &save, &again, &again_length) !=
           GPDF_OK ||
       !gpdf_same_bytes(out, length, again, again_length)) {
@@ -623,11 +666,6 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
   gpdf_doc_free(reloaded);
   gpdf_source_destroy(one_source);
   gpdf_source_destroy(two_source);
-}
-
-static bool may_refuse(GPDF_Result result) {
-  return result == GPDF_ERR_UNSUPPORTED || result == GPDF_ERR_LIMIT ||
-      result == GPDF_ERR_CORRUPT;
 }
 
 /* Change a document, append the change, and read it back. */
@@ -646,8 +684,8 @@ static void appended(
   size_t again_length = 0;
   GPDF_Result result;
 
-  memset(&options, 0, sizeof options);
-  options.strict = strict;
+  unsigned state = 1;
+  options_of(&options, strict);
   if (gpdf_source_create_memory(NULL, data, size, &one_source) != GPDF_OK ||
       gpdf_doc_load(NULL, one_source, &options, &changed) != GPDF_OK) {
     abort();
@@ -667,6 +705,9 @@ static void appended(
   memset(&save, 0, sizeof save);
   save.mode = GPDF_SAVE_APPEND;
   save.compress_streams = (flags & 0x04) == 0;
+  save.keep_weak_encryption = (flags & 0x10) == 0;
+  save.random = counting;
+  save.random_context = &state;
   if (result == GPDF_OK) {
     result = gpdf_doc_save_to_memory(changed, &save, &out, &length);
   }
@@ -677,6 +718,7 @@ static void appended(
     }
   } else {
     saw[18] = 1;
+    state = 1;
     if (length <= size || memcmp(out, data, size) ||
         gpdf_doc_save_to_memory(changed, &save, &again, &again_length) !=
             GPDF_OK ||
@@ -703,8 +745,7 @@ static void appended(
 static void open_for_change(const uint8_t * data, size_t size, bool strict,
     GPDF_Source ** source, GPDF_Doc ** doc) {
   GPDF_LoadOptions options;
-  memset(&options, 0, sizeof options);
-  options.strict = strict;
+  options_of(&options, strict);
   if (gpdf_source_create_memory(NULL, data, size, source) != GPDF_OK ||
       gpdf_doc_load(NULL, *source, &options, doc) != GPDF_OK) {
     abort();
@@ -771,7 +812,7 @@ static void assembled(
   }
   result = gpdf_doc_page_count(docs[0], &pages);
   if (result != GPDF_OK || !pages || pages > 64 ||
-      gpdf_doc_is_encrypted(docs[0])) {
+      gpdf_doc_is_locked(docs[0])) {
     goto done;
   }
   chosen[0] = flags % pages;
@@ -867,6 +908,7 @@ static void sanitized(
   memset(&save, 0, sizeof save);
   save.mode = GPDF_SAVE_REWRITE;
   save.break_signatures = true;
+  save.keep_weak_encryption = (flags & 0x10) == 0;
   result = gpdf_doc_save_to_memory(doc, &save, &out, &length);
   if (result != GPDF_OK) {
     if (!may_refuse(result)) {
@@ -874,8 +916,7 @@ static void sanitized(
     }
     goto done;
   }
-  memset(&options, 0, sizeof options);
-  options.strict = true;
+  options_of(&options, true);
   if (gpdf_source_create_memory(NULL, out, length, &written) != GPDF_OK ||
       gpdf_doc_load(NULL, written, &options, &back) != GPDF_OK ||
       gpdf_doc_is_repaired(back)) {
@@ -945,10 +986,9 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     limits.max_pages = 1;
     limits.max_nesting = 3;
   }
-  memset(&options, 0, sizeof options);
+  options_of(&options, (flags & 0x80) != 0);
   options.limits = &limits;
   options.failure = &failure;
-  options.strict = (flags & 0x80) != 0;
   if (gpdf_source_create_memory(NULL, data, size, &memory) != GPDF_OK ||
       gpdf_source_create_callbacks(NULL, read_at, &bytes, size, &callbacks) !=
           GPDF_OK) {
@@ -964,6 +1004,8 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   }
   if (first == GPDF_OK) {
     saw[8] = 1;
+    saw[26] |= gpdf_doc_is_encrypted(from_memory) &&
+        !gpdf_doc_is_locked(from_memory);
     compare(from_memory, from_callbacks);
     /* What the reads above left in the cache differs, so afresh. */
     if (gpdf_doc_trim(from_memory) != GPDF_OK ||

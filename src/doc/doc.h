@@ -91,6 +91,10 @@ struct GPDF_Doc {
   const GPDF_Object * trailer;
   const GPDF_Object * null;
   bool encrypted;
+  struct gpdf_Security * security; /* How; NULL until it is read. */
+  /* The password of the load, while it runs. */
+  const char * password;
+  size_t password_length;
   unsigned depth;
 
   bool strict;
@@ -112,6 +116,23 @@ struct GPDF_Doc {
   GPDF_Source * own_source; /* Of a document that was made, not loaded. */
   char * own_bytes;
 };
+
+/*
+ * GPDF_OK unless what is inside needs a password: GPDF_ERR_MISMATCH then, or
+ * GPDF_ERR_UNSUPPORTED for a handler not understood.
+ */
+GPDF_Result gpdf_doc_check_open(GPDF_Doc * doc);
+
+/* GPDF_ERR_MISMATCH where embedded files are encrypted and no password has
+ * opened them. */
+GPDF_Result gpdf_doc_check_attachments(GPDF_Doc * doc);
+
+/*
+ * Read the encryption dictionary and try the load's password, if that has not
+ * been done.  `value` is the trailer's `/Encrypt`, `id` its `/ID`.
+ */
+GPDF_Result gpdf_doc_secure(
+    GPDF_Doc * doc, const GPDF_Object * value, const GPDF_Object * id);
 
 /* The place of a number in `slots`, or `slot_count` when it has none. */
 size_t gpdf_doc_slot(const GPDF_Doc * doc, uint32_t number);

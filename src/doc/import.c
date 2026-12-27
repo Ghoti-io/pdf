@@ -640,13 +640,17 @@ GPDF_Result gpdf_doc_import_pages(GPDF_Doc * destination, size_t at,
       (options && !options_known(options))) {
     return GPDF_ERR_INVALID;
   }
-  if (destination->encrypted) {
-    return gpdf_doc_refuse(
-        destination, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(destination);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
-  if (source->encrypted) {
-    return gpdf_doc_refuse(
-        source, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_ENCRYPTED, 0);
+  {
+    GPDF_Result open = gpdf_doc_check_open(source);
+    if (open != GPDF_OK) {
+      return open;
+    }
   }
   result = gpdf_doc_page_count(destination, &have);
   if (result == GPDF_OK) {

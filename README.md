@@ -13,7 +13,6 @@ It is written in C17, works from C++, and is part of the
 ## What's planned
 
 - Filling forms, and working with annotations.
-- Passwords and encryption.
 - Signing, and checking signatures.
 
 Drawing a page, and turning drawings into pages, will be the job of
@@ -31,8 +30,11 @@ The library has not had its first release, so any of this can still change.
 - Opening a file and reading any object in it, on demand:
   [`doc.h`](include/ghoti.io/pdf/doc.h). Cross-reference tables and streams,
   updated and hybrid files, and object streams. The bytes come from a buffer or
-  a function you give ([`source.h`](include/ghoti.io/pdf/source.h)). An
-  encrypted file opens, but nothing in it is decrypted.
+  a function you give ([`source.h`](include/ghoti.io/pdf/source.h)).
+- Password encryption, in every revision of the standard handler: opening an
+  encrypted file, and saving with AES-256, without encryption or as it was
+  ([`crypt.h`](include/ghoti.io/pdf/crypt.h)). Permissions are reported, not
+  enforced.
 - The pages, with their boxes, rotation and labels, the outline, the named
   destinations, and the optional content groups (layers)
   ([`page.h`](include/ghoti.io/pdf/page.h),
@@ -59,7 +61,8 @@ The library has not had its first release, so any of this can still change.
   file comes out repaired. Appended to, the file as it was is left in front of
   the changes, which is what keeps a signature good, and is what a signed file
   gets unless you say otherwise; a repaired file cannot be appended to. Either
-  way the same input gives the same bytes. Encrypted files are refused.
+  way the same input gives the same bytes, except where new encryption draws
+  random keys.
 - Encoding with Flate, ASCIIHex, ASCII85 and the PNG predictors
   ([`encode.h`](include/ghoti.io/pdf/encode.h)).
 - Repairing a damaged file as it is read, and saying that it did. It is on
