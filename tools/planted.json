@@ -948,8 +948,8 @@
  {
   "id": "save-dangling-kept",
   "file": "doc/save.c",
-  "find": "    return emit_body(s, \"null\", 4);",
-  "replace": "    return emit_body(s, \"0 0 R\", 5);",
+  "find": "    return gpdf_save_body(s, \"null\", 4);",
+  "replace": "    return gpdf_save_body(s, \"0 0 R\", 5);",
   "tests": [
    "testSave"
   ]
@@ -1345,7 +1345,7 @@
  {
   "id": "append-no-newline",
   "file": "doc/save.c",
-  "find": "  return last == '\\n' || last == '\\r' ? GPDF_OK : out(s, \"\\n\", 1);",
+  "find": "  return last == '\\n' || last == '\\r' ? GPDF_OK : gpdf_save_out(s, \"\\n\", 1);",
   "replace": "  return GPDF_OK;",
   "tests": [
    "testEdit"
@@ -1426,8 +1426,8 @@
  {
   "id": "append-references-renumbered",
   "file": "doc/save.c",
-  "find": "  if (s->append) {\n    return emit_body",
-  "replace": "  if (false) {\n    return emit_body",
+  "find": "  if (s->append) {\n    return gpdf_save_body",
+  "replace": "  if (false) {\n    return gpdf_save_body",
   "tests": [
    "testEdit"
   ]
@@ -2345,5 +2345,176 @@
   {"id": "add-scan-skips-stream-dictionaries", "file": "doc/doc.c", "find": "referred(gpdf_stream_dictionary(object), most, depth, highest);", "replace": ";", "tests": ["testEdit"]},
   {"id": "add-scan-skips-trailer", "file": "doc/doc.c", "find": "referred(doc->trailer, most, depth, &highest);", "replace": ";", "tests": ["testEdit"]},
   {"id": "add-scan-leaves-cache", "file": "doc/doc.c", "find": "if (!had[i]) {\n      doc->slots[i].object = NULL;", "replace": "if (had[i] > 1) {\n      doc->slots[i].object = NULL;", "tests": ["testEdit"]},
-  {"id": "add-scan-marks-repaired", "file": "doc/doc.c", "find": "doc->repaired = repaired;", "replace": "doc->repaired = repaired || highest != 0;", "tests": ["testEdit"]}
+  {"id": "add-scan-marks-repaired", "file": "doc/doc.c", "find": "doc->repaired = repaired;", "replace": "doc->repaired = repaired || highest != 0;", "tests": ["testEdit"]},
+ {
+  "id": "linear-pages-not-pushed-down",
+  "file": "doc/linearize.c",
+  "find": "add[k] = entry.value[k];",
+  "replace": "add[k] = NULL;",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-shared-as-own",
+  "file": "doc/linearize.c",
+  "find": "l->users[n] == 1)) {",
+  "replace": "l->users[n] >= 1)) {",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-null-numbered",
+  "file": "doc/linearize.c",
+  "find": "s->numbers[slot] = number ? number : NOT_WRITTEN;",
+  "replace": "s->numbers[slot] = number;",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-thumbnail-counted",
+  "file": "doc/linearize.c",
+  "find": "result = reach_from(l, &thumb, l->thumb[l->page[i]], BARRED);",
+  "replace": "(void)thumb;",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-images-not-last",
+  "file": "doc/linearize.c",
+  "find": "*out = 1;",
+  "replace": "*out = 0;",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-closed-outline-in-place",
+  "file": "doc/linearize.c",
+  "find": "shut ? &closed : &stack",
+  "replace": "shut ? &stack : &stack",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-catalog-walked-into",
+  "file": "doc/linearize.c",
+  "find": "to == l->s->root ||",
+  "replace": "to == 0 ||",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-outlines-not-shown-first",
+  "file": "doc/linearize.c",
+  "find": "for (size_t i = 0; result == GPDF_OK && show && i < l->outlines.count; i++) {",
+  "replace": "for (size_t i = 0; result == GPDF_OK && !show && i < l->outlines.count; i++) {",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-hint-offsets-real",
+  "file": "doc/linearize.c",
+  "find": "put_bits(b, l->offset[l->page[0]], 32);",
+  "replace": "put_bits(b, l->offset[l->page[0]] + 1, 32);",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-hint-item-not-aligned",
+  "file": "doc/linearize.c",
+  "find": "  for (size_t i = 0; i < l->page_count; i++) {\n    put_bits(b, pages[i].objects - objects.least,\n        width_of(objects.most - objects.least));\n  }\n  align(b);",
+  "replace": "  for (size_t i = 0; i < l->page_count; i++) {\n    put_bits(b, pages[i].objects - objects.least,\n        width_of(objects.most - objects.least));\n  }",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-shared-id-without-part6",
+  "file": "doc/linearize.c",
+  "find": "return at + (later ? (uint32_t)l->part6.count : 0u);",
+  "replace": "return at + (later ? 0u : 0u);",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-table-offset-without-hint",
+  "file": "doc/linearize.c",
+  "find": "return at >= plan->hint_at ? at + plan->hint_length : at;",
+  "replace": "return at;",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-damaged-tree-written",
+  "file": "doc/linearize.c",
+  "find": "array->as.array.count != kids[i]) {",
+  "replace": "array->as.array.count < kids[i]) {",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-page-root-written",
+  "file": "doc/linearize.c",
+  "find": "if (!f->pages[0]) {",
+  "replace": "if (!f->pages) {",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-no-limit",
+  "file": "doc/linearize.c",
+  "find": "l->uses.count > cap) {",
+  "replace": "l->uses.count > cap * 4) {",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-unreached-written",
+  "file": "doc/linearize.c",
+  "find": "    if (l->stamp[n] != l->walk) {\n      l->flags[n] |= IS_NULL;\n    }",
+  "replace": "    if (l->stamp[n] != l->walk) {\n      l->flags[n] |= 0;\n    }",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-second-page-twice",
+  "file": "doc/linearize.c",
+  "find": "if (!n || (l->flags[n] & IS_PAGE)) {",
+  "replace": "if (!n) {",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "linear-appends-signed",
+  "file": "doc/save.c",
+  "find": "!s->options.linearize &&\n",
+  "replace": "\n",
+  "tests": [
+   "testLinearize"
+  ]
+ },
+ {
+  "id": "crypt-repeated-key-enciphered",
+  "file": "crypt/secure.c",
+  "find": "!(w->random && gpdf_dictionary_superseded(object, i)))) {",
+  "replace": "!(w->random && false))) {",
+  "tests": [
+   "testLinearize"
+  ]
+ }
 ]

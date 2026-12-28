@@ -654,7 +654,11 @@ static GPDF_Result walk_parts(Walk * w, const GPDF_Object * object,
   }
   for (i = 0; result == GPDF_OK && i < count; i++) {
     made[i] = items[i];
-    if (array || !left_alone(object, i)) {
+    /* A repeated key's earlier values are not written, and enciphering them
+     * would draw vectors that a file without them does not. */
+    if (array ||
+        (!left_alone(object, i) &&
+            !(w->random && gpdf_dictionary_superseded(object, i)))) {
       result = walk(w, items[i], depth + 1, &made[i]);
     }
     changed = changed || made[i] != items[i];

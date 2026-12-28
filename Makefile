@@ -629,6 +629,27 @@ rewrite: $(REWRITE_CHECK) ## Rewrite the pinned corpora and check each rewrite, 
 	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(REWRITE_DIR)/list
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(REWRITE_CHECK) $(REWRITE_DIR) $(REWRITE_DIR)/list
 
+LINEAR_DIR := build/linear
+LINEAR := $(APP_DIR)/rewrite/linear$(EXE_EXTENSION)
+
+$(LINEAR): tools/linear/check.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+linear: $(LINEAR) ## Linearize the pinned corpora and check each result, for linear-check
+	@rm -rf $(LINEAR_DIR) && mkdir -p $(LINEAR_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(LINEAR_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(LINEAR) $(LINEAR_DIR) $(LINEAR_DIR)/list
+
+linear-check: ## Show what `make linear` wrote to qpdf, PDFium and pdf.js
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/linear/qpdf.py $(LINEAR_DIR) tools/linear/expected.txt
+	@rm -rf $(LINEAR_DIR)/before $(LINEAR_DIR)/after && mkdir -p $(LINEAR_DIR)/before $(LINEAR_DIR)/after
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(LINEAR_DIR)/before $(LINEAR_DIR)/originals
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/pdfium.py $(LINEAR_DIR)/after $(LINEAR_DIR)/rewritten
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(LINEAR_DIR)/before $(LINEAR_DIR)/originals
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(LINEAR_DIR)/after $(LINEAR_DIR)/rewritten
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/rewrite/compare.py pages $(LINEAR_DIR) tools/linear/expected-pages.txt
+
 ASSEMBLE_DIR := build/assemble
 ASSEMBLE := $(APP_DIR)/rewrite/assemble$(EXE_EXTENSION)
 

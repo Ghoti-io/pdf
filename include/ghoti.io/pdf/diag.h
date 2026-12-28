@@ -155,6 +155,7 @@ typedef enum {
   GPDF_DIAG_APPEARANCE_REMOVED,  ///< A stale appearance was taken out.
   GPDF_DIAG_SAVE_ENCRYPTION,     ///< Appending cannot change the encryption.
   GPDF_DIAG_SAVE_WEAK,           ///< Weak encryption is written only on request.
+  GPDF_DIAG_SAVE_LINEARIZE,      ///< The document cannot be linearized.
 
   GPDF_DIAG_CODE_COUNT         ///< Number of codes; not itself one.
 } GPDF_DiagnosticCode;

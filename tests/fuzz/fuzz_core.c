@@ -672,6 +672,10 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
   save.keep_weak_encryption = (flags & 0x10) == 0;
   save.random = counting;
   save.random_context = &state;
+  if (flags & 0x80) {
+    save.linearize = true;
+    save.structure = GPDF_STRUCTURE_AUTO;
+  }
   result = gpdf_doc_save_to_memory(doc, &save, &out, &length);
   if (result != GPDF_OK) {
     saw[17] = 1;
@@ -698,7 +702,8 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
   }
   /* New encryption says in the catalog that it is there, so those two
    * differ by that. */
-  if ((save.encryption != GPDF_ENCRYPTION_SET &&
+  /* Linearized, inherited entries move to the pages, so the graphs differ. */
+  if ((save.encryption != GPDF_ENCRYPTION_SET && !save.linearize &&
           gpdf_same_graph(original, reloaded, NULL)) ||
       gpdf_doc_is_repaired(reloaded)) {
     abort();

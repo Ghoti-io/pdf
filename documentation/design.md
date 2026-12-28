@@ -283,6 +283,42 @@ no `/Type`, and a page with no `/MediaBox`. PDFium and pdf.js
 read the same pages, boxes, labels, outlines, destinations and layers, but for
 the three files listed in `tools/rewrite/expected.txt`.
 
+### Linearized files
+
+A rewrite can be asked to be linearized (ISO 32000-1, Annex F), so that a
+reader can show the first page before it has the whole file.
+
+- **Tables only.** A linearized file is written with cross-reference tables and
+  no object streams, and is built in memory before its first byte goes out,
+  since its offsets and hint tables are only known then.
+- **Inherited page entries are written on the pages**, and dropped from the
+  tree. What only the tree's copy named is left out.
+- **qpdf's check decides where the annex leaves room or differs from it.** An
+  interactive form's fields and the thread dictionaries go with what is needed
+  to open the file. Objects the outlines lead to are counted as outlines even
+  where opening needs them too. What a page's thumbnail uses is not counted as
+  the page's. An object one later page uses and something outside the pages
+  also names goes with the rest of the document. A `null` object is written as
+  `null` in each place it is named. A page's walk does not go up through
+  `/Parent`, into another page, or back into the catalog.
+- **Refused:** a document with no page, a page that is not an object of its own
+  or is listed twice, a damaged page tree, and one whose pages share so much
+  that placing the objects would cost their product.
+- **A signed document is not appended to instead**, since appending would leave
+  it not linearized: it is refused unless the caller says to break it.
+- The page offset, shared object and outline hint tables are written. The other
+  hint tables the annex allows (thumbnails, threads, named destinations, forms,
+  information, logical structure, page labels, renditions, embedded files) are
+  not.
+
+`make linear` linearizes the sample files; `make linear-check` asks qpdf to
+check each one and compares what PDFium and pdf.js read. Of 3,836 files that
+open, 3,805 are linearized and 31 refused (13 encrypted, 10 weakly encrypted,
+6 with no usable page tree, 1 unreadable, 1 encrypted in a way not written).
+qpdf finds no fault in 3,804; the other is a damaged file with a page that has
+no `/MediaBox`. PDFium reads every page the same, and pdf.js all but three, listed
+in `tools/linear/expected-pages.txt`.
+
 ## Merging, splitting and moving pages
 
 A split is a new document with some pages imported into it, and a merge one

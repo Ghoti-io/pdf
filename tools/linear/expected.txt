@@ -1,0 +1,2 @@
+# Files qpdf complains of, one per line: the source, a tab, why it is expected.
+pdfjs/test/pdfs/operator_list_cycle.pdf	The source is damaged, and a page of it has no /MediaBox to be found.

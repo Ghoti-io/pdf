@@ -1,0 +1,7 @@
+# What a reader reads differently of a linearized file, as `compare.py pages` names it.
+# pdf.js builds a structure tree from the rewrite that it does not from the source.
+pdfjs pdfjs/test/pdfs/issue20516.pdf: tags
+# It cannot read the last page of the source, and reads it of the rewrite.
+pdfjs pdfjs/test/pdfs/issue22011.pdf: links page tags widgets
+# A raw carriage return in a string, which it keeps and the writer reads as a line feed.
+pdfjs verapdf/PDF_A-4/6.10 Optional content/veraPDF test suite 6-10-t02-pass-a.pdf: outline

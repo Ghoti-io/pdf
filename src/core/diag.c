@@ -241,6 +241,8 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "An incremental save cannot change the encryption";
   case GPDF_DIAG_SAVE_WEAK:
     return "Weak encryption is not written unless asked for";
+  case GPDF_DIAG_SAVE_LINEARIZE:
+    return "The document cannot be linearized";
   case GPDF_DIAG_LIMIT_XREF_SECTIONS:
     return "Too many cross-reference sections";
   case GPDF_DIAG_LIMIT_REVISIONS:

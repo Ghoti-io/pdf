@@ -66,7 +66,8 @@ The library has not had its first release, so any of this can still change.
   the changes, which is what keeps a signature good, and is what a signed file
   gets unless you say otherwise; a repaired file cannot be appended to. Either
   way the same input gives the same bytes, except where new encryption draws
-  random keys.
+  random keys. It can also be written linearized, so that a reader can show the
+  first page before it has the whole file.
 - Encoding with Flate, ASCIIHex, ASCII85 and the PNG predictors
   ([`encode.h`](include/ghoti.io/pdf/encode.h)).
 - Repairing a damaged file as it is read, and saying that it did. It is on

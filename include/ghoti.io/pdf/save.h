@@ -106,6 +106,16 @@ typedef struct GPDF_SaveOptions {
   GPDF_SaveMode mode;
   /** Of a rewrite; appending keeps to the file's. */
   GPDF_Structure structure;
+  /** Rewrite as a linearized file (ISO 32000-1, Annex F), which shows its
+   * first page before all of it has arrived.  It has cross-reference tables
+   * and no object streams, so ::GPDF_STRUCTURE_STREAMS and ::GPDF_SAVE_APPEND
+   * with it are ::GPDF_ERR_INVALID.  A document with no page, or with a page
+   * that is not an object of its own or is in the tree twice, or with a damaged
+   * page tree, is refused
+   * (::GPDF_DIAG_SAVE_LINEARIZE, ::GPDF_ERR_UNSUPPORTED), and a signed one is
+   * not appended to in its place (::GPDF_DIAG_SIGNED).  The file is built in
+   * memory before the first byte is written. */
+  bool linearize;
   /** Compress with Flate each stream that has no filter, where that is smaller.
    * Metadata streams are left readable. */
   bool compress_streams;
