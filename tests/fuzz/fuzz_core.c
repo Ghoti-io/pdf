@@ -43,12 +43,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 28
+#define OUTCOMES 30
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
  * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
  * was built on a document: pages, an outline, layers, named destinations; then
  * saving: rewritten, refused; a change appended, not appended; and after what
- * those above list: an encrypted document opened, and one written encrypted. */
+ * those above list: an encrypted document opened, one written encrypted, annotations read, and
+ * annotations changed. */
 static int saw[OUTCOMES];
 
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size);
@@ -574,10 +575,41 @@ static GPDF_Result actions(GPDF_Doc * doc, uint64_t * sum) {
   return GPDF_OK;
 }
 
+static GPDF_Result annotations(GPDF_Doc * doc, uint64_t * sum) {
+  size_t pages_ = 0;
+  GPDF_Result result = gpdf_doc_page_count(doc, &pages_);
+  for (size_t p = 0; result == GPDF_OK && p < pages_ && p < 8; p++) {
+    size_t count = 0;
+    result = gpdf_doc_annotation_count(doc, p, &count);
+    for (size_t i = 0; result == GPDF_OK && i < count && i < ASKED; i++) {
+      GPDF_Annotation a;
+      result = gpdf_doc_annotation(doc, p, i, &a);
+      if (result != GPDF_OK) {
+        break;
+      }
+      saw[28] = 1;
+      MIX(*sum, a.type);
+      MIX(*sum, a.ref.number);
+      MIX(*sum, a.rect.left);
+      MIX(*sum, a.quad_count);
+      MIX(*sum, a.ink_count);
+      MIX(*sum, a.destination.page);
+      *sum = text_mix(*sum, a.contents);
+      *sum = text_mix(*sum, a.modified);
+      *sum = text_mix(*sum, a.file_name);
+      for (size_t k = 0; k < a.ink_count && k < ASKED; k++) {
+        MIX(*sum, a.ink[k].count);
+      }
+    }
+  }
+  return result;
+}
+
 /* Both documents say the same, whichever order they are asked in. */
 static void features(GPDF_Doc * one_doc, GPDF_Doc * other) {
   static GPDF_Result (*const ASK[])(GPDF_Doc *, uint64_t *) = {
-      pages, outline, names, layers, metadata, attachments, actions};
+      pages, outline, names, layers, metadata, attachments, actions,
+      annotations};
   enum { ASKS = sizeof ASK / sizeof *ASK };
   uint64_t sums[2][ASKS] = {{0}};
   GPDF_Result results[2][ASKS];
@@ -965,6 +997,64 @@ done:
   gpdf_source_destroy(source);
 }
 
+/* Add, change and remove annotations: what is written loads strictly. */
+static void annotated(
+    const uint8_t * data, size_t size, bool strict, uint8_t flags) {
+  GPDF_Source * source = NULL;
+  GPDF_Doc * doc = NULL;
+  GPDF_Annotation a;
+  size_t pages_ = 0;
+  size_t count = 0;
+  size_t page = 0;
+  size_t index = 0;
+  GPDF_Result result;
+
+  open_for_change(data, size, strict, &source, &doc);
+  result = gpdf_doc_page_count(doc, &pages_);
+  if (result != GPDF_OK || !pages_ || pages_ > 64 || gpdf_doc_is_locked(doc)) {
+    goto done;
+  }
+  page = flags % pages_;
+  memset(&a, 0, sizeof a);
+  a.type = GPDF_ANNOT_LINK;
+  a.rect.right = a.rect.top = 1;
+  a.destination.kind = (GPDF_DestinationKind)(1 + size % 8);
+  a.destination.page = size % pages_;
+  a.destination.given = flags;
+  result = gpdf_doc_annotation_add(doc, page, &a,
+      GPDF_ANNOT_SET_RECT | GPDF_ANNOT_SET_DESTINATION, &index);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_annotation_count(doc, page, &count);
+  }
+  if (result == GPDF_OK) {
+    /* A damaged tree can refer to a number not yet used, and the added object
+     * takes it: the tree is then another one. */
+    size_t after = 0;
+    if (gpdf_doc_page_count(doc, &after) != GPDF_OK || after != pages_ ||
+        !count) {
+      goto done;
+    }
+    /* The first one there, whatever it is. */
+    a.title = "title";
+    a.color.count = 1;
+    result = gpdf_doc_annotation_set(doc, page, size % count, &a,
+        GPDF_ANNOT_SET_TITLE | GPDF_ANNOT_SET_COLOR);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_annotation_remove(doc, page, flags % count);
+  }
+  if (result == GPDF_OK) {
+    saw[29] = 1;
+    sound(doc, pages_);
+  } else if (!may_refuse(result) && result != GPDF_ERR_INVALID) {
+    abort();
+  }
+
+done:
+  gpdf_doc_free(doc);
+  gpdf_source_destroy(source);
+}
+
 static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
   Bytes bytes = {data, size};
   GPDF_Source * memory = NULL;
@@ -1035,6 +1125,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     appended(data, size, options.strict, flags);
     assembled(data, size, options.strict, flags);
     sanitized(data, size, options.strict, flags);
+    annotated(data, size, options.strict, flags);
   } else if (first == GPDF_ERR_CORRUPT) {
     saw[9] = 1;
   } else if (first == GPDF_ERR_LIMIT) {

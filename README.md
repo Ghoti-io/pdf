@@ -12,7 +12,7 @@ It is written in C17, works from C++, and is part of the
 
 ## What's planned
 
-- Filling forms, and working with annotations.
+- Filling forms.
 - Signing, and checking signatures.
 
 Drawing a page, and turning drawings into pages, will be the job of
@@ -52,6 +52,9 @@ The library has not had its first release, so any of this can still change.
   where they disagree, every XMP property, and the viewer preferences
   ([`metadata.h`](include/ghoti.io/pdf/metadata.h)). Setting a field writes
   both records.
+- Annotations ([`annotation.h`](include/ghoti.io/pdf/annotation.h)): every type
+  read, the usual ones added, and any changed or removed, with what is not read
+  left as it was.
 - Attached files: listing, reading, adding and removing them
   ([`attach.h`](include/ghoti.io/pdf/attach.h)).
 - What the document asks a viewer to do, such as running a script or opening an

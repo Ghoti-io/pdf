@@ -1,0 +1,12 @@
+# Differences `make annot-check` is to find, and no others: FILE: words.
+#
+# A page written inside its parent's /Kids is no object, and nothing is added
+# to it.
+pdfjs/test/pdfs/issue9105_other.pdf: add:Unsupported_feature
+# pdf.js never finishes reading the text of these pages, the file as it came
+# included.
+pdfjs/test/pdfs/bug2099432_w.pdf: pdfjs:hung
+pdfjs/test/pdfs/bug2099432_w2.pdf: pdfjs:hung
+# A file whose content pdf.js cannot decompress, the file as it came included:
+# adding a link or a markup makes it read that content.
+pdfjs/test/pdfs/issue22487.pdf: pdfjs:count:0

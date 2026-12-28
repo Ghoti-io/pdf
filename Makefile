@@ -358,7 +358,7 @@ $(APP_DIR)/examples/%$(EXE_EXTENSION): examples/%.c $(APP_DIR)/$(STATIC_TARGET) 
 .PHONY: oracle-build oracle-check graphs graphs-check faults check-faults
 .PHONY: run-examples
 .PHONY: check-fp-contract check-edges check-libm check-no-x87 check-gates libver-gen
-.PHONY: check-planted test-tsan meta meta-check
+.PHONY: check-planted test-tsan meta meta-check annot annot-check
 .PHONY: check-sanitizer-build
 .PHONY: all install test test-quiet test-asan test-valgrind test-valgrind-quiet test-watch uninstall watch
 .PHONY: all-debug install-debug test-debug test-valgrind-debug test-watch-debug uninstall-debug watch-debug
@@ -575,6 +575,26 @@ meta: $(META_DUMP) ## Write the metadata, attachments and actions of the pinned 
 meta-check: ## Compare what `make meta` wrote with pdf.js
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/meta/pdfjs.mjs $(META_DIR) $(META_DIR)/list
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/meta/compare.py $(META_DIR) $(META_DIR)/list --self-test
+
+# The annotations against other readers.  `annot` writes what the library reads
+# of each sample file, and each with one of every type it makes added;
+# `annot-check` shows both to pdf.js and PDFium.
+ANNOT_DIR := build/annot
+ANNOT_DUMP := $(APP_DIR)/annot/dump$(EXE_EXTENSION)
+
+$(ANNOT_DUMP): tools/annot/dump.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+annot: $(ANNOT_DUMP) ## Write the annotations of the pinned corpora, for annot-check
+	@rm -rf $(ANNOT_DIR) && mkdir -p $(ANNOT_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(ANNOT_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(ANNOT_DUMP) $(ANNOT_DIR) $(ANNOT_DIR)/list
+
+annot-check: ## Compare what `make annot` wrote with pdf.js and PDFium
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/annot/pdfjs.mjs $(ANNOT_DIR) $(ANNOT_DIR)/list
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/annot/pdfium.py $(ANNOT_DIR) $(ANNOT_DIR)/list
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/annot/compare.py $(ANNOT_DIR) $(ANNOT_DIR)/list --self-test
 
 # Encryption against other readers.  `crypt` writes, where the library is
 # built, every sample file encrypted and every encrypted one decrypted;

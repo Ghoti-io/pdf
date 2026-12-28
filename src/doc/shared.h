@@ -118,6 +118,10 @@ typedef struct gpdf_Features {
   GPDF_XmpProperty * xmp;
   size_t xmp_count, xmp_capacity;
   bool have_xmp;
+
+  /* The annotations read of one page, NULL where not asked for yet. */
+  struct GPDF_Annotation ** annotations;
+  size_t annotation_page;
 } gpdf_Features;
 
 /*
@@ -132,6 +136,10 @@ typedef GPDF_Result (*gpdf_AssociateFn)(GPDF_Doc * doc, void * context,
 /* Go through everything the trailer's `/Root` leads to. */
 GPDF_Result gpdf_doc_walk_associates(
     GPDF_Doc * doc, gpdf_AssociateFn fn, void * context, bool changes);
+
+/* A file specification holding a file, as an object of its own, in no tree. */
+GPDF_Result gpdf_doc_file_specification(
+    GPDF_Doc * doc, const GPDF_AttachmentFile * file, GPDF_Ref * out);
 
 /* The document's features, made on first use. */
 GPDF_Result gpdf_doc_features(GPDF_Doc * doc, gpdf_Features ** out);

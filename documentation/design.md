@@ -370,6 +370,36 @@ pdf.js takes no property written as an attribute. pdf.js does not show
 associated files, annotation files or most actions, so those are also held to a
 walk of the objects as qpdf reads them.
 
+## Annotations
+
+Every subtype of the standard is named; any other is `UNKNOWN`. Reading gives
+the common entries and what the usual types add, and always the whole
+dictionary, so nothing is lost by not being read. Changing writes only the
+members asked for and leaves every other entry, known or not.
+
+The types made are those a person marks a page with: notes, links, free text,
+lines, shapes, text markup, stamps, carets, ink, popups and file attachments.
+Widgets belong to form fields and are made with them. Media, 3D, redaction and
+the printing types are read and changed, never made.
+
+Nothing is drawn here. An appearance is a form XObject the caller supplies.
+Changing what an annotation looks like without supplying one removes the old
+appearance, which would otherwise show the old thing, and says so; a viewer
+then draws it from the entries. Moving or sizing it keeps the appearance, which
+is fitted to the rectangle.
+
+Removing one removes its popup, and replies to it stay as replies to nothing.
+An annotation written inline in the page's array is changed there.
+
+A known gap, not only of annotations: an added object takes a number above the
+file's entries and `/Size`. A damaged file that refers to a higher number finds
+the new object there.
+
+`make annot` and `make annot-check` show each sample file's annotations to
+pdf.js, and a copy with one of each made type added to pdf.js and PDFium. Where
+an annotation has no appearance pdf.js reports the rectangle it would draw, not
+the one in the file: the check allows for that and holds PDFium to the file's.
+
 ## Attached files
 
 Files are listed from the `/EmbeddedFiles` name tree, every `/AF` the document

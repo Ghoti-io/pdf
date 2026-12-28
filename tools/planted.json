@@ -2322,5 +2322,23 @@
   "tests": [
    "testSanitize"
   ]
- }
+ },
+  {"id": "annot-rect-unordered", "file": "doc/annotation.c", "find": "out->rect.left = values[0] < values[2] ? values[0] : values[2];", "replace": "out->rect.left = values[0];", "tests": ["testAnnotation"]},
+  {"id": "annot-inline-ref", "file": "doc/annotation.c", "find": "(void)gpdf_object_reference(written, &out->ref);\n  if", "replace": "if", "tests": ["testAnnotation"]},
+  {"id": "annot-border-array", "file": "doc/annotation.c", "find": "if (result == GPDF_OK && gpdf_array_count(border) >= 3) {", "replace": "if (result == GPDF_OK && gpdf_array_count(border) > 3) {", "tests": ["testAnnotation"]},
+  {"id": "annot-required-unchecked", "file": "doc/annotation.c", "find": "(KINDS[a->type].required & ~fields) || ", "replace": "", "tests": ["testAnnotation"]},
+  {"id": "annot-own-unchecked", "file": "doc/annotation.c", "find": "fields & ~(COMMON | KINDS[a->type].own) ||\n      (", "replace": "(", "tests": ["testAnnotation"]},
+  {"id": "annot-no-print-flag", "file": "doc/annotation.c", "find": "put(&c, \"F\", real_object(&c, 4));", "replace": "put(&c, \"F\", real_object(&c, 0));", "tests": ["testAnnotation"]},
+  {"id": "annot-popup-not-linked", "file": "doc/annotation.c", "find": "if (result == GPDF_OK && parent != SIZE_MAX) {", "replace": "if (result != GPDF_OK && parent != SIZE_MAX) {", "tests": ["testAnnotation"]},
+  {"id": "annot-stale-appearance-kept", "file": "doc/annotation.c", "find": "if (fields & SEEN && !(fields", "replace": "if (fields & SEEN && (fields", "tests": ["testAnnotation"]},
+  {"id": "annot-rich-text-kept", "file": "doc/annotation.c", "find": "put(c, \"RC\", NULL);", "replace": ";", "tests": ["testAnnotation"]},
+  {"id": "annot-reply-kept", "file": "doc/annotation.c", "find": "drop[dropped++] = KEYS[1];", "replace": "dropped--;", "tests": ["testAnnotation"]},
+  {"id": "annot-popup-stays", "file": "doc/annotation.c", "find": "if (i == index || (here.number && here.number == popup.number)) {", "replace": "if (i == index) {", "tests": ["testAnnotation"]},
+  {"id": "annot-removed-object-kept", "file": "doc/annotation.c", "find": "result = gpdf_doc_delete(doc, ref);\n  }\n  if", "replace": "result = GPDF_OK;\n  }\n  if", "tests": ["testAnnotation"]},
+  {"id": "annot-widget-removed", "file": "doc/annotation.c", "find": "if (result == GPDF_OK && was.type == GPDF_ANNOT_WIDGET) {", "replace": "if (result == GPDF_OK && was.type == GPDF_ANNOT_TYPE_COUNT) {", "tests": ["testAnnotation"]},
+  {"id": "annot-uri-keeps-dest", "file": "doc/annotation.c", "find": "if (!(fields & GPDF_ANNOT_SET_DESTINATION)) {\n      put(c, \"Dest\", NULL);", "replace": "if (fields & GPDF_ANNOT_SET_DESTINATION) {\n      put(c, \"Dest\", NULL);", "tests": ["testAnnotation"]},
+  {"id": "annot-odd-quads", "file": "doc/annotation.c", "find": "if (a->quad_count % 8) {", "replace": "if (a->quad_count % 8 > 4) {", "tests": ["testAnnotation"]},
+  {"id": "annot-color-unbounded", "file": "doc/annotation.c", "find": "if (!(color->value[i] >= 0 && color->value[i] <= 1)) {", "replace": "if (!(color->value[i] >= 0)) {", "tests": ["testAnnotation"]},
+  {"id": "annot-inline-change-lost", "file": "doc/annotation.c", "find": "result = write_list(doc, arena, entry.ref, items, count);\n    }\n    if", "replace": "result = GPDF_OK;\n    }\n    if", "tests": ["testAnnotation"]},
+  {"id": "annot-destination-unsaid", "file": "doc/annotation.c", "find": "items[count] = real_object(c, value);\n    } else {", "replace": "items[count] = real_object(c, 0);\n    } else {", "tests": ["testAnnotation"]}
 ]

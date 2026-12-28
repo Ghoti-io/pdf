@@ -235,6 +235,8 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "An article thread lost beads in an import";
   case GPDF_DIAG_IMPORT_DECRYPTED:
     return "Pages of an encrypted file were imported in clear";
+  case GPDF_DIAG_APPEARANCE_REMOVED:
+    return "A stale appearance was removed from an annotation";
   case GPDF_DIAG_SAVE_ENCRYPTION:
     return "An incremental save cannot change the encryption";
   case GPDF_DIAG_SAVE_WEAK:

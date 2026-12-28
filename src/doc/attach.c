@@ -632,62 +632,28 @@ static GPDF_Result associate(
       : result;
 }
 
-GPDF_Result gpdf_doc_attach(GPDF_Doc * doc, const GPDF_AttachmentFile * file) {
+GPDF_Result gpdf_doc_file_specification(
+    GPDF_Doc * doc, const GPDF_AttachmentFile * file, GPDF_Ref * out) {
   GPDF_Arena * arena = NULL;
   Entries parameters = {.doc = doc};
   Entries stream = {.doc = doc};
   Entries spec = {.doc = doc};
   Entries ef = {.doc = doc};
-  Pairs pairs = {0};
-  const GPDF_Object * names = NULL;
-  const GPDF_Object * key = NULL;
   const GPDF_Object * value = NULL;
   const GPDF_Object * object = NULL;
   const GPDF_Object * reference = NULL;
   uint8_t checksum[16];
   GPDF_Ref data_ref = {0, 0};
-  GPDF_Ref spec_ref = {0, 0};
   GPDF_Result result;
 
-  if (!doc || !file || !file->name || !*file->name ||
-      (!file->data && file->length)) {
+  if (!file->name || !*file->name || (!file->data && file->length)) {
     return GPDF_ERR_INVALID;
-  }
-  {
-    GPDF_Result open = gpdf_doc_check_open(doc);
-    if (open != GPDF_OK) {
-      return open;
-    }
   }
   if (file->length > doc->limits.max_stream_bytes) {
     return gpdf_doc_refuse(doc, GPDF_ERR_LIMIT, GPDF_DIAG_LIMIT_STREAM, 0);
   }
   result = gpdf_arena_create(doc->allocator, &arena);
   parameters.arena = stream.arena = spec.arena = ef.arena = arena;
-  if (result == GPDF_OK) {
-    result = gpdf_text_object(
-        doc, arena, file->name, strlen(file->name), &key);
-  }
-  if (result == GPDF_OK) {
-    result = read_tree(doc, &names, &pairs);
-  }
-  /* By text: one name can be written in two ways. */
-  for (size_t i = 0; result == GPDF_OK && i < pairs.count; i++) {
-    char * text = NULL;
-    size_t length = 0;
-    const uint8_t * bytes = NULL;
-    size_t count = 0;
-    (void)gpdf_object_string(pairs.items[i].key, &bytes, &count);
-    result =
-        gpdf_text_decode(doc->allocator, bytes, count, &text, &length);
-    if (result == GPDF_OK) {
-      if (length == strlen(file->name) && !memcmp(text, file->name, length)) {
-        gpdf_diagnostics_add(doc->diagnostics, GPDF_DIAG_COLLISION, 0);
-        result = GPDF_ERR_INVALID;
-      }
-      doc->allocator->free_fn(doc->allocator->ctx, text);
-    }
-  }
   /* Everything is made before anything is changed. */
   if (result == GPDF_OK &&
       gsec_md5(file->data ? file->data : "", file->length, checksum) !=
@@ -730,7 +696,61 @@ GPDF_Result gpdf_doc_attach(GPDF_Doc * doc, const GPDF_AttachmentFile * file) {
     result = spec.result;
   }
   if (result == GPDF_OK) {
-    result = gpdf_doc_add(doc, object, &spec_ref);
+    result = gpdf_doc_add(doc, object, out);
+  }
+  gpdf_arena_destroy(arena);
+  return result;
+}
+
+GPDF_Result gpdf_doc_attach(GPDF_Doc * doc, const GPDF_AttachmentFile * file) {
+  GPDF_Arena * arena = NULL;
+  Pairs pairs = {0};
+  const GPDF_Object * names = NULL;
+  const GPDF_Object * key = NULL;
+  const GPDF_Object * reference = NULL;
+  GPDF_Ref spec_ref = {0, 0};
+  GPDF_Result result;
+
+  if (!doc || !file || !file->name || !*file->name ||
+      (!file->data && file->length)) {
+    return GPDF_ERR_INVALID;
+  }
+  {
+    GPDF_Result open = gpdf_doc_check_open(doc);
+    if (open != GPDF_OK) {
+      return open;
+    }
+  }
+  if (file->length > doc->limits.max_stream_bytes) {
+    return gpdf_doc_refuse(doc, GPDF_ERR_LIMIT, GPDF_DIAG_LIMIT_STREAM, 0);
+  }
+  result = gpdf_arena_create(doc->allocator, &arena);
+  if (result == GPDF_OK) {
+    result = gpdf_text_object(
+        doc, arena, file->name, strlen(file->name), &key);
+  }
+  if (result == GPDF_OK) {
+    result = read_tree(doc, &names, &pairs);
+  }
+  /* By text: one name can be written in two ways. */
+  for (size_t i = 0; result == GPDF_OK && i < pairs.count; i++) {
+    char * text = NULL;
+    size_t length = 0;
+    const uint8_t * bytes = NULL;
+    size_t count = 0;
+    (void)gpdf_object_string(pairs.items[i].key, &bytes, &count);
+    result =
+        gpdf_text_decode(doc->allocator, bytes, count, &text, &length);
+    if (result == GPDF_OK) {
+      if (length == strlen(file->name) && !memcmp(text, file->name, length)) {
+        gpdf_diagnostics_add(doc->diagnostics, GPDF_DIAG_COLLISION, 0);
+        result = GPDF_ERR_INVALID;
+      }
+      doc->allocator->free_fn(doc->allocator->ctx, text);
+    }
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_file_specification(doc, file, &spec_ref);
   }
   if (result == GPDF_OK) {
     result = gpdf_object_new_reference(arena, spec_ref, &reference);

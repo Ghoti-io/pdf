@@ -30,6 +30,7 @@
 #include <ghoti.io/pdf/macros.h>
 
 #include <ghoti.io/pdf/allocator.h>
+#include <ghoti.io/pdf/annotation.h>
 #include <ghoti.io/pdf/assemble.h>
 #include <ghoti.io/pdf/attach.h>
 #include <ghoti.io/pdf/core.h>

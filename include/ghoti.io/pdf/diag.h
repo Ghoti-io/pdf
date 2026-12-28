@@ -152,6 +152,7 @@ typedef enum {
   GPDF_DIAG_IMPORT_XFA,          ///< An XFA form left behind or removed.
   GPDF_DIAG_IMPORT_THREAD,       ///< An article thread lost beads, or all.
   GPDF_DIAG_IMPORT_DECRYPTED,    ///< Pages of an encrypted file, now in clear.
+  GPDF_DIAG_APPEARANCE_REMOVED,  ///< A stale appearance was taken out.
   GPDF_DIAG_SAVE_ENCRYPTION,     ///< Appending cannot change the encryption.
   GPDF_DIAG_SAVE_WEAK,           ///< Weak encryption is written only on request.
 
