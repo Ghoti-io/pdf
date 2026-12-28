@@ -144,6 +144,7 @@
 #define gpdf_carry_begin GHOTIIO_PDF(gpdf_carry_begin)
 #define gpdf_carry_finish GHOTIIO_PDF(gpdf_carry_finish)
 #define gpdf_carry_free GHOTIIO_PDF(gpdf_carry_free)
+#define gpdf_doc_referenced GHOTIIO_PDF(gpdf_doc_referenced)
 #define gpdf_doc_annotation_count GHOTIIO_PDF(gpdf_doc_annotation_count)
 #define gpdf_doc_annotation GHOTIIO_PDF(gpdf_doc_annotation)
 #define gpdf_doc_annotation_add GHOTIIO_PDF(gpdf_doc_annotation_add)

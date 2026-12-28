@@ -1027,12 +1027,11 @@ static void annotated(
     result = gpdf_doc_annotation_count(doc, page, &count);
   }
   if (result == GPDF_OK) {
-    /* A damaged tree can refer to a number not yet used, and the added object
-     * takes it: the tree is then another one. */
+    /* Adding takes a number nothing refers to: the tree is the same one. */
     size_t after = 0;
     if (gpdf_doc_page_count(doc, &after) != GPDF_OK || after != pages_ ||
         !count) {
-      goto done;
+      abort();
     }
     /* The first one there, whatever it is. */
     a.title = "title";

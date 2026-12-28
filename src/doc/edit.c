@@ -170,6 +170,18 @@ GPDF_Result gpdf_doc_add(
   if (number > NUMBER_MAX || doc->slot_count >= doc->limits.max_objects) {
     return GPDF_ERR_LIMIT;
   }
+  /* And above what anything refers to, or the new object would be what was
+   * missing there.  A reference at the very top is not worth refusing for. */
+  if (!doc->have_referenced) {
+    result = gpdf_doc_referenced(doc, NUMBER_MAX / 2, &doc->referenced);
+    if (result != GPDF_OK) {
+      return result;
+    }
+    doc->have_referenced = true;
+  }
+  if (number <= doc->referenced) {
+    number = (uint64_t)doc->referenced + 1;
+  }
   result =
       gpdf_object_copy(doc->edits, object, doc->limits.max_nesting, &copy);
   if (result != GPDF_OK) {

@@ -327,6 +327,46 @@ TEST(Edit, ANewNumberIsAboveEveryOldOneAndTheSize) {
   EXPECT_EQ(gpdf_doc_add(full.doc, make("1"), &a), GPDF_ERR_LIMIT);
 }
 
+TEST(Edit, ANewNumberIsOneNothingRefersTo) {
+  /* 9 is missing from the page tree, 11 from the trailer, and 13 from inside an
+   * array of a stream's dictionary. */
+  const string source = file(
+      {CATALOG, "<</Type /Pages /Kids [3 0 R 9 0 R] /Count 1>>",
+          "<</Type /Page /Parent 2 0 R>>",
+          "<</Deep [<</A 13 0 R>>] /Length 1>>\nstream\nx\nendstream",
+          "(" + string(20000, 'z') + ")"},
+      "/Extra 11 0 R");
+  Make make;
+  for (uint64_t cache : {uint64_t(0), uint64_t(64)}) {
+    GPDF_Limits limits;
+    gpdf_limits_default(&limits);
+    if (cache) {
+      limits.max_cache_bytes = 1u << 14;
+    }
+    Loaded l(source, false, &limits);
+    ASSERT_EQ(l.result, GPDF_OK);
+    const GPDF_Object * held = nullptr;
+    ASSERT_EQ(gpdf_doc_resolve(l.doc, {3, 0}, &held), GPDF_OK);
+    const uint64_t bytes = gpdf_doc_cached_bytes(l.doc);
+    GPDF_Ref added = {};
+    ASSERT_EQ(gpdf_doc_add(l.doc, make("<</Type /Annot>>"), &added), GPDF_OK);
+    EXPECT_EQ(added.number, 14u);
+    /* Nothing was kept of the reading, and what was held stands. */
+    EXPECT_EQ(gpdf_doc_cached_bytes(l.doc), bytes);
+    EXPECT_EQ(gpdf_object_type(held), GPDF_OBJECT_DICTIONARY);
+    EXPECT_FALSE(gpdf_doc_is_repaired(l.doc));
+    /* What was not held before is read now. */
+    ASSERT_EQ(gpdf_doc_resolve(l.doc, {5, 0}, &held), GPDF_OK);
+    EXPECT_GT(gpdf_doc_cached_bytes(l.doc), bytes);
+  }
+
+  /* The trailer alone. */
+  Loaded l(file({CATALOG, PAGES}, "/Extra 30 0 R"));
+  GPDF_Ref added = {};
+  ASSERT_EQ(gpdf_doc_add(l.doc, make("1"), &added), GPDF_OK);
+  EXPECT_EQ(added.number, 31u);
+}
+
 TEST(Edit, ManyObjectsCanBeAdded) {
   Loaded l(three());
   Make make;

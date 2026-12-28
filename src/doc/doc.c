@@ -688,6 +688,118 @@ GPDF_Result gpdf_doc_stream_decode(
 
 /* ---- The document ------------------------------------------------------ */
 
+static void referred(const GPDF_Object * object, uint32_t most, size_t depth,
+    uint32_t * highest) {
+  GPDF_Ref ref = {0, 0};
+  size_t i;
+
+  if (!object || !depth) {
+    return;
+  }
+  switch (object->type) {
+  case GPDF_OBJECT_REFERENCE:
+    if (gpdf_object_reference(object, &ref) == GPDF_OK && ref.number <= most &&
+        ref.number > *highest) {
+      *highest = ref.number;
+    }
+    break;
+  case GPDF_OBJECT_ARRAY:
+    for (i = 0; i < gpdf_array_count(object); i++) {
+      referred(gpdf_array_get(object, i), most, depth - 1, highest);
+    }
+    break;
+  case GPDF_OBJECT_DICTIONARY:
+    for (i = 0; i < gpdf_dictionary_count(object); i++) {
+      referred(gpdf_dictionary_value(object, i), most, depth - 1, highest);
+    }
+    break;
+  case GPDF_OBJECT_STREAM:
+    referred(gpdf_stream_dictionary(object), most, depth, highest);
+    break;
+  default:
+    break;
+  }
+}
+
+/* Drop what was read since `had` was taken. */
+static void unread(
+    GPDF_Doc * doc, const uint8_t * had, const gpdf_ObjectStream * streams) {
+  size_t i;
+  while (doc->streams != streams) {
+    gpdf_ObjectStream * next = doc->streams->next;
+    gpdf_doc_free_stream(doc, doc->streams);
+    doc->streams = next;
+  }
+  doc->stream_bytes = 0;
+  for (i = 0; i < doc->slot_count; i++) {
+    if (!had[i]) {
+      doc->slots[i].object = NULL;
+    }
+  }
+  gpdf_arena_destroy(doc->cache);
+  doc->cache = NULL;
+}
+
+GPDF_Result gpdf_doc_referenced(
+    GPDF_Doc * doc, uint32_t most, uint32_t * out) {
+  const size_t depth = (size_t)doc->limits.max_nesting + 2;
+  GPDF_Arena * kept = doc->cache;
+  const gpdf_ObjectStream * streams = doc->streams;
+  const uint64_t stream_bytes = doc->stream_bytes;
+  const uint64_t decoded_total = doc->decoded_total;
+  const uint64_t reread = doc->reread;
+  const bool repaired = doc->repaired;
+  uint8_t * had;
+  uint32_t highest = 0;
+  GPDF_Result result;
+  size_t i;
+
+  had = doc->allocator->calloc_fn(
+      doc->allocator->ctx, doc->slot_count ? doc->slot_count : 1, 1);
+  if (!had) {
+    return GPDF_ERR_OOM;
+  }
+  referred(doc->trailer, most, depth, &highest);
+  for (i = 0; i < doc->slot_count; i++) {
+    had[i] = doc->slots[i].object != NULL;
+    referred(doc->slots[i].object, most, depth, &highest);
+  }
+  doc->cache = NULL;
+  doc->stream_bytes = 0;
+  result = gpdf_arena_create(doc->allocator, &doc->cache);
+  for (i = 0; result == GPDF_OK && i < doc->slot_count; i++) {
+    const gpdf_Slot * slot = &doc->slots[i];
+    const GPDF_Object * object = NULL;
+    GPDF_Ref ref;
+    if (slot->kind == GPDF_ENTRY_FREE || had[i]) {
+      continue;
+    }
+    ref.number = slot->number;
+    ref.generation = gpdf_slot_generation(slot);
+    result = resolve_file(doc, ref, &object);
+    if (result == GPDF_OK) {
+      referred(object, most, depth, &highest);
+    } else if (result != GPDF_ERR_IO && result != GPDF_ERR_OOM) {
+      result = GPDF_OK; /* What cannot be read refers to nothing. */
+    }
+    if (result == GPDF_OK &&
+        gpdf_doc_cached_bytes(doc) >= doc->limits.max_cache_bytes / 4) {
+      unread(doc, had, streams);
+      doc->decoded_total = decoded_total;
+      result = gpdf_arena_create(doc->allocator, &doc->cache);
+    }
+  }
+  unread(doc, had, streams);
+  doc->cache = kept;
+  doc->stream_bytes = stream_bytes;
+  doc->decoded_total = decoded_total;
+  doc->reread = reread;
+  doc->repaired = repaired;
+  doc->allocator->free_fn(doc->allocator->ctx, had);
+  *out = highest;
+  return result;
+}
+
 static void forget(GPDF_Doc * doc) {
   size_t i;
   while (doc->streams) {

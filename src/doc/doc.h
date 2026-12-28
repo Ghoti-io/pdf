@@ -97,6 +97,10 @@ struct GPDF_Doc {
   size_t password_length;
   unsigned depth;
 
+  /* The highest number the file refers to, once an add has asked. */
+  uint32_t referenced;
+  bool have_referenced;
+
   bool strict;
   bool repaired;
   bool rebuilt; /* `slots` are what a scan found. */
@@ -141,6 +145,16 @@ size_t gpdf_doc_slot(const GPDF_Doc * doc, uint32_t number);
 static inline uint16_t gpdf_slot_generation(const gpdf_Slot * slot) {
   return slot->kind == GPDF_ENTRY_OFFSET ? slot->generation : 0;
 }
+
+/*
+ * The highest object number at or below `most` that the trailer or any object
+ * of the file refers to; 0 for none.  A change's references do not count: they
+ * are the caller's own.  Every object is read, into a
+ * cache of its own that is dropped again: what the caller holds stays, and
+ * nothing is added to what is cached.  An object that cannot be read refers to
+ * nothing.
+ */
+GPDF_Result gpdf_doc_referenced(GPDF_Doc * doc, uint32_t most, uint32_t * out);
 
 /* The slot of what a reference names, the changes counted; `slot_count` for
  * nothing. */

@@ -70,6 +70,11 @@ GPDF_API GPDF_Result gpdf_doc_set(GPDF_Doc * doc, GPDF_Ref ref,
 /**
  * Add an object, with a number not used before.
  *
+ * The number is above every entry of the file, its `/Size`, and every number
+ * the file refers to, so that a reference to a missing object is not made to
+ * mean the new one.  To know that last, the first add reads every object of the
+ * file once; nothing of that is kept.
+ *
  * @param out Receives the reference that names it.
  * @return As gpdf_doc_set(), and ::GPDF_ERR_LIMIT when no number is left.
  */

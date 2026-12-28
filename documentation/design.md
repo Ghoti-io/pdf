@@ -225,6 +225,13 @@ may be changed like any other: those objects are first copied into the changes,
 so that none depends on it. `gpdf_doc_entry()` goes on saying what the file
 says.
 
+An added object takes a number above the file's entries, its `/Size`, and
+every number the file refers to. The last matters for damaged files: a
+reference to a missing object would otherwise come to mean the new one, and a
+page tree or an annotation list would change under the caller. It costs one
+reading of the whole file, at the first add; the objects read are dropped again,
+so what the caller holds stays.
+
 ## Appending a change
 
 The source is copied byte for byte, then each changed object is written under
@@ -390,10 +397,6 @@ is fitted to the rectangle.
 
 Removing one removes its popup, and replies to it stay as replies to nothing.
 An annotation written inline in the page's array is changed there.
-
-A known gap, not only of annotations: an added object takes a number above the
-file's entries and `/Size`. A damaged file that refers to a higher number finds
-the new object there.
 
 `make annot` and `make annot-check` show each sample file's annotations to
 pdf.js, and a copy with one of each made type added to pdf.js and PDFium. Where
