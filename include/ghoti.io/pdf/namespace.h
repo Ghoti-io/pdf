@@ -355,6 +355,8 @@
 #define gpdf_doc_signature GHOTIIO_PDF(gpdf_doc_signature)
 #define gpdf_doc_signature_verify GHOTIIO_PDF(gpdf_doc_signature_verify)
 #define gpdf_signature_report_clear GHOTIIO_PDF(gpdf_signature_report_clear)
+#define gpdf_doc_signature_trust GHOTIIO_PDF(gpdf_doc_signature_trust)
+#define gpdf_trust_report_clear GHOTIIO_PDF(gpdf_trust_report_clear)
 #define gpdf_doc_revision_count GHOTIIO_PDF(gpdf_doc_revision_count)
 #define gpdf_doc_revision_length GHOTIIO_PDF(gpdf_doc_revision_length)
 #define gpdf_source_create_slice GHOTIIO_PDF(gpdf_source_create_slice)

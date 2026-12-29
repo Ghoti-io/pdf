@@ -1,0 +1,127 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io PDF.
+ *
+ * Ghoti.io PDF is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Lesser General Public License version 3 as published by
+ * the Free Software Foundation.
+ *
+ * Ghoti.io PDF is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * @file trust.h
+ *
+ * Whether the certificate a signature was made with is to be trusted: a path
+ * from it to one of the caller's anchors (RFC 5280), and evidence that none of
+ * the path was revoked.  signature.h answers whether the signature is sound;
+ * the two are separate answers.
+ *
+ * Nothing is fetched and no clock is read.  The caller gives the time, the
+ * anchors and what evidence it has; certificates, CRLs and OCSP responses the
+ * file carries, in its signature or its `/DSS`, are offered to the same checks
+ * and believed no further than their own signatures.  The report lists what
+ * would have to be fetched.
+ *
+ * Anchors are certification authorities.  A signer's own certificate among
+ * them does not make it trusted, as gcert_chain_build() has it.
+ *
+ * No time-stamp is read, so nothing in the file says when it was signed: the
+ * time is the caller's alone.
+ */
+
+#ifndef GHOTI_IO_GPDF_TRUST_H
+#define GHOTI_IO_GPDF_TRUST_H
+
+#include <ghoti.io/certificate/chain.h>
+#include <ghoti.io/certificate/revocation.h>
+#include <ghoti.io/certificate/trust.h>
+#include <ghoti.io/pdf/doc.h>
+#include <ghoti.io/pdf/macros.h>
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Whether the signer's certificate is trusted. */
+typedef enum GPDF_Trust {
+  GPDF_TRUST_NOT_CHECKED = 0, ///< There is no certificate to ask about.
+  GPDF_TRUST_TRUSTED,         ///< A path to an anchor, none of it revoked.
+  GPDF_TRUST_UNTRUSTED,       ///< No acceptable path to an anchor.
+  GPDF_TRUST_EXPIRED,         ///< A path only at some other time.
+  GPDF_TRUST_REVOKED,         ///< A certificate of the path is revoked.
+  /** A path, and no usable evidence that all of it is unrevoked. */
+  GPDF_TRUST_UNKNOWN_REVOCATION
+} GPDF_Trust;
+
+/** What a piece of evidence is. */
+typedef enum GPDF_EvidenceKind {
+  GPDF_EVIDENCE_CERTIFICATE = 0, ///< A certificate a path may run through.
+  GPDF_EVIDENCE_CRL,             ///< A CertificateList.
+  GPDF_EVIDENCE_OCSP             ///< An OCSPResponse.
+} GPDF_EvidenceKind;
+
+/** One piece of evidence, in DER. */
+typedef struct GPDF_Evidence {
+  GPDF_EvidenceKind kind;
+  const void * der;
+  size_t length;
+} GPDF_Evidence;
+
+/** What trust is judged against. */
+typedef struct GPDF_TrustOptions {
+  const GCERT_TrustStore * anchors; ///< Required.
+  int64_t time;                     ///< To judge at, seconds since 1970.
+  const GPDF_Evidence * evidence;   ///< What the caller holds or fetched.
+  size_t evidence_count;
+  /** NULL for the defaults, under which missing evidence is not trust. */
+  const GCERT_RevocationPolicy * policy;
+} GPDF_TrustOptions;
+
+/** What ::gpdf_doc_signature_trust found. */
+typedef struct GPDF_TrustReport {
+  GPDF_Trust trust;
+  /** Why there is no path, where there is none. */
+  GCERT_ChainFailure chain;
+  /** Trusted only because the policy fails soft. */
+  bool revocation_unchecked;
+  /** What the revocation check found for each certificate of the path, leaf
+   * first, and in its targets what there is to fetch; NULL without a path.
+   * The report's own. */
+  GCERT_RevocationResult * revocation;
+  size_t path_length; ///< Certificates in the path, the anchor among them.
+  size_t from_file;   ///< Pieces of evidence the file carries.
+} GPDF_TrustReport;
+
+/**
+ * Judge the trust in one signature's certificate, the `index`th as
+ * signature.h numbers them.  ::GPDF_OK whenever the report was made, whatever
+ * it says; release it with ::gpdf_trust_report_clear.
+ *
+ * @return ::GPDF_ERR_LIMIT for more certificates or evidence than one check
+ *   takes (128 certificates, 256 pairs of evidence and certificate).
+ */
+GPDF_API GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
+    const GPDF_TrustOptions * options, GPDF_TrustReport * out);
+
+/** Release what a report holds.  NULL is allowed. */
+GPDF_API void gpdf_trust_report_clear(GPDF_TrustReport * report);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // GHOTI_IO_GPDF_TRUST_H

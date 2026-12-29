@@ -28,12 +28,15 @@
 #include "../files.hpp"
 
 #include <ghoti.io/pdf/signature.h>
+#include <ghoti.io/pdf/trust.h>
 
 #include <ghoti.io/certificate/cms.h>
+#include <ghoti.io/certificate/x509.h>
 
 #include <gtest/gtest.h>
 
 #include <fstream>
+#include <vector>
 #include <sstream>
 
 using namespace files;
@@ -386,6 +389,157 @@ TEST(Signature, ADetachedFormMayNotCarryItsContent) {
   SignedFile bare(replaced(sample("pkcs7-rsa"), "/adbe.pkcs7.detached",
       "/adbe.pkcs7.sha1    "));
   EXPECT_EQ(Verified(bare).r.problems, GPDF_SIGNATURE_MALFORMED);
+}
+
+namespace {
+
+/* A file of the test hierarchy: root, an intermediate, a signer. */
+string pki(const string & name) {
+  std::ifstream in("tests/data/signatures/trust/" + name, std::ios::binary);
+  std::ostringstream out;
+  out << in.rdbuf();
+  EXPECT_FALSE(out.str().empty()) << name;
+  return out.str();
+}
+
+/* Judge `file`'s signature against the named anchor, with `held` of the
+ * hierarchy's lists and responses, an hour into the signer's validity plus
+ * `later`. */
+struct Judged {
+  GPDF_TrustReport r = {};
+  std::vector<string> bytes;
+
+  Judged(const string & file, const std::vector<string> & held = {},
+      const char * anchor = "root.der", int64_t later = 0,
+      bool soft = false) {
+    SignedFile loaded(file);
+    const string leaf = pki("signer.der");
+    GCERT_X509 signer;
+    EXPECT_EQ(gcert_x509_parse(leaf.data(), leaf.size(), &signer), GCERT_OK);
+    const int64_t time = signer.not_before + 3600 + later;
+    GCERT_TrustStore * anchors = nullptr;
+    EXPECT_EQ(gcert_trust_new(nullptr, nullptr, &anchors), GCERT_OK);
+    const string root = pki(anchor);
+    EXPECT_EQ(
+        gcert_trust_add_der(anchors, root.data(), root.size()), GCERT_OK);
+    for (const string & name : held) {
+      bytes.push_back(pki(name));
+    }
+    std::vector<GPDF_Evidence> evidence;
+    for (size_t i = 0; i < held.size(); i++) {
+      const string & name = held[i];
+      evidence.push_back(
+          {name.find(".crl") != string::npos    ? GPDF_EVIDENCE_CRL
+              : name.find("ocsp") != string::npos ? GPDF_EVIDENCE_OCSP
+                                                  : GPDF_EVIDENCE_CERTIFICATE,
+              bytes[i].data(), bytes[i].size()});
+    }
+    GCERT_RevocationPolicy policy;
+    gcert_revocation_policy_default(&policy);
+    policy.soft_fail = soft;
+    GPDF_TrustOptions options = {
+        anchors, time, evidence.data(), evidence.size(), &policy};
+    EXPECT_EQ(
+        gpdf_doc_signature_trust(loaded.doc, 0, &options, &r), GPDF_OK);
+    gcert_trust_free(anchors);
+  }
+  ~Judged() {
+    gpdf_trust_report_clear(&r);
+  }
+  size_t missing() const {
+    return r.revocation ? r.revocation->target_count : 0;
+  }
+};
+
+} // namespace
+
+TEST(Trust, EveryCombinationOfEvidence) {
+  const string signed_file = pki("signed.pdf");
+  const struct {
+    std::vector<string> held;
+    GPDF_Trust trust;
+    size_t missing;
+  } cases[] = {
+      {{}, GPDF_TRUST_UNKNOWN_REVOCATION, 2},
+      /* The intermediate's status, or the signer's, is not enough. */
+      {{"root.crl"}, GPDF_TRUST_UNKNOWN_REVOCATION, 1},
+      {{"ca.crl"}, GPDF_TRUST_UNKNOWN_REVOCATION, 1},
+      {{"signer.ocsp"}, GPDF_TRUST_UNKNOWN_REVOCATION, 1},
+      {{"root.crl", "ca.crl"}, GPDF_TRUST_TRUSTED, 0},
+      {{"root.crl", "signer.ocsp"}, GPDF_TRUST_TRUSTED, 0},
+      /* A response for the intermediate, not only for the signer. */
+      {{"ca.ocsp", "signer.ocsp"}, GPDF_TRUST_TRUSTED, 0},
+      {{"root.crl", "ca.crl", "signer.ocsp"}, GPDF_TRUST_TRUSTED, 0},
+      {{"root.crl", "ca-revoked.crl"}, GPDF_TRUST_REVOKED, 0},
+      {{"root.crl", "signer-revoked.ocsp"}, GPDF_TRUST_REVOKED, 0},
+      /* One good answer does not outweigh one that says revoked. */
+      {{"root.crl", "ca.crl", "signer-revoked.ocsp"}, GPDF_TRUST_REVOKED, 0},
+  };
+  for (const auto & c : cases) {
+    Judged j(signed_file, c.held);
+    string held;
+    for (const string & name : c.held) {
+      held += name + " ";
+    }
+    EXPECT_EQ(j.r.trust, c.trust) << held;
+    EXPECT_EQ(j.missing(), c.missing) << held;
+    EXPECT_EQ(j.r.path_length, 3u) << held;
+    EXPECT_EQ(j.r.from_file, 2u) << held;
+  }
+}
+
+TEST(Trust, TheFilesOwnEvidenceIsUsed) {
+  Judged j(pki("signed-dss.pdf"));
+  EXPECT_EQ(j.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_EQ(j.missing(), 0u);
+  EXPECT_FALSE(j.r.revocation_unchecked);
+  /* Two certificates in the signature; a certificate, two lists and a
+   * response in the /DSS. */
+  EXPECT_EQ(j.r.from_file, 6u);
+}
+
+TEST(Trust, NoPathAndNoCertificate) {
+  Judged stranger(pki("signed.pdf"), {}, "ca.der");
+  /* Anchored at the intermediate, the path is shorter. */
+  EXPECT_EQ(stranger.r.path_length, 2u);
+  /* A signer's certificate is not an anchor for itself unless it signed
+   * itself. */
+  Judged leaf(pki("signed.pdf"), {}, "signer.der");
+  EXPECT_EQ(leaf.r.trust, GPDF_TRUST_UNTRUSTED);
+  /* Not even a certificate that signed itself. */
+  SignedFile own(sample("pkcs7-rsa"));
+  Verified verified(own);
+  GCERT_TrustStore * anchors = nullptr;
+  ASSERT_EQ(gcert_trust_new(nullptr, nullptr, &anchors), GCERT_OK);
+  ASSERT_EQ(gcert_trust_add_der(anchors, verified.r.certificate,
+                verified.r.certificate_len),
+      GCERT_OK);
+  GCERT_X509 certificate;
+  ASSERT_EQ(gcert_x509_parse(verified.r.certificate,
+                verified.r.certificate_len, &certificate),
+      GCERT_OK);
+  GPDF_TrustOptions options = {
+      anchors, certificate.not_before + 3600, nullptr, 0, nullptr};
+  GPDF_TrustReport itself = {};
+  ASSERT_EQ(
+      gpdf_doc_signature_trust(own.doc, 0, &options, &itself), GPDF_OK);
+  EXPECT_EQ(itself.trust, GPDF_TRUST_UNTRUSTED);
+  gpdf_trust_report_clear(&itself);
+  gcert_trust_free(anchors);
+  Judged other(sample("pkcs7-rsa"));
+  EXPECT_EQ(other.r.trust, GPDF_TRUST_UNTRUSTED);
+  EXPECT_EQ(other.r.chain, GCERT_CHAIN_UNKNOWN_ISSUER);
+  EXPECT_EQ(other.r.revocation, nullptr);
+  Judged early(pki("signed.pdf"), {"root.crl", "ca.crl"}, "root.der",
+      -INT64_C(3650) * 86400);
+  EXPECT_EQ(early.r.trust, GPDF_TRUST_EXPIRED);
+}
+
+TEST(Trust, SoftFailTrustsAndSaysSo) {
+  Judged j(pki("signed.pdf"), {}, "root.der", 0, true);
+  EXPECT_EQ(j.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_TRUE(j.r.revocation_unchecked);
+  EXPECT_EQ(j.missing(), 2u);
 }
 
 int main(int argc, char ** argv) {

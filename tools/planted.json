@@ -2660,5 +2660,59 @@
     "tests": [
       "testPages"
     ]
+  },
+  {
+    "id": "trust-dss-unread",
+    "file": "doc/trust.c",
+    "find": "    if (result == GPDF_OK) {\n      result = from_dss(g);\n    }\n",
+    "replace": "",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-evidence-for-the-leaf-only",
+    "file": "doc/trust.c",
+    "find": "  for (size_t position = 0; position + 1 < length; position++) {\n",
+    "replace": "  for (size_t position = 0; position < 1; position++) {\n",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-soft-fail-unsaid",
+    "file": "doc/trust.c",
+    "find": "    out->revocation_unchecked = true;\n",
+    "replace": "",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-revoked-as-unknown",
+    "file": "doc/trust.c",
+    "find": "    out->trust = GPDF_TRUST_REVOKED;\n",
+    "replace": "    out->trust = GPDF_TRUST_UNKNOWN_REVOCATION;\n",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-expired-as-untrusted",
+    "file": "doc/trust.c",
+    "find": "        ? GPDF_TRUST_EXPIRED\n",
+    "replace": "        ? GPDF_TRUST_UNTRUSTED\n",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-message-unread",
+    "file": "doc/trust.c",
+    "find": "      result = add_from_file(\n          g, GPDF_EVIDENCE_CERTIFICATE, c->encoding, c->encoding_len);\n",
+    "replace": "      result = GPDF_OK;\n",
+    "tests": [
+      "testSignature"
+    ]
   }
 ]

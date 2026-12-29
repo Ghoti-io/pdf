@@ -11,6 +11,7 @@ assembled here and signed with openssl.  The keys are made afresh each run and
 thrown away: only the signed files are kept.  Run in the oracle image:
 
     python3 -I tools/signatures/make.py tests/data/signatures
+    python3 -I tools/signatures/make.py tests/data/signatures trust
 """
 import hashlib
 import io
@@ -88,8 +89,101 @@ def old_form(subfilter, extra, make):
     return data[:start + 1] + made.ljust(ROOM, b"0") + data[end - 1:]
 
 
+def trust(out, work):
+    """A signer under an intermediate under a root, with their lists and
+    responses, and the signed file with and without a /DSS."""
+    from asn1crypto import crl, ocsp, pem, x509
+    from pyhanko.sign.validation.dss import DocumentSecurityStore
+
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+
+    def usage(name):
+        return ("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,"
+                "keyCertSign,cRLSign\n" if name != "signer" else
+                "keyUsage=critical,digitalSignature,nonRepudiation\n")
+
+    run("openssl", "req", "-x509", *ec, "-days", "36500", "-subj",
+        "/CN=Ghoti test root", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+        "-keyout", work / "root.key", "-out", work / "root.pem")
+    for name, issuer, serial in (("ca", "root", "01"), ("signer", "ca", "02")):
+        (work / "ext").write_text(usage(name))
+        run("openssl", "req", *ec, "-new", "-subj", "/CN=Ghoti test " + name,
+            "-keyout", work / (name + ".key"), "-out", work / (name + ".req"))
+        run("openssl", "x509", "-req", "-days", "36500", "-set_serial",
+            "0x" + serial, "-in", work / (name + ".req"), "-CA",
+            work / (issuer + ".pem"), "-CAkey", work / (issuer + ".key"),
+            "-extfile", work / "ext", "-out", work / (name + ".pem"))
+
+    for name in ("root", "ca", "signer"):
+        run("openssl", "x509", "-in", work / (name + ".pem"), "-outform",
+            "DER", "-out", out / (name + ".der"))
+    (work / "conf").write_text(
+        "[ca]\ndefault_ca=d\n[d]\ndatabase=%s\ndefault_md=sha256\n"
+        % (work / "index"))
+    # An index line: status, expiry, revocation, serial, file, subject.
+    good = "V\t21260101000000Z\t\t%s\tunknown\t/CN=Ghoti test %s\n"
+    gone = "R\t21260101000000Z\t260101000000Z\t%s\tunknown\t/CN=Ghoti test %s\n"
+
+    def listed(issuer, line, name):
+        (work / "index").write_text(line)
+        run("openssl", "ca", "-gencrl", "-config", work / "conf", "-cert",
+            work / (issuer + ".pem"), "-keyfile", work / (issuer + ".key"),
+            "-crldays", "36000", "-out", work / "list.pem")
+        run("openssl", "crl", "-in", work / "list.pem", "-outform", "DER",
+            "-out", out / name)
+
+    listed("root", good % ("01", "ca"), "root.crl")
+    listed("ca", good % ("02", "signer"), "ca.crl")
+    listed("ca", gone % ("02", "signer"), "ca-revoked.crl")
+    run("openssl", "ocsp", "-issuer", work / "ca.pem", "-cert",
+        work / "signer.pem", "-no_nonce", "-reqout", work / "request")
+    for line, name in ((good, "signer.ocsp"), (gone, "signer-revoked.ocsp")):
+        (work / "index").write_text(line % ("02", "signer"))
+        run("openssl", "ocsp", "-index", work / "index", "-CA",
+            work / "ca.pem", "-rsigner", work / "ca.pem", "-rkey",
+            work / "ca.key", "-reqin", work / "request", "-ndays", "36000",
+            "-respout", out / name)
+
+    run("openssl", "ocsp", "-issuer", work / "root.pem", "-cert",
+        work / "ca.pem", "-no_nonce", "-reqout", work / "request")
+    (work / "index").write_text(good % ("01", "ca"))
+    run("openssl", "ocsp", "-index", work / "index", "-CA",
+        work / "root.pem", "-rsigner", work / "root.pem", "-rkey",
+        work / "root.key", "-reqin", work / "request", "-ndays", "36000",
+        "-respout", out / "ca.ocsp")
+
+    signer = signers.SimpleSigner.load(
+        str(work / "signer.key"), str(work / "signer.pem"),
+        ca_chain_files=(str(work / "ca.pem"),))
+    signed = io.BytesIO()
+    signers.sign_pdf(
+        IncrementalPdfFileWriter(io.BytesIO(pdf(BLANK)), strict=False),
+        signers.PdfSignatureMetadata(field_name="Signed",
+                                     md_algorithm="sha256",
+                                     subfilter=SigSeedSubFilter.PADES),
+        signer=signer, output=signed)
+    (out / "signed.pdf").write_bytes(signed.getvalue())
+
+    def certificate(name):
+        return x509.Certificate.load((out / (name + ".der")).read_bytes())
+
+    stored = io.BytesIO(signed.getvalue())
+    DocumentSecurityStore.add_dss(
+        stored, sig_contents=None,
+        certs=[certificate("ca")],
+        crls=[crl.CertificateList.load((out / n).read_bytes())
+              for n in ("root.crl", "ca.crl")],
+        ocsps=[ocsp.OCSPResponse.load((out / "signer.ocsp").read_bytes())])
+    (out / "signed-dss.pdf").write_bytes(stored.getvalue())
+
+
 def main():
     out = pathlib.Path(sys.argv[1])
+    if sys.argv[2:] == ["trust"]:
+        with tempfile.TemporaryDirectory() as scratch:
+            (out / "trust").mkdir(exist_ok=True)
+            trust(out / "trust", pathlib.Path(scratch))
+        return
     with tempfile.TemporaryDirectory() as scratch:
         work = pathlib.Path(scratch)
         rsa = key(work, "rsa", "rsa")

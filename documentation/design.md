@@ -510,8 +510,8 @@ back what is written.
 
 Verifying a signature answers two questions and keeps them apart: whether the
 bytes it covers are the bytes that were signed, and whether it verifies with the
-signer's certificate. Whether that certificate is to be trusted, and what later
-revisions changed, are separate questions and are not answered.
+signer's certificate. Whether that certificate is to be trusted is asked
+separately (below); what later revisions changed is not answered.
 
 `/ByteRange` says which bytes were signed, and the file says it, so it is not
 believed. It must be two ranges, the first from the start of the file, and what
@@ -538,6 +538,19 @@ signature that only the catalog's `/Perms` refers to is not one of them.
 
 Nothing here reads the clock or the network. The time a signature claims is
 reported as a claim.
+
+`gpdf_doc_signature_trust()` builds a path from the signer's certificate to one
+of the caller's anchors and has the certificate library check it for
+revocation, at the caller's time. Certificates, CRLs and OCSP responses come
+from the caller, the signature's own message (its certificates and revocation
+fields, and Adobe's revocation attribute) and the `/DSS`'s `/Certs`, `/CRLs`
+and `/OCSPs`; `/VRI` is not read. The file does not say which certificate a
+list or response is for, so each is offered for every certificate checked, and
+believed only as far as its own signature goes. What is missing is in the
+result's targets: the certificate, its issuer, the request and the URLs. A
+path and no usable evidence is not trust, unless the policy says to fail soft,
+and the report then says so. With no time-stamp read, a file signed long ago
+and judged today needs evidence fresh today.
 
 ## Attached files
 

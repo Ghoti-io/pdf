@@ -39,6 +39,7 @@
 #include "../../tools/rewrite/same.h"
 
 #include <ghoti.io/pdf/signature.h>
+#include <ghoti.io/pdf/trust.h>
 #include <ghoti.io/pdf/pdf.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -637,6 +638,20 @@ static void walk_signatures(GPDF_Doc * doc) {
     GPDF_SignatureReport report;
     if (gpdf_doc_signature_verify(doc, i, &report) == GPDF_OK) {
       gpdf_signature_report_clear(doc, &report);
+    }
+    /* With no anchor nothing is trusted, and the file's evidence is still
+     * gathered. */
+    GCERT_TrustStore * anchors = NULL;
+    if (gcert_trust_new(NULL, NULL, &anchors) == GCERT_OK) {
+      GPDF_TrustOptions options = {anchors, 0, NULL, 0, NULL};
+      GPDF_TrustReport trust;
+      if (gpdf_doc_signature_trust(doc, i, &options, &trust) == GPDF_OK) {
+        if (trust.trust == GPDF_TRUST_TRUSTED) {
+          abort();
+        }
+        gpdf_trust_report_clear(&trust);
+      }
+      gcert_trust_free(anchors);
     }
   }
   if (gpdf_doc_revision_count(doc, &count) != GPDF_OK) {
