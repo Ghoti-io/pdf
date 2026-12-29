@@ -573,6 +573,9 @@ forms: $(FORMS_FILL) ## Fill the corpus's forms, for forms-check
 forms-check: ## Ask qpdf, PDFium and pdf.js what `make forms` filled in
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/forms/check.py $(FORMS_DIR) tools/forms/expected.txt
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/forms/check.mjs $(FORMS_DIR) tools/forms/expected.txt
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/forms/pdftk.py give $(FORMS_DIR)
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(FORMS_FILL) --import $(FORMS_DIR)
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/forms/pdftk.py take $(FORMS_DIR) tools/forms/expected.txt
 
 # What each sample file says about itself, held to what pdf.js reads; and each
 # file with everything taken out, for pdf.js to find none of it in.

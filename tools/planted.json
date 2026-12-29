@@ -2558,7 +2558,7 @@
   {"id": "form-widgets-not-turned", "file": "doc/form.c", "find": "result = change(doc, arena, t->widgets[i], STATE, &shown, 1);", "replace": "(void)shown;", "tests": ["testForm"]},
   {"id": "form-stale-drawing-kept", "file": "doc/form.c", "find": "result = change(doc, arena, t->widgets[i], STALE, &nothing, 1);", "replace": "(void)nothing;", "tests": ["testForm"]},
   {"id": "form-hidden-field-exported", "file": "doc/fdf.c", "find": "!(field.flags & GPDF_FIELD_NO_EXPORT) &&", "replace": "true &&", "tests": ["testForm"]},
-  {"id": "form-return-lost-in-xml", "file": "doc/fdf.c", "find": "text(w, \"&#13;\");", "replace": "text(w, \"\\r\");", "tests": ["testForm"]},
+  {"id": "form-return-lost-in-xml", "file": "doc/fdf.c", "find": "gpdf_buffer_append(out, \"&#13;\", 5)", "replace": "gpdf_buffer_append(out, \"\\r\", 1)", "tests": ["testForm"]},
  {
    "id": "save-locked-attachment-enciphered",
    "file": "doc/save.c",
@@ -2603,5 +2603,16 @@
    "tests": [
      "testAssemble"
    ]
- }
+ },
+{"id": "fdf-annot-actions-taken", "file": "doc/annot_data.c", "find": "\"StructParent\", \"A\", \"AA\",", "replace": "\"StructParent\", \"AA\", \"AA\",", "tests": ["testAnnot_data"]},
+{"id": "fdf-annot-link-taken", "file": "doc/annot_data.c", "find": "\"Link\", \"Movie\", \"Widget\"", "replace": "\"Movie\", \"Movie\", \"Widget\"", "tests": ["testAnnot_data"]},
+{"id": "fdf-annot-brings-page", "file": "doc/annot_data.c", "find": "  return !strcmp((const char *)name, \"Page\") ||\n", "replace": "  return !strcmp((const char *)name, \"Pag\") ||\n", "tests": ["testAnnot_data"]},
+{"id": "annot-same-name-added", "file": "doc/annot_data.c", "find": "    item->replaces = item->ref.number != 0;", "replace": "    item->replaces = false;", "tests": ["testAnnot_data"]},
+{"id": "annot-reply-lost", "file": "doc/annot_data.c", "find": "      result = link_to(r, item, \"IRT\", reply);", "replace": "      result = GPDF_OK;", "tests": ["testAnnot_data"]},
+{"id": "xfdf-color-scale", "file": "doc/annot_data.c", "find": "value / 255.0, &items[i]", "replace": "value / 256.0, &items[i]", "tests": ["testAnnot_data"]},
+{"id": "xfdf-rect-not-required", "file": "doc/annot_data.c", "find": "(b.bad || !has(&b, \"Rect\") ||", "replace": "(b.bad ||", "tests": ["testAnnot_data"]},
+{"id": "xfdf-filter-ignored", "file": "doc/annot_data.c", "find": "held[count + 1] = is(mode, mode_length, \"filtered\") && filter", "replace": "held[count + 1] = is(mode, mode_length, \"filterex\") && filter", "tests": ["testAnnot_data"]},
+{"id": "xfdf-gray-as-black", "file": "doc/annot_data.c", "find": "    double v = n == 1 ? value[0]\n", "replace": "    double v = n == 1 ? 0\n", "tests": ["testAnnot_data"]},
+{"id": "encrypt-stream-as-value", "file": "crypt/secure.c", "find": "  if (object->type == GPDF_OBJECT_STREAM) {\n    return GPDF_ERR_CORRUPT;", "replace": "  if (object->type == GPDF_OBJECT_STREAM && !doc) {\n    return GPDF_ERR_CORRUPT;", "tests": ["testCrypt"]},
+{"id": "scan-within-scan-leaks", "file": "doc/repair.c", "find": "  if (result == GPDF_OK && !doc->scanned) {", "replace": "  if (result == GPDF_OK) {", "tests": ["testCrypt"]}
 ]

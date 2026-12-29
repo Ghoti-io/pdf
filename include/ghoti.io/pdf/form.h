@@ -223,8 +223,8 @@ typedef struct GPDF_FormImport {
 
 /**
  * Set the values that FDF or XFDF data names; which it is, is read from the
- * data.  Fields it does not name keep theirs.  Annotations, actions and
- * scripts in the data are not taken.
+ * data.  Fields it does not name keep theirs.  Actions and scripts in the
+ * data are not taken; annotations are gpdf_doc_annotation_import()'s.
  *
  * @return ::GPDF_OK, also where some were unknown or refused;
  *   ::GPDF_ERR_FORMAT for neither format; ::GPDF_ERR_CORRUPT for data that
@@ -233,6 +233,48 @@ typedef struct GPDF_FormImport {
  */
 GPDF_API GPDF_Result gpdf_doc_form_import(GPDF_Doc * doc, const void * data,
     size_t length, GPDF_FormImport * report);
+
+/**
+ * The annotations of every page as FDF (12.7.7.3.4) or XFDF.
+ *
+ * FDF holds each dictionary with what it refers to, appearances and attached
+ * files among them.  It takes no links, movies, widgets, printer's marks,
+ * screens or trap networks, as the standard says, and no actions.
+ *
+ * XFDF holds what it has names for: the members of the types it has elements
+ * for (text, the four markups, line, circle, square, caret, polygon, polyline,
+ * stamp, ink, free text, file attachment, sound, redaction and projection, and
+ * popups).  It takes no appearance, and no link.  A gray or CMYK color is
+ * written as RGB, a CMYK one by the standard's simple formula.
+ *
+ * @param out Receives the bytes; release with gpdf_decoded_clear() and the same
+ *   allocator.
+ */
+GPDF_API GPDF_Result gpdf_doc_annotation_export(GPDF_Doc * doc,
+    GPDF_FormFormat format, const GPDF_Allocator * allocator,
+    GPDF_Decoded * out);
+
+/** What an import of annotations did. */
+typedef struct GPDF_AnnotationImport {
+  size_t added;    ///< Annotations put on their page.
+  size_t replaced; ///< Those that took the place of one of the same name.
+  size_t no_page;  ///< For a page the document does not have.
+  size_t refused;  ///< Of a type not taken, or with a member not of its form.
+} GPDF_AnnotationImport;
+
+/**
+ * Add the annotations of FDF or XFDF data to their pages.
+ *
+ * One whose name (`/NM`) is that of an annotation on its page takes its place,
+ * and what replied to the old one replies to the new.  Actions are not taken,
+ * and of XFDF no appearance or rich text outside what gpdf_doc_annotation_export()
+ * writes.
+ *
+ * @return As gpdf_doc_form_import().  A failure part way leaves what was
+ *   placed before it.
+ */
+GPDF_API GPDF_Result gpdf_doc_annotation_import(GPDF_Doc * doc,
+    const void * data, size_t length, GPDF_AnnotationImport * report);
 
 #ifdef __cplusplus
 }

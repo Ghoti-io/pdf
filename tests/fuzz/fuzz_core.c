@@ -669,6 +669,48 @@ static void imported(const uint8_t * data, size_t size) {
   gpdf_source_destroy(source);
 }
 
+/* The bytes as annotations for a document of two pages that has one. */
+static void annotations_in(const uint8_t * data, size_t size) {
+  static const char PAGES[] =
+      "%PDF-1.7\n1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj\n2 0 obj "
+      "<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>> endobj\n3 0 obj <</Type "
+      "/Page /Parent 2 0 R /Annots [5 0 R]>> endobj\n4 0 obj <</Type /Page "
+      "/Parent 2 0 R>> endobj\n5 0 obj <</Type /Annot /Subtype /Text /NM (n) "
+      "/Rect [0 0 1 1]>> endobj\ntrailer <</Root 1 0 R>>\n";
+  GPDF_Source * source = NULL;
+  GPDF_Doc * doc = NULL;
+  GPDF_AnnotationImport report;
+
+  if (gpdf_source_create_memory(NULL, PAGES, sizeof PAGES - 1, &source) !=
+          GPDF_OK ||
+      gpdf_doc_load(NULL, source, NULL, &doc) != GPDF_OK) {
+    abort();
+  }
+  if (gpdf_doc_annotation_import(doc, data, size, &report) == GPDF_OK &&
+      (report.added || report.replaced)) {
+    /* What was taken can be written, and what is written can be taken. */
+    for (int f = GPDF_FORM_FDF; f <= GPDF_FORM_XFDF; f++) {
+      GPDF_Decoded out = {0};
+      GPDF_Result result =
+          gpdf_doc_annotation_export(doc, (GPDF_FormFormat)f, NULL, &out);
+      if (result == GPDF_OK) {
+        result = gpdf_doc_annotation_import(doc, out.data, out.length, &report);
+        gpdf_decoded_clear(&out, NULL);
+        if (result == GPDF_OK) {
+          saw[31] = 1;
+          continue;
+        }
+      }
+      if (result != GPDF_ERR_UNSUPPORTED && result != GPDF_ERR_LIMIT &&
+          result != GPDF_ERR_CORRUPT) {
+        abort();
+      }
+    }
+  }
+  gpdf_doc_free(doc);
+  gpdf_source_destroy(source);
+}
+
 /* Both documents say the same, whichever order they are asked in. */
 static void features(GPDF_Doc * one_doc, GPDF_Doc * other) {
   static GPDF_Result (*const ASK[])(GPDF_Doc *, uint64_t *) = {
@@ -706,7 +748,7 @@ static bool may_refuse(GPDF_Result result) {
  * and rewrites to itself.
  */
 static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
-    bool strict, uint8_t flags) {
+    bool strict, uint8_t flags, const GPDF_Limits * limits) {
   GPDF_SaveOptions save;
   GPDF_LoadOptions options;
   GPDF_Source * one_source = NULL;
@@ -760,6 +802,14 @@ static void rewritten(const uint8_t * data, size_t size, GPDF_Doc * doc,
   options_of(&options, true);
   result = gpdf_doc_load(NULL, two_source, &options, &reloaded);
   options.strict = strict;
+  /* What is read, and whether it is repaired, can turn on the limits, so the
+   * original is read under the ones `doc` was, but for the cache's: the
+   * comparison cannot trim, and would fill a small one. */
+  GPDF_Limits reading = *limits;
+  GPDF_Limits defaults;
+  gpdf_limits_default(&defaults);
+  reading.max_cache_bytes = defaults.max_cache_bytes;
+  options.limits = &reading;
   if (result != GPDF_OK ||
       gpdf_doc_load(NULL, one_source, &options, &original) != GPDF_OK) {
     abort();
@@ -1189,7 +1239,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
     }
     features(from_memory, from_callbacks);
     saw[11] |= gpdf_doc_is_repaired(from_memory);
-    rewritten(data, size, from_memory, options.strict, flags);
+    rewritten(data, size, from_memory, options.strict, flags, &limits);
     appended(data, size, options.strict, flags);
     assembled(data, size, options.strict, flags);
     sanitized(data, size, options.strict, flags);
@@ -1321,6 +1371,7 @@ int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   filtered(data + 1, size - 1);
   operators(data + 1, size - 1, &limits);
   imported(data + 1, size - 1);
+  annotations_in(data + 1, size - 1);
   encoded(data + 1, size - 1);
   loaded(data + 1, size - 1, data[0]);
   return 0;

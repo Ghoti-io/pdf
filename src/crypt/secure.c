@@ -81,6 +81,10 @@ static GPDF_Result flatten(GPDF_Doc * doc, const GPDF_Object * object,
   if (depth > DICTIONARY_DEPTH) {
     return GPDF_ERR_CORRUPT;
   }
+  /* Nothing of a security handler's dictionary is a stream. */
+  if (object->type == GPDF_OBJECT_STREAM) {
+    return GPDF_ERR_CORRUPT;
+  }
   if (object->type != GPDF_OBJECT_ARRAY &&
       object->type != GPDF_OBJECT_DICTIONARY) {
     return gpdf_object_copy(doc->fixed, object, 1, out);

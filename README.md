@@ -57,7 +57,8 @@ The library has not had its first release, so any of this can still change.
 - Forms ([`form.h`](include/ghoti.io/pdf/form.h)): the fields with what they
   inherit, setting a value, making text, check box, radio, combo and list
   fields, and reading and writing values as FDF and XFDF. Setting a value does
-  not draw it: the file asks the reader to.
+  not draw it: the file asks the reader to. Annotations are written and read as
+  FDF and XFDF too.
 - Attached files: listing, reading, adding and removing them
   ([`attach.h`](include/ghoti.io/pdf/attach.h)).
 - What the document asks a viewer to do, such as running a script or opening an

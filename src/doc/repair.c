@@ -683,14 +683,18 @@ GPDF_Result gpdf_doc_scan(GPDF_Doc * doc) {
       }
     }
   }
-  if (result == GPDF_OK) {
+  /* Reading the security handler can follow a reference that sets off a scan
+   * inside this one.  Its result is the same file's, and stands. */
+  if (result == GPDF_OK && !doc->scanned) {
     apply_deletions(&scan);
     doc->found = scan.found;
     doc->found_count = scan.count;
     doc->scanned = true;
   } else {
     doc->allocator->free_fn(doc->allocator->ctx, scan.found);
-    doc->trailer_count = 0;
+    if (!doc->scanned) {
+      doc->trailer_count = 0;
+    }
   }
   doc->allocator->free_fn(doc->allocator->ctx, holders);
   doc->allocator->free_fn(doc->allocator->ctx, scan.streams);

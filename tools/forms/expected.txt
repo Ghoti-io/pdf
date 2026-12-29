@@ -6,3 +6,25 @@ qpdf	8.6-t01-fail-a.pdf		The page lists no annotations; the field is in the f
 pdfium	8.6-t01-fail-a.pdf		The same.
 pdfjs	issue15092.pdf	total	Two fields share the name; pdf.js tells both.
 pdfjs	issue15096.pdf	Group1	The widgets name the field and have no /Parent, so pdf.js sees no field.
+# pdftk: a second implementation of FDF and XFDF (tools/forms/pdftk.py):
+# "pdftk", the step, the file and why.
+pdftk	fdf	PDFBOX-3148-2-fuzzed.pdf	pdftk cannot read the file
+pdftk	fdf	8.10.2.3-t01-fail-a.pdf	pdftk fails drawing the appearance
+pdftk	fdf	issue15096.pdf	pdftk mixes up radio buttons that share a name
+pdftk	fdf	issue22713.pdf	the field is flagged not to be exported
+pdftk	fdf	8.6-t01-fail-a.pdf	pdftk does not fill the field, though the name given is byte for byte the file's
+pdftk	xfdf	PDFBOX-3148-2-fuzzed.pdf	pdftk cannot read the file
+pdftk	xfdf	8.10.2.3-t01-fail-a.pdf	pdftk fails drawing the appearance
+pdftk	xfdf	issue15096.pdf	pdftk mixes up radio buttons that share a name
+pdftk	xfdf	issue22713.pdf	the field is flagged not to be exported
+pdftk	xfdf	8.6-t01-fail-a.pdf	pdftk does not fill the field, though the name given is byte for byte the file's
+pdftk	open	secHandler.pdf	pdftk does not know the security handler
+pdftk	take	8.6-t01-fail-a.pdf	pdftk does not export the field
+pdftk	take	issue15096.pdf	pdftk exports /Off for a button that is on
+pdftk	take	issue15092.pdf	two fields share a name, and pdftk exports the other's value
+pdftk	take	annotation-choice-widget.pdf	pdftk exports an empty string for a list with several chosen
+pdftk	take	issue16500.pdf	pdftk exports an empty string for a list with several chosen
+pdftk	take	issue17492.pdf	pdftk exports an empty string for a list with several chosen
+pdftk	take	issue22720.pdf	pdftk exports an empty string for a list with several chosen
+pdftk	take	issue14023.pdf	pdftk exports the option rather than the state, and widgets share it
+pdftk	take	opt_demo.pdf	pdftk exports the option rather than the state, and widgets share it

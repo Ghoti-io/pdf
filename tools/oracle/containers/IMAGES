@@ -12,6 +12,7 @@ qpdf	localhost/ghoti-pdf-oracle-peers:p0	12.2.0	file structure, cross-reference 
 mutool	localhost/ghoti-pdf-oracle-peers:p0	1.25.1	structure, repair, decryption, pixels, text
 poppler	localhost/ghoti-pdf-oracle-peers:p0	25.03.0	pixels (Cairo and Splash), text, signatures (NSS)
 ghostscript	localhost/ghoti-pdf-oracle-peers:p0	10.05.1	pixels
+pdftk	localhost/ghoti-pdf-oracle-peers:p0	3.3.3	forms
 pdfium	localhost/ghoti-pdf-oracle-peers:p0	161.0.8216.0	structure, repair, decryption, pixels, text
 pyhanko	localhost/ghoti-pdf-oracle-peers:p0	0.38.2	signatures, incremental-update analysis
 openssl	localhost/ghoti-pdf-oracle-peers:p0	3.5.7	CMS and digests

@@ -26,6 +26,11 @@
  * LIST, where LIST names one file to a line.  Writes OUT-DIR/N.pdf and
  * OUT-DIR/N.tsv: kind, name in hexadecimal, and the values in hexadecimal; for
  * a button with options, `=` and the export value the state stands for.
+ * OUT-DIR/N.fdf and N.xfdf are the values exported.
+ *
+ * With --import OUT-DIR instead, each file of OUT-DIR/files takes the values of
+ * OUT-DIR/N.theirs.fdf, another program's export, and N.theirs.tsv says what it
+ * then holds, in the same form.
  */
 
 #include <ghoti.io/pdf/pdf.h>
@@ -91,6 +96,94 @@ static int fill(GPDF_Doc * doc, size_t index, const GPDF_Field * f) {
       gpdf_doc_field_set(doc, index, values, count) == GPDF_OK;
 }
 
+static void write_fields(FILE * tsv, GPDF_Doc * doc, const char * wanted) {
+  size_t count = 0;
+  if (gpdf_doc_field_count(doc, &count) != GPDF_OK) {
+    return;
+  }
+  for (size_t i = 0; i < count && i < MOST_FIELDS; i++) {
+    GPDF_Field f;
+    if ((wanted && !wanted[i]) || gpdf_doc_field(doc, i, &f) != GPDF_OK) {
+      continue;
+    }
+    fprintf(tsv, "%d\t", (int)f.type);
+    hex(tsv, f.name);
+    for (size_t v = 0; v < f.value_count; v++) {
+      fputc('\t', tsv);
+      hex(tsv, f.values[v]);
+    }
+    /* Some readers tell a button's value as its option's. */
+    for (size_t k = 0; f.value_count == 1 && k < f.option_count &&
+        k < f.widget_count; k++) {
+      if ((f.type == GPDF_FIELD_CHECK_BOX || f.type == GPDF_FIELD_RADIO) &&
+          f.widgets[k].on_state &&
+          !strcmp(f.widgets[k].on_state, f.values[0])) {
+        fputs("\t=", tsv);
+        hex(tsv, f.options[k].export_value);
+        break;
+      }
+    }
+    fputc('\n', tsv);
+  }
+}
+
+static int export_to(
+    GPDF_Doc * doc, GPDF_FormFormat format, const char * name) {
+  GPDF_Decoded data;
+  if (gpdf_doc_form_export(doc, format, NULL, &data) != GPDF_OK) {
+    return 0;
+  }
+  FILE * out = fopen(name, "wb");
+  int done = out && fwrite(data.data, 1, data.length, out) == data.length;
+  done = out && !fclose(out) && done;
+  gpdf_decoded_clear(&data, gpdf_allocator_default());
+  return done;
+}
+
+static void take(const char * path, const char * directory, const char * n) {
+  char name[4096];
+  static uint8_t data[1 << 22];
+  FILE * file = fopen(path, "rb");
+  GPDF_Source * source = NULL;
+  GPDF_Doc * doc = NULL;
+  GPDF_FormImport report;
+  long size;
+
+  snprintf(name, sizeof name, "%s/%.20s.theirs.fdf", directory, n);
+  FILE * theirs = fopen(name, "rb");
+  if (!file || !theirs) {
+    if (file) {
+      fclose(file);
+    }
+    if (theirs) {
+      fclose(theirs);
+    }
+    return;
+  }
+  size_t length = fread(data, 1, sizeof data, theirs);
+  fclose(theirs);
+  size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+  if (size >= 0 &&
+      gpdf_source_create_callbacks(
+          NULL, read_at, file, (uint64_t)size, &source) == GPDF_OK &&
+      gpdf_doc_load(NULL, source, NULL, &doc) == GPDF_OK) {
+    GPDF_Result result = gpdf_doc_form_import(doc, data, length, &report);
+    snprintf(name, sizeof name, "%s/%.20s.theirs.tsv", directory, n);
+    FILE * tsv = fopen(name, "w");
+    if (tsv && result == GPDF_OK) {
+      write_fields(tsv, doc, NULL);
+    } else if (result != GPDF_OK) {
+      fprintf(stderr, "fill: %s: %s\n", path, gpdf_result_string(result));
+    }
+    if (tsv) {
+      fclose(tsv);
+    }
+  }
+  gpdf_doc_free(doc);
+  gpdf_source_destroy(source);
+  fclose(file);
+}
+
 static int one(const char * path, const char * directory, size_t number) {
   char name[4096];
   FILE * file = fopen(path, "rb");
@@ -134,32 +227,17 @@ static int one(const char * path, const char * directory, size_t number) {
       snprintf(name, sizeof name, "%s/%zu.tsv", directory, number);
       FILE * tsv = done ? fopen(name, "w") : NULL;
       done = tsv != NULL;
-      for (size_t i = 0; tsv && i < count && i < MOST_FIELDS; i++) {
-        GPDF_Field f;
-        if (!wanted[i] || gpdf_doc_field(doc, i, &f) != GPDF_OK) {
-          continue;
-        }
-        fprintf(tsv, "%d\t", (int)f.type);
-        hex(tsv, f.name);
-        for (size_t v = 0; v < f.value_count; v++) {
-          fputc('\t', tsv);
-          hex(tsv, f.values[v]);
-        }
-        /* Some readers tell a button's value as its option's. */
-        for (size_t i = 0; f.value_count == 1 && i < f.option_count &&
-            i < f.widget_count; i++) {
-          if ((f.type == GPDF_FIELD_CHECK_BOX ||
-                  f.type == GPDF_FIELD_RADIO) &&
-              f.widgets[i].on_state &&
-              !strcmp(f.widgets[i].on_state, f.values[0])) {
-            fputs("\t=", tsv);
-            hex(tsv, f.options[i].export_value);
-            break;
-          }
-        }
-        fputc('\n', tsv);
+      if (tsv) {
+        write_fields(tsv, doc, wanted);
       }
       done = tsv && !fclose(tsv) && done;
+      snprintf(name, sizeof name, "%s/%zu.fdf", directory, number);
+      done = done && export_to(doc, GPDF_FORM_FDF, name);
+      /* XML cannot carry every value: then there is no XFDF to compare. */
+      snprintf(name, sizeof name, "%s/%zu.xfdf", directory, number);
+      if (done) {
+        (void)export_to(doc, GPDF_FORM_XFDF, name);
+      }
     }
   }
   free(saved);
@@ -175,8 +253,24 @@ int main(int argc, char * argv[]) {
   char name[4096];
   size_t filled = 0;
   if (argc != 3) {
-    fprintf(stderr, "usage: fill OUT-DIR LIST\n");
+    fprintf(stderr, "usage: fill OUT-DIR LIST | fill --import OUT-DIR\n");
     return 2;
+  }
+  if (!strcmp(argv[1], "--import")) {
+    snprintf(name, sizeof name, "%s/files", argv[2]);
+    FILE * made = fopen(name, "r");
+    while (made && fgets(line, sizeof line, made)) {
+      line[strcspn(line, "\n")] = '\0';
+      char * tab = strchr(line, '\t');
+      if (tab) {
+        *tab = '\0';
+        take(tab + 1, argv[2], line);
+      }
+    }
+    if (made) {
+      fclose(made);
+    }
+    return made ? 0 : 2;
   }
   FILE * list = fopen(argv[2], "r");
   snprintf(name, sizeof name, "%s/files", argv[1]);

@@ -792,6 +792,35 @@ TEST(Crypt, AKeyLengthGivenInBytesIsUnderstood) {
   EXPECT_EQ(said(o.doc), plain_says());
 }
 
+TEST(Crypt, AStreamWhereTheDictionaryHasAValueIsNoHandlerRead) {
+  Loaded l(file({"<</Type /Catalog /Pages 2 0 R>>", PAGES, PAGE,
+                    "<</Filter /Standard /V 5 0 R>>", stream("/X [1]", "x")},
+      " /Encrypt 4 0 R /ID [(a) (a)]"));
+  EXPECT_EQ(l.result, GPDF_OK);
+  EXPECT_TRUE(l.reported(GPDF_DIAG_SECURITY_HANDLER));
+}
+
+/* The chain of tables cannot be read through, so the file is scanned before
+ * its handler is.  The entry of object 5 leads nowhere, so reading the
+ * handler's dictionary during that scan sets off another inside it. */
+TEST(Crypt, AScanSetOffInsideAScanKeepsNothingTwice) {
+  string objects = file({"<</Type /Catalog /Pages 2 0 R>>",
+                            "<</Type /Pages /Kids [] /Count 0>>", "null",
+                            "<</Filter /Standard /V 5 0 R>>", "4",
+                            "<</Type /ObjStm /N 1 /First 4 /Length 5>>\n"
+                            "stream\n7 0 1\nendstream"},
+      " /Encrypt 4 0 R /ID [(a) (a)] /Prev 3");
+  /* The fifth entry after the free one, made to point at the header. */
+  const size_t table = objects.find("0000000000 65535 f \n");
+  objects.replace(table + 5 * 20, 10, "0000000001");
+  Failing counting;
+  {
+    Loaded l(objects, &counting.allocator);
+    EXPECT_EQ(l.result, GPDF_OK);
+  }
+  EXPECT_EQ(counting.live, 0u);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

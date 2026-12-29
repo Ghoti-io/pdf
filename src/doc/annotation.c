@@ -28,6 +28,7 @@
 #include "assemble.h"
 #include "date.h"
 #include "doc.h"
+#include "fdf.h"
 
 #include <ghoti.io/pdf/annotation.h>
 #include <ghoti.io/pdf/edit.h>
@@ -1159,6 +1160,52 @@ GPDF_Result gpdf_doc_annotation_add(GPDF_Doc * doc, size_t page,
   }
   gpdf_arena_destroy(arena);
   gpdf_doc_page_owned(doc, held_target);
+  gpdf_doc_page_owned(doc, held);
+  return result;
+}
+
+GPDF_Result gpdf_doc_annotation_place(GPDF_Doc * doc, size_t page,
+    GPDF_Ref ref, const GPDF_Object * dictionary, bool append) {
+  static const char * const KEYS[] = {"Type", "P"};
+  GPDF_Arena * arena = NULL;
+  gpdf_PageEntry entry;
+  const GPDF_Object * list = NULL;
+  const GPDF_Object ** items = NULL;
+  const GPDF_Object * values[2] = {0};
+  const GPDF_Object * made = NULL;
+  size_t count = 0;
+  struct gpdf_Features * held = NULL;
+  GPDF_Result result = gpdf_doc_page_own(doc, page, &held);
+
+  if (result == GPDF_OK) {
+    result = list_of(doc, page, &entry, &list);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_arena_create(doc->allocator, &arena);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(arena, "Annot", 5, &values[0]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_reference(arena, entry.ref, &values[1]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_dictionary_with(
+        doc, arena, dictionary, KEYS, values, 2, &made);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_set(doc, ref, made);
+  }
+  if (result == GPDF_OK && append) {
+    result = copy_list(arena, list, doc->limits.max_nesting, &items, &count);
+    if (result == GPDF_OK) {
+      result = gpdf_object_new_reference(arena, ref, &items[count]);
+    }
+    if (result == GPDF_OK) {
+      result = write_list(doc, arena, entry.ref, items, count + 1);
+    }
+  }
+  gpdf_arena_destroy(arena);
   gpdf_doc_page_owned(doc, held);
   return result;
 }

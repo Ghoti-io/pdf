@@ -30,6 +30,7 @@
 #include "../filter/filters.h"
 #include "../object/internal.h"
 #include "doc.h"
+#include "fdf.h"
 #include "shared.h"
 
 #include <ghoti.io/markup/tree/tree_document.h>
@@ -44,8 +45,6 @@
 
 /* The most parts a name has, and objects an FDF holds. */
 #define MOST_PARTS 64
-#define MOST_OBJECTS 65536
-#define XFDF_NAMESPACE "http://ns.adobe.com/xfdf/"
 
 /* ---- Writing ----------------------------------------------------------- */
 
@@ -72,41 +71,49 @@ static void text(Writer * w, const char * s) {
 }
 
 /* Text as XML character data or an attribute's value. */
-static void escaped(Writer * w, const char * s, size_t length) {
-  for (size_t i = 0; w->result == GPDF_OK && i < length; i++) {
+GPDF_Result gpdf_xml_escape(
+    gpdf_Buffer * out, const char * s, size_t length) {
+  GPDF_Result result = GPDF_OK;
+  for (size_t i = 0; result == GPDF_OK && i < length; i++) {
     unsigned char c = (unsigned char)s[i];
     switch (c) {
     case '&':
-      text(w, "&amp;");
+      result = gpdf_buffer_append(out, "&amp;", 5);
       break;
     case '<':
-      text(w, "&lt;");
+      result = gpdf_buffer_append(out, "&lt;", 4);
       break;
     case '>':
-      text(w, "&gt;");
+      result = gpdf_buffer_append(out, "&gt;", 4);
       break;
     case '"':
-      text(w, "&quot;");
+      result = gpdf_buffer_append(out, "&quot;", 6);
       break;
     case '\t':
-      text(w, "&#9;");
+      result = gpdf_buffer_append(out, "&#9;", 4);
       break;
     case '\n':
-      text(w, "&#10;");
+      result = gpdf_buffer_append(out, "&#10;", 5);
       break;
     case '\r':
-      text(w, "&#13;");
+      result = gpdf_buffer_append(out, "&#13;", 5);
       break;
     default:
       /* What XML 1.0 cannot carry at all. */
       if (c < 0x20 ||
           (c == 0xEF && i + 2 < length && (unsigned char)s[i + 1] == 0xBF &&
               ((unsigned char)s[i + 2] & 0xFE) == 0xBE)) {
-        w->result = GPDF_ERR_UNSUPPORTED;
-        return;
+        return GPDF_ERR_UNSUPPORTED;
       }
-      bytes(w, &s[i], 1);
+      result = gpdf_buffer_append(out, &s[i], 1);
     }
+  }
+  return result;
+}
+
+static void escaped(Writer * w, const char * s, size_t length) {
+  if (w->result == GPDF_OK) {
+    w->result = gpdf_xml_escape(&w->out, s, length);
   }
 }
 
@@ -235,7 +242,7 @@ GPDF_Result gpdf_doc_form_export(GPDF_Doc * doc, GPDF_FormFormat format,
       format == GPDF_FORM_FDF
           ? "%FDF-1.2\n%\xE2\xE3\xCF\xD3\n1 0 obj\n<</FDF<</Fields[\n"
           : "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<xfdf xmlns=\"" XFDF_NAMESPACE "\" xml:space=\"preserve\">\n"
+            "<xfdf xmlns=\"" GPDF_XFDF_NAMESPACE "\" xml:space=\"preserve\">\n"
             "<fields>\n");
   for (size_t i = 0; w.result == GPDF_OK && i < count; i++) {
     GPDF_Field field;
@@ -270,11 +277,7 @@ typedef struct Reader {
   char name[1024];
   size_t length;
   size_t seen; /* Nodes, to bound a tree that returns to itself. */
-  struct Object {
-    GPDF_Ref ref;
-    const GPDF_Object * object;
-  } * objects;
-  size_t count;
+  gpdf_Fdf fdf;
 } Reader;
 
 /* Give one field what the data says. */
@@ -316,19 +319,24 @@ static bool deeper(Reader * r, const char * part, size_t length) {
   return true;
 }
 
-static const GPDF_Object * followed(
-    const Reader * r, const GPDF_Object * value) {
+const GPDF_Object * gpdf_fdf_follow(
+    const gpdf_Fdf * fdf, const GPDF_Object * value) {
   GPDF_Ref ref = {0, 0};
   if (gpdf_object_reference(value, &ref) != GPDF_OK) {
     return value;
   }
   /* The last of a number is the one that counts. */
-  for (size_t i = r->count; i > 0; i--) {
-    if (r->objects[i - 1].ref.number == ref.number) {
-      return r->objects[i - 1].object;
+  for (size_t i = fdf->count; i > 0; i--) {
+    if (fdf->objects[i - 1].ref.number == ref.number) {
+      return fdf->objects[i - 1].object;
     }
   }
   return NULL;
+}
+
+static const GPDF_Object * followed(
+    const Reader * r, const GPDF_Object * value) {
+  return gpdf_fdf_follow(&r->fdf, value);
 }
 
 /* A string or name of FDF as UTF-8 in the reader's arena. */
@@ -375,7 +383,7 @@ static GPDF_Result fdf_node(
   GPDF_Result result = GPDF_OK;
 
   node = followed(r, node);
-  if (depth >= MOST_PARTS || ++r->seen > MOST_OBJECTS) {
+  if (depth >= MOST_PARTS || ++r->seen > GPDF_FDF_MOST_OBJECTS) {
     return GPDF_ERR_LIMIT;
   }
   partial = followed(r, gpdf_dictionary_find(node, "T"));
@@ -424,50 +432,62 @@ static bool blank(uint8_t c) {
   return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' || !c;
 }
 
-static GPDF_Result import_fdf(Reader * r, const uint8_t * data,
-    size_t length) {
+GPDF_Result gpdf_fdf_read(GPDF_Doc * doc, GPDF_Arena * arena,
+    const uint8_t * data, size_t length, gpdf_Fdf * out) {
   GPDF_ParseOptions options = {0};
   const GPDF_Object * fdf = NULL;
-  const GPDF_Object * fields;
   size_t capacity = 0;
   GPDF_Result result = GPDF_OK;
 
-  options.limits = &r->doc->limits;
+  memset(out, 0, sizeof *out);
+  options.limits = &doc->limits;
   for (size_t i = 1; result == GPDF_OK && i < length; i++) {
     GPDF_Parsed parsed;
     if (data[i] < '0' || data[i] > '9' || !blank(data[i - 1])) {
       continue;
     }
     result = gpdf_indirect_object_parse(
-        r->arena, data + i, length - i, &options, &parsed);
+        arena, data + i, length - i, &options, &parsed);
     if (result == GPDF_ERR_CORRUPT || result == GPDF_ERR_UNSUPPORTED) {
       result = GPDF_OK;
       continue;
     }
     if (result == GPDF_OK) {
-      if (r->count >= MOST_OBJECTS) {
+      if (out->count >= GPDF_FDF_MOST_OBJECTS) {
         result = GPDF_ERR_LIMIT;
       } else {
         result = gpdf_grow(
-            r->doc, &r->objects, &capacity, r->count, sizeof *r->objects);
+            doc, &out->objects, &capacity, out->count, sizeof *out->objects);
       }
     }
     if (result == GPDF_OK) {
-      r->objects[r->count].ref = parsed.ref;
-      r->objects[r->count].object = parsed.object;
-      r->count++;
+      out->objects[out->count].ref = parsed.ref;
+      out->objects[out->count].object = parsed.object;
+      out->count++;
       i += parsed.consumed ? parsed.consumed - 1 : 0;
     }
   }
-  for (size_t i = 0; result == GPDF_OK && i < r->count; i++) {
+  for (size_t i = 0; result == GPDF_OK && i < out->count; i++) {
     const GPDF_Object * value =
-        gpdf_dictionary_find(r->objects[i].object, "FDF");
-    fdf = value ? followed(r, value) : fdf;
+        gpdf_dictionary_find(out->objects[i].object, "FDF");
+    fdf = value ? gpdf_fdf_follow(out, value) : fdf;
   }
   if (result == GPDF_OK && !fdf) {
-    return GPDF_ERR_CORRUPT;
+    result = GPDF_ERR_CORRUPT;
   }
-  fields = followed(r, gpdf_dictionary_find(fdf, "Fields"));
+  out->fdf = fdf;
+  return result;
+}
+
+static GPDF_Result import_fdf(Reader * r, const uint8_t * data,
+    size_t length) {
+  const GPDF_Object * fields;
+  GPDF_Result result =
+      gpdf_fdf_read(r->doc, r->arena, data, length, &r->fdf);
+
+  fields = result == GPDF_OK
+      ? followed(r, gpdf_dictionary_find(r->fdf.fdf, "Fields"))
+      : NULL;
   for (size_t i = 0; result == GPDF_OK && TYPE(fields) == GPDF_OBJECT_ARRAY &&
       i < gpdf_array_count(fields);
       i++) {
@@ -491,7 +511,7 @@ static GPDF_Result xfdf_field(
   bool parent = false;
   GPDF_Result result = GPDF_OK;
 
-  if (depth >= MOST_PARTS || ++r->seen > MOST_OBJECTS) {
+  if (depth >= MOST_PARTS || ++r->seen > GPDF_FDF_MOST_OBJECTS) {
     return GPDF_ERR_LIMIT;
   }
   if (!gmark_tree_element_get_attribute(node, NULL, "name", &name)) {
@@ -564,11 +584,23 @@ static GPDF_Result import_xfdf(Reader * r, const void * data, size_t length) {
   return result;
 }
 
+size_t gpdf_fdf_start(const uint8_t * data, size_t length) {
+  size_t at = 0;
+  /* A byte order mark and space may come first. */
+  if (length >= 3 && !memcmp(data, "\xEF\xBB\xBF", 3)) {
+    at = 3;
+  }
+  while (at < length && blank(data[at])) {
+    at++;
+  }
+  return at;
+}
+
 GPDF_Result gpdf_doc_form_import(GPDF_Doc * doc, const void * data,
     size_t length, GPDF_FormImport * report) {
   const uint8_t * in = data;
   Reader r = {0};
-  size_t at = 0;
+  size_t at;
   GPDF_Result result;
 
   if (!doc || !report || (!data && length)) {
@@ -588,13 +620,7 @@ GPDF_Result gpdf_doc_form_import(GPDF_Doc * doc, const void * data,
   if (result != GPDF_OK) {
     return result;
   }
-  /* A byte order mark and space may come first. */
-  if (length >= 3 && !memcmp(in, "\xEF\xBB\xBF", 3)) {
-    at = 3;
-  }
-  while (at < length && blank(in[at])) {
-    at++;
-  }
+  at = gpdf_fdf_start(in, length);
   if (length - at >= 5 && !memcmp(in + at, "%FDF-", 5)) {
     result = import_fdf(&r, in, length);
   } else if (at < length && in[at] == '<') {
@@ -602,7 +628,7 @@ GPDF_Result gpdf_doc_form_import(GPDF_Doc * doc, const void * data,
   } else {
     result = GPDF_ERR_FORMAT;
   }
-  doc->allocator->free_fn(doc->allocator->ctx, r.objects);
+  doc->allocator->free_fn(doc->allocator->ctx, r.fdf.objects);
   gpdf_arena_destroy(r.arena);
   return result;
 }

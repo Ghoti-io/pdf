@@ -56,6 +56,7 @@ TOOLS = {
     "pdfium": (["python3", "-c", PDFIUM, DOC], None),
     "pyhanko": (["pyhanko", "--version"], None),
     "openssl": (["openssl", "version"], None),
+    "pdftk": (["pdftk", "--version"], None),
     "pdfjs": (["node", "-e", PDFJS, DOC], None),
     "verapdf": (["--version"], None),
     "dss": (["dss-validate", "--version"], ["dss-validate", DOC]),

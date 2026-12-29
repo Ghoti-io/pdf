@@ -353,6 +353,8 @@
 #define gpdf_doc_page_owned GHOTIIO_PDF(gpdf_doc_page_owned)
 #define gpdf_doc_form_export GHOTIIO_PDF(gpdf_doc_form_export)
 #define gpdf_doc_form_import GHOTIIO_PDF(gpdf_doc_form_import)
+#define gpdf_doc_annotation_export GHOTIIO_PDF(gpdf_doc_annotation_export)
+#define gpdf_doc_annotation_import GHOTIIO_PDF(gpdf_doc_annotation_import)
 #define gpdf_doc_form_change GHOTIIO_PDF(gpdf_doc_form_change)
 
 #endif // GHOTI_IO_GPDF_NAMESPACE_H

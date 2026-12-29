@@ -1,6 +1,6 @@
 # The PDF oracles that are programs, pinned, in one image: qpdf, MuPDF's
-# mutool, Poppler's tools, Ghostscript, OpenSSL, pyHanko, and PDFium through
-# pypdfium2. All are used by their behavior only.
+# mutool, Poppler's tools, Ghostscript, OpenSSL, pdftk, pyHanko, and PDFium
+# through pypdfium2. All are used by their behavior only.
 #
 # Everything the build reads is pinned: the base by digest, Debian's packages
 # by full apt version against a dated snapshot of the archive, and the Python
@@ -23,6 +23,7 @@ RUN printf 'Types: deb\nURIs: http://snapshot.debian.org/archive/debian/%s\nSuit
       poppler-utils=25.03.0-5+deb13u4 \
       ghostscript=10.05.1~dfsg-1+deb13u1 \
       openssl=3.5.7-1~deb13u2 \
+      pdftk-java=3.3.3-2 \
       python3-venv=3.13.5-1 \
     && rm -rf /var/lib/apt/lists/*
 

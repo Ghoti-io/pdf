@@ -474,13 +474,33 @@ button's appearances are a filled square and nothing: enough for its states to
 exist, and no drawing of text is needed. `/XFA` is left as it is and reported:
 a reader that runs it shows the XFA's values, not these.
 
-FDF and XFDF carry names and values only. Importing sets the fields the data
-names and counts those it cannot; annotations and scripts in the data are not
-taken. A document type definition in XFDF is skipped, and nothing it declares is
-used.
+Field values and annotations travel separately, each by its own pair of
+functions, and one file may hold both. Importing values sets the fields the data
+names and counts those it cannot. Scripts in the data are not taken. A document
+type definition in XFDF is skipped, and nothing it declares is used.
+
+An annotation in FDF is its PDF dictionary (12.7.7.3.4), so it goes with what it
+refers to, appearances and attached files included. Left behind are the types
+FDF does not take, actions and destinations, and anything that would bring a
+page or the catalog along. XFDF names entries one by one, so it carries only
+what Adobe's XFDF 3.0 has a name for. Not carried: an appearance, for which the
+text says only that it is base64 and not what of; a link, which FDF leaves out
+too and which is navigation, not a comment; rich text that is not XML; and
+colors other than RGB, written as their RGB equivalent.
+
+An imported annotation with the name of one on its page takes its place and its
+object number, so replies to the old one reply to the new: a name is unique on
+its page.
 
 `make forms` sets every field of the sample files' forms, and
 `make forms-check` asks qpdf, PDFium and pdf.js what each then holds.
+It also checks FDF and XFDF against pdftk, a second implementation: pdftk fills
+each original with the values exported here, and the values pdftk exports are
+imported here. The differences are listed with their reasons in
+`tools/forms/expected.txt`; none is one of this library's. That covers field
+values only. No second implementation of annotation exchange has been run
+against it, so it is checked against the specifications' text and by reading
+back what is written.
 
 ## Attached files
 
@@ -590,7 +610,9 @@ per filter.
 ISO 32000-1:2008 (PDF 1.7) is the base text, read with the published errata to
 ISO 32000-2 and the Arlington PDF model. Where a later edition changes a rule,
 the code says which it follows. `tools/specs/fetch.sh` fetches the exact files
-this design is read against.
+this design is read against. XFDF is read against Adobe's XML Forms Data
+Format Specification 3.0 (2009), which ISO 19444-1 standardizes; the standard
+itself was not read.
 
 ## Testing
 
@@ -619,6 +641,7 @@ anything yet.
 | MuPDF (`mutool`) | 1.25.1 | AGPL-3.0 |
 | Poppler | 25.03.0 | GPL-2.0 or GPL-3.0 |
 | Ghostscript | 10.05.1 | AGPL-3.0 |
+| pdftk (pdftk-java) | 3.3.3 | GPL-2.0-or-later |
 | PDFium (through pypdfium2) | 161.0.8216.0 | BSD-3-Clause and Apache-2.0 |
 | pdf.js | 6.5.438 | Apache-2.0 |
 | pyHanko | 0.38.2 | MIT |
