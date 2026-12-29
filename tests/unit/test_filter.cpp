@@ -700,8 +700,9 @@ TEST(InlineImage, AnImageFilterStopsTheChain) {
   EXPECT_EQ(decoded.stopped, GPDF_FILTER_DCT);
   EXPECT_EQ(decoded.length, 1u);
   EXPECT_NE(decoded.parameters, nullptr);
+  /* A refused call writes its result too, so the one held goes first. */
+  gpdf_decoded_clear(&decoded, nullptr);
   EXPECT_EQ(gpdf_inline_image_decode(nullptr, "", 0, nullptr, &decoded),
       GPDF_ERR_INVALID);
-  gpdf_decoded_clear(&decoded, nullptr);
   gpdf_content_destroy(reader);
 }
