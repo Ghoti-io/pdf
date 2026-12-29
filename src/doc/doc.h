@@ -113,6 +113,8 @@ struct GPDF_Doc {
   struct gpdf_Features * features; /* What was read by shared.h; or NULL. */
 
   uint64_t startxref; /* Where the newest section is, as written. */
+  uint64_t * sections; /* Where each section read starts, the newest first. */
+  size_t section_count;
   GPDF_Arena * edits; /* The change set's objects; or NULL. */
   bool changed;
   bool sanitized; /* What was taken out is in the loaded bytes still. */

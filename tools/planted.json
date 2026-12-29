@@ -2614,5 +2614,15 @@
 {"id": "xfdf-filter-ignored", "file": "doc/annot_data.c", "find": "held[count + 1] = is(mode, mode_length, \"filtered\") && filter", "replace": "held[count + 1] = is(mode, mode_length, \"filterex\") && filter", "tests": ["testAnnot_data"]},
 {"id": "xfdf-gray-as-black", "file": "doc/annot_data.c", "find": "    double v = n == 1 ? value[0]\n", "replace": "    double v = n == 1 ? 0\n", "tests": ["testAnnot_data"]},
 {"id": "encrypt-stream-as-value", "file": "crypt/secure.c", "find": "  if (object->type == GPDF_OBJECT_STREAM) {\n    return GPDF_ERR_CORRUPT;", "replace": "  if (object->type == GPDF_OBJECT_STREAM && !doc) {\n    return GPDF_ERR_CORRUPT;", "tests": ["testCrypt"]},
-{"id": "scan-within-scan-leaks", "file": "doc/repair.c", "find": "  if (result == GPDF_OK && !doc->scanned) {", "replace": "  if (result == GPDF_OK) {", "tests": ["testCrypt"]}
+{"id": "scan-within-scan-leaks", "file": "doc/repair.c", "find": "  if (result == GPDF_OK && !doc->scanned) {", "replace": "  if (result == GPDF_OK) {", "tests": ["testCrypt"]},
+ {"id": "signature-range-start", "file": "doc/signature.c", "find": "return r[0] == 0 && r[1] > 0", "replace": "return r[1] > 0", "tests": ["testSignature"]},
+ {"id": "signature-range-end", "file": "doc/signature.c", "find": "r[3] <= size - r[2];", "replace": "true;", "tests": ["testSignature"]},
+ {"id": "signature-gap-end", "file": "doc/signature.c", "find": "object + lexer.position == to && view.data", "replace": "view.data", "tests": ["testSignature"]},
+ {"id": "signature-gap-start", "file": "doc/signature.c", "find": "object + token.offset == from &&\n          object", "replace": "object", "tests": ["testSignature"]},
+ {"id": "signature-repaired", "file": "doc/signature.c", "find": "out->problems |= GPDF_SIGNATURE_REPAIRED;", "replace": "(void)0;", "tests": ["testSignature"]},
+ {"id": "signature-signers", "file": "doc/signature.c", "find": "(holds_sha1 ? data->detached : !data->detached)", "replace": "(false)", "tests": ["testSignature"]},
+ {"id": "signature-sha1-content", "file": "doc/signature.c", "find": "(data->content_len != 20 || memcmp(data->content, digest, 20))", "replace": "false", "tests": ["testSignature"]},
+ {"id": "signature-whole-file", "file": "doc/signature.c", "find": "if (doc->source->size - at > 2) {", "replace": "if (doc->source->size < at) {", "tests": ["testSignature"]},
+ {"id": "signature-revision-order", "file": "doc/signature.c", "find": "if (end <= older) {", "replace": "if (end < older) {", "tests": ["testSignature"]},
+ {"id": "signature-permits", "file": "doc/signature.c", "find": "*out = p >= 1 && p <= 3 ? (int)p : 2;", "replace": "*out = 2 + (int)(p - p);", "tests": ["testSignature"]}
 ]

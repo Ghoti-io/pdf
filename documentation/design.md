@@ -502,6 +502,39 @@ values only. No second implementation of annotation exchange has been run
 against it, so it is checked against the specifications' text and by reading
 back what is written.
 
+## Signatures
+
+Verifying a signature answers two questions and keeps them apart: whether the
+bytes it covers are the bytes that were signed, and whether it verifies with the
+signer's certificate. Whether that certificate is to be trusted, and what later
+revisions changed, are separate questions and are not answered.
+
+`/ByteRange` says which bytes were signed, and the file says it, so it is not
+believed. It must be two ranges, the first from the start of the file, and what
+is left out must be exactly the hexadecimal string `/Contents` of the signature
+dictionary the field holds: that object is read again where the
+cross-reference table puts it, and the string found has to start and end where
+the gap does. A gap that leaves out more, or some other string, or the
+`/Contents` of another object, is refused. In a file that had to be repaired
+nothing is checked, because where things are in it is a guess. A signature that
+verifies and does not reach the end of the file says so.
+
+`adbe.pkcs7.detached` and `ETSI.CAdES.detached` are read as CMS by the
+certificate library, with exactly one signer. `adbe.pkcs7.sha1` and
+`adbe.x509.rsa_sha1` are verified and reported weak. Document time-stamps
+(`ETSI.RFC3161`) are reported unsupported.
+
+A revision is what the file held after one save. Its length comes from the
+chain of cross-reference sections, and a slice of the source of that length
+loads as the document then was. A linearized file's two sections are one
+revision.
+
+What is listed is the signatures that are values of form fields. A usage-rights
+signature that only the catalog's `/Perms` refers to is not one of them.
+
+Nothing here reads the clock or the network. The time a signature claims is
+reported as a claim.
+
 ## Attached files
 
 Files are listed from the `/EmbeddedFiles` name tree, every `/AF` the document

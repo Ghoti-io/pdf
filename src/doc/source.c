@@ -57,6 +57,35 @@ GPDF_Result gpdf_source_create_memory(const GPDF_Allocator * allocator,
   return result;
 }
 
+static GPDF_Result read_part(void * context, uint64_t offset, void * buffer,
+    size_t size, size_t * got) {
+  const GPDF_Source * whole = context;
+  if (whole->data) {
+    memcpy(buffer, whole->data + offset, size);
+    *got = size;
+    return GPDF_OK;
+  }
+  return whole->read_at(whole->context, offset, buffer, size, got);
+}
+
+GPDF_Result gpdf_source_create_slice(const GPDF_Allocator * allocator,
+    GPDF_Source * source, uint64_t length, GPDF_Source ** out) {
+  GPDF_Result result;
+  if (!out || !source || length > source->size) {
+    return GPDF_ERR_INVALID;
+  }
+  result = create(allocator, length, out);
+  if (result == GPDF_OK) {
+    if (source->data) {
+      (*out)->data = source->data;
+    } else {
+      (*out)->read_at = read_part;
+      (*out)->context = source;
+    }
+  }
+  return result;
+}
+
 GPDF_Result gpdf_source_create_callbacks(const GPDF_Allocator * allocator,
     GPDF_ReadAt read_at, void * context, uint64_t size, GPDF_Source ** out) {
   GPDF_Result result;

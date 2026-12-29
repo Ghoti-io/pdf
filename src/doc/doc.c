@@ -849,6 +849,7 @@ void gpdf_doc_free(GPDF_Doc * doc) {
   doc->allocator->free_fn(doc->allocator->ctx, doc->own_bytes);
   gpdf_arena_destroy(doc->fixed);
   gpdf_diagnostics_destroy(doc->diagnostics);
+  doc->allocator->free_fn(doc->allocator->ctx, doc->sections);
   doc->allocator->free_fn(doc->allocator->ctx, doc->slots);
   doc->allocator->free_fn(doc->allocator->ctx, doc->found);
   doc->allocator->free_fn(doc->allocator->ctx, doc->trailers);

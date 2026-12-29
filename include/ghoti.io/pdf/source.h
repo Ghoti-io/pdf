@@ -86,6 +86,13 @@ GPDF_API GPDF_Result gpdf_source_create_callbacks(
     const GPDF_Allocator * allocator, GPDF_ReadAt read_at, void * context,
     uint64_t size, GPDF_Source ** out);
 
+/**
+ * The first `length` bytes of another source, which is borrowed: a file as of
+ * one of its revisions (::gpdf_doc_revision_length).
+ */
+GPDF_API GPDF_Result gpdf_source_create_slice(const GPDF_Allocator * allocator,
+    GPDF_Source * source, uint64_t length, GPDF_Source ** out);
+
 /** The bytes in a source; 0 for NULL. */
 GPDF_API uint64_t gpdf_source_size(const GPDF_Source * source);
 

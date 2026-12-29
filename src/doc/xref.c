@@ -719,6 +719,9 @@ GPDF_Result gpdf_doc_read_xref(GPDF_Doc * doc) {
   }
   if (result == GPDF_OK) {
     settle(doc, size);
+    doc->sections = chain.seen;
+    doc->section_count = chain.seen_count;
+    chain.seen = NULL;
   }
   doc->allocator->free_fn(doc->allocator->ctx, chain.seen);
   return result;

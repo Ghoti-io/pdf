@@ -38,6 +38,7 @@
 #include "../../tools/rewrite/change.h"
 #include "../../tools/rewrite/same.h"
 
+#include <ghoti.io/pdf/signature.h>
 #include <ghoti.io/pdf/pdf.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -603,6 +604,28 @@ static GPDF_Result annotations(GPDF_Doc * doc, uint64_t * sum) {
     }
   }
   return result;
+}
+
+/* Every signature checked, and every revision's length asked for. */
+static void walk_signatures(GPDF_Doc * doc) {
+  size_t count = 0;
+  size_t i;
+  uint64_t length = 0;
+  if (gpdf_doc_signature_count(doc, &count) != GPDF_OK) {
+    return;
+  }
+  for (i = 0; i < count && i < 8; i++) {
+    GPDF_SignatureReport report;
+    if (gpdf_doc_signature_verify(doc, i, &report) == GPDF_OK) {
+      gpdf_signature_report_clear(doc, &report);
+    }
+  }
+  if (gpdf_doc_revision_count(doc, &count) != GPDF_OK) {
+    return;
+  }
+  for (i = 0; i < count && i < 8; i++) {
+    (void)gpdf_doc_revision_length(doc, i, &length);
+  }
 }
 
 static GPDF_Result fields(GPDF_Doc * doc, uint64_t * sum) {
@@ -1238,6 +1261,7 @@ static void loaded(const uint8_t * data, size_t size, uint8_t flags) {
       abort();
     }
     features(from_memory, from_callbacks);
+    walk_signatures(from_memory);
     saw[11] |= gpdf_doc_is_repaired(from_memory);
     rewritten(data, size, from_memory, options.strict, flags, &limits);
     appended(data, size, options.strict, flags);
