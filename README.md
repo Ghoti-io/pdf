@@ -12,8 +12,7 @@ It is written in C17, works from C++, and is part of the
 
 ## What's planned
 
-- Signing, reading time-stamps, and reporting what was changed after a
-  signature.
+- Signing, and reading time-stamps.
 
 Drawing a page, and turning drawings into pages, will be the job of
 PDF Scene, a separate library that is not written yet either.
@@ -82,6 +81,10 @@ The library has not had its first release, so any of this can still change.
   ([`trust.h`](include/ghoti.io/pdf/trust.h)): a path to an anchor you give,
   and evidence that it was not revoked, from you or from the file, with a list
   of what is missing. Nothing is fetched.
+- Saying what later saves changed after a signature
+  ([`changes.h`](include/ghoti.io/pdf/changes.h)): permitted by the
+  certification, forbidden, or not recognized, which is never counted as
+  permitted.
 - Reading a page's content one operator at a time, inline images included
   ([`content.h`](include/ghoti.io/pdf/content.h)), for a program that
   interprets it.

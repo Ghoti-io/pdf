@@ -511,7 +511,7 @@ back what is written.
 Verifying a signature answers two questions and keeps them apart: whether the
 bytes it covers are the bytes that were signed, and whether it verifies with the
 signer's certificate. Whether that certificate is to be trusted is asked
-separately (below); what later revisions changed is not answered.
+separately, as is what later revisions changed (both below).
 
 `/ByteRange` says which bytes were signed, and the file says it, so it is not
 believed. It must be two ranges, the first from the start of the file, and what
@@ -551,6 +551,18 @@ result's targets: the certificate, its issuer, the request and the URLs. A
 path and no usable evidence is not trust, unless the policy says to fail soft,
 and the report then says so. With no time-stamp read, a file signed long ago
 and judged today needs evidence fresh today.
+
+`gpdf_doc_signature_changes()` reads the file as signed beside the file as it
+is and finds every object that differs. Rules then walk the catalog, the pages
+and the form and claim the differences they recognize, each permitted or not;
+a difference no rule claims is unclassified, and so is an object the signed
+file only referred to and a later save defines. What nothing refers to is
+ignored. The level is the certification's (DocMDP), and 3 without one; fields
+a `/FieldMDP` or a `/Lock` names are not to be filled. Content, resources, the
+page tree and a signature already made may not change at any level. The
+judgment is of objects, not of what a page looks like: an annotation that is
+permitted may still cover what was signed, and what the signed file itself
+could already swap (hidden layers, spare objects) is not looked for.
 
 ## Attached files
 

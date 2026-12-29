@@ -40,6 +40,7 @@
 
 #include <ghoti.io/pdf/signature.h>
 #include <ghoti.io/pdf/trust.h>
+#include <ghoti.io/pdf/changes.h>
 #include <ghoti.io/pdf/pdf.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -652,6 +653,10 @@ static void walk_signatures(GPDF_Doc * doc) {
         gpdf_trust_report_clear(&trust);
       }
       gcert_trust_free(anchors);
+    }
+    GPDF_ChangeReport changes;
+    if (gpdf_doc_signature_changes(doc, i, NULL, 0, &changes) == GPDF_OK) {
+      gpdf_change_report_clear(doc, &changes);
     }
   }
   if (gpdf_doc_revision_count(doc, &count) != GPDF_OK) {

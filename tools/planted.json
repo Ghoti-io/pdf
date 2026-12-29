@@ -2714,5 +2714,86 @@
     "tests": [
       "testSignature"
     ]
+  },
+  {
+    "id": "changes-content-rewritable",
+    "file": "doc/changes.c",
+    "find": "          GPDF_CHANGES_NOT_PERMITTED, true, 0);\n      if (result == GPDF_OK) {",
+    "replace": "          GPDF_CHANGES_PERMITTED, true, 0);\n      if (result == GPDF_OK) {",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-unclaimed-permitted",
+    "file": "doc/changes.c",
+    "find": "        : GPDF_CHANGES_UNCLASSIFIED;\n    raise(&out->verdict",
+    "replace": "        : GPDF_CHANGES_PERMITTED;\n    raise(&out->verdict",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-level-ignored",
+    "file": "doc/changes.c",
+    "find": "  return c->permits >= least ? GPDF_CHANGES_PERMITTED\n",
+    "replace": "  return least ? GPDF_CHANGES_PERMITTED\n",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-locks-ignored",
+    "file": "doc/changes.c",
+    "find": "  *out = c->unread;\n  for (size_t i = 0; result == GPDF_OK && !*out && i < c->lock_count; i++) {",
+    "replace": "  *out = c->unread;\n  for (size_t i = 0; result == GPDF_OK && !*out && i < 0 * c->lock_count; i++) {",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-signed-field-open",
+    "file": "doc/changes.c",
+    "find": "  fixed |= signature && signed_value;\n",
+    "replace": "  (void)signed_value;\n",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-unknown-key-permitted",
+    "file": "doc/changes.c",
+    "find": "      if (!same) {\n        raise(&worst, GPDF_CHANGES_UNCLASSIFIED);\n      }\n    }\n  }\n  raise",
+    "replace": "      if (!same) {\n        raise(&worst, GPDF_CHANGES_PERMITTED);\n      }\n    }\n  }\n  raise",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-order-unwatched",
+    "file": "doc/changes.c",
+    "find": "      *out = *out && at >= last;\n",
+    "replace": "      *out = *out && at + 1 >= 1 + 0 * last;\n",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-time-stamp-as-signature",
+    "file": "doc/changes.c",
+    "find": "        least = 1;\n",
+    "replace": "        least = 2;\n",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-page-tree-open",
+    "file": "doc/changes.c",
+    "find": "          is_name(gpdf_dictionary_find(object, \"Type\"), \"Pages\")) {\n        claim(c, n, GPDF_CHANGE_PAGE, GPDF_CHANGES_NOT_PERMITTED);\n",
+    "replace": "          is_name(gpdf_dictionary_find(object, \"Type\"), \"Pages\")) {\n        claim(c, n, GPDF_CHANGE_PAGE, GPDF_CHANGES_PERMITTED);\n",
+    "tests": [
+      "testChanges"
+    ]
   }
 ]

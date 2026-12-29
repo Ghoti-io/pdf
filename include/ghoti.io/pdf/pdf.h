@@ -45,6 +45,7 @@
 #include <ghoti.io/pdf/outline.h>
 #include <ghoti.io/pdf/structure.h>
 #include <ghoti.io/pdf/trust.h>
+#include <ghoti.io/pdf/changes.h>
 #include <ghoti.io/pdf/page.h>
 #include <ghoti.io/pdf/sanitize.h>
 #include <ghoti.io/pdf/save.h>
