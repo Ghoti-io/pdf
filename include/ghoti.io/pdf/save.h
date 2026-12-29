@@ -150,8 +150,13 @@ typedef struct GPDF_SaveOptions {
  * @param options How, or NULL for the default.
  * @param write Takes the bytes.
  * @param context Passed to it.
+ * A document whose attachments alone are encrypted can be saved without the
+ * password, its attachments' encrypted bytes written as they are, while the
+ * encryption is kept.  Adding or changing an attachment then needs the
+ * password, and so does linearizing a file of a revision before 5.
+ *
  * @return ::GPDF_OK; ::GPDF_ERR_MISMATCH for an encrypted document no password
- *   has opened (crypt.h); ::GPDF_ERR_UNSUPPORTED for appending with another
+ *   has opened (crypt.h), except as above; ::GPDF_ERR_UNSUPPORTED for appending with another
  *   encryption (::GPDF_DIAG_SAVE_ENCRYPTION), for keeping a weak one unasked
  *   (::GPDF_DIAG_SAVE_WEAK), for a rewrite of a signed one without `break_signatures` (::GPDF_DIAG_SIGNED),
  *   for appending to a repaired one (::GPDF_DIAG_SAVE_REPAIRED), or for an

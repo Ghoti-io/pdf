@@ -425,10 +425,23 @@ TEST(Crypt, AttachmentsAloneLeaveTheDocumentOpen) {
   GPDF_Decoded data = {};
   EXPECT_EQ(gpdf_doc_attachment_data(without.doc, 0, &data),
       GPDF_ERR_MISMATCH);
+  /* The rest can be saved, the attachment's bytes carried as they are. */
+  for (GPDF_SaveMode mode : {GPDF_SAVE_REWRITE, GPDF_SAVE_APPEND}) {
+    GPDF_SaveOptions keep = {};
+    keep.mode = mode;
+    keep.compress_streams = true;
+    string kept;
+    ASSERT_EQ(save(without.doc, keep, kept), GPDF_OK);
+    EXPECT_FALSE(holds(kept, "The attached bytes"));
+    Opened again(kept);
+    ASSERT_EQ(again.authenticate("key"), GPDF_OK);
+    EXPECT_EQ(said(again.doc), expected);
+  }
+  GPDF_SaveOptions remove = {};
+  remove.encryption = GPDF_ENCRYPTION_REMOVE;
   string none;
-  GPDF_SaveOptions keep = {};
-  keep.mode = GPDF_SAVE_REWRITE;
-  EXPECT_EQ(save(without.doc, keep, none), GPDF_ERR_MISMATCH);
+  EXPECT_EQ(save(without.doc, remove, none), GPDF_ERR_MISMATCH);
+  EXPECT_TRUE(none.empty());
 
   ASSERT_EQ(without.authenticate("key"), GPDF_OK);
   EXPECT_EQ(said(without.doc), expected);

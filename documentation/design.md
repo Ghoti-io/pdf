@@ -476,6 +476,12 @@ listed; a file met again elsewhere is not. Finding the associations means
 reading the whole document, once. A file kept outside the document is listed with no bytes and never opened. The
 size and checksum a file states are returned and not checked.
 
+Where attachments alone are encrypted and no password is given, the rest of
+the file can still be changed and saved: the attachments' bytes are written as
+they are, under the encryption dictionary and identifier they were made with.
+Before revision 5 each object's key goes by its number, which a save keeps and
+linearizing does not, so linearizing such a file is refused.
+
 Attaching writes the name tree as one node. Detaching takes a file out of the
 tree, every `/AF` and the annotations, and deletes its bytes unless another
 name holds them. An annotation list written inside a page that is itself no

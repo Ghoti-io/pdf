@@ -240,6 +240,15 @@ GPDF_Result gpdf_save_encrypt(Save * s, GPDF_CryptMethod method,
 }
 
 /*
+ * Whether a stream's bytes are still enciphered, there being no key: an
+ * attachment of a document whose attachments alone are locked.
+ */
+static bool carried(const Save * s, const GPDF_Object * dictionary) {
+  return s->secure && !s->secure->unlocked &&
+      gpdf_security_stream_method(s->secure, dictionary) != GPDF_CRYPT_NONE;
+}
+
+/*
  * A stream: its dictionary with a `/Length` of its own, then its data.  With
  * `whole` false, only the dictionary, for numbering.
  */
@@ -251,8 +260,10 @@ static GPDF_Result put_stream(
   uint8_t * compressed = NULL;
   uint8_t * hidden = NULL;
   GPDF_Result result = GPDF_OK;
+  const bool as_read = carried(s, dictionary);
 
-  if (whole && s->options.compress_streams && unfiltered(s, dictionary) &&
+  if (whole && !as_read && s->options.compress_streams &&
+      unfiltered(s, dictionary) &&
       length >= WORTH_COMPRESSING) {
     size_t smaller = 0;
     result = gpdf_encode(s->allocator, GPDF_ENCODE_FLATE, data, length,
@@ -266,7 +277,7 @@ static GPDF_Result put_stream(
       compressed = NULL;
     }
   }
-  if (result == GPDF_OK && whole && s->hide) {
+  if (result == GPDF_OK && whole && s->hide && !as_read) {
     result = gpdf_save_encrypt(s,
         gpdf_security_stream_method(s->secure, dictionary), &data, &length,
         &hidden);
@@ -1299,6 +1310,34 @@ static GPDF_Result save(Save * s, Id * id) {
   return result == GPDF_OK ? gpdf_save_flush(s) : result;
 }
 
+/*
+ * Attachments alone may be locked.  Their enciphered bytes can be written as
+ * they are while the encryption is kept and, before revision 5, where the key
+ * goes by the object's number, the numbers are too.  A stream to be enciphered
+ * anew cannot be.
+ */
+static GPDF_Result check_locked(
+    GPDF_Doc * doc, const GPDF_SaveOptions * options) {
+  bool can;
+  if (!doc->encrypted || doc->security->unlocked) {
+    return GPDF_OK;
+  }
+  can = !options ||
+      (options->encryption == GPDF_ENCRYPTION_KEEP &&
+          (!options->linearize || doc->security->secrets.revision >= 5));
+  for (size_t i = 0; can && i < doc->slot_count; i++) {
+    const gpdf_Slot * slot = &doc->slots[i];
+    can = slot->edited == GPDF_EDIT_NONE ||
+        slot->edited == GPDF_EDIT_DELETED ||
+        slot->edit->type != GPDF_OBJECT_STREAM ||
+        gpdf_security_stream_method(doc->security,
+            slot->edit->as.stream.dictionary) == GPDF_CRYPT_NONE;
+  }
+  return can ? GPDF_OK
+             : gpdf_doc_refuse(
+                   doc, GPDF_ERR_MISMATCH, GPDF_DIAG_ENCRYPTED, 0);
+}
+
 GPDF_Result gpdf_doc_save(GPDF_Doc * doc, const GPDF_SaveOptions * options,
     GPDF_Write write, void * context) {
   Save s;
@@ -1325,10 +1364,9 @@ GPDF_Result gpdf_doc_save(GPDF_Doc * doc, const GPDF_SaveOptions * options,
   if (result != GPDF_OK) {
     return result;
   }
-  /* Attachments alone may be locked: they cannot be written without the key. */
-  if (doc->encrypted && !doc->security->unlocked) {
-    return gpdf_doc_refuse(
-        doc, GPDF_ERR_MISMATCH, GPDF_DIAG_ENCRYPTED, 0);
+  result = check_locked(doc, options);
+  if (result != GPDF_OK) {
+    return result;
   }
   memset(&s, 0, sizeof s);
   memset(&id, 0, sizeof id);

@@ -1029,8 +1029,8 @@
  {
   "id": "save-encrypted-allowed",
   "file": "doc/save.c",
-  "find": "  result = gpdf_doc_check_open(doc);\n  if (result != GPDF_OK) {\n    return result;\n  }\n  /* Attachments alone",
-  "replace": "  /* Attachments alone",
+  "find": "  result = gpdf_doc_check_open(doc);\n  if (result != GPDF_OK) {\n    return result;\n  }\n  result = check_locked(doc, options);",
+  "replace": "  result = GPDF_OK;",
   "tests": [
    "testCrypt",
    "testSave"
@@ -2558,5 +2558,23 @@
   {"id": "form-widgets-not-turned", "file": "doc/form.c", "find": "result = change(doc, arena, t->widgets[i], STATE, &shown, 1);", "replace": "(void)shown;", "tests": ["testForm"]},
   {"id": "form-stale-drawing-kept", "file": "doc/form.c", "find": "result = change(doc, arena, t->widgets[i], STALE, &nothing, 1);", "replace": "(void)nothing;", "tests": ["testForm"]},
   {"id": "form-hidden-field-exported", "file": "doc/fdf.c", "find": "!(field.flags & GPDF_FIELD_NO_EXPORT) &&", "replace": "true &&", "tests": ["testForm"]},
-  {"id": "form-return-lost-in-xml", "file": "doc/fdf.c", "find": "text(w, \"&#13;\");", "replace": "text(w, \"\\r\");", "tests": ["testForm"]}
+  {"id": "form-return-lost-in-xml", "file": "doc/fdf.c", "find": "text(w, \"&#13;\");", "replace": "text(w, \"\\r\");", "tests": ["testForm"]},
+ {
+   "id": "save-locked-attachment-enciphered",
+   "file": "doc/save.c",
+   "find": "if (result == GPDF_OK && whole && s->hide && !as_read) {",
+   "replace": "if (result == GPDF_OK && whole && s->hide) {",
+   "tests": [
+     "testCrypt"
+   ]
+ },
+ {
+   "id": "save-locked-encryption-removed",
+   "file": "doc/save.c",
+   "find": "(options->encryption == GPDF_ENCRYPTION_KEEP &&\n          (!options->linearize",
+   "replace": "(options->encryption != GPDF_ENCRYPTION_SET &&\n          (!options->linearize",
+   "tests": [
+     "testCrypt"
+   ]
+ }
 ]
