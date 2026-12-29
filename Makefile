@@ -657,6 +657,9 @@ linear: $(LINEAR) ## Linearize the pinned corpora and check each result, for lin
 	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(LINEAR_DIR)/list
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(LINEAR) $(LINEAR_DIR) $(LINEAR_DIR)/list
 
+linear-ranges: ## How much pdf.js fetches for the first page of what `make linear` wrote
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/linear/ranges.mjs $(LINEAR_DIR)
+
 linear-check: ## Show what `make linear` wrote to qpdf, PDFium and pdf.js
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/linear/qpdf.py $(LINEAR_DIR) tools/linear/expected.txt
 	@rm -rf $(LINEAR_DIR)/before $(LINEAR_DIR)/after && mkdir -p $(LINEAR_DIR)/before $(LINEAR_DIR)/after

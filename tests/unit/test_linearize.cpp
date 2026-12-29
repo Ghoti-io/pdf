@@ -478,6 +478,30 @@ void expect_refused(const string & source) {
   EXPECT_TRUE(l.reported(GPDF_DIAG_SAVE_LINEARIZE));
 }
 
+TEST(Linearize, APageWrittenInsideItsParentGoesByImporting) {
+  const string source = file({"<</Type /Catalog /Pages 2 0 R>>",
+      "<</Type /Pages /Count 1 /Kids [<</Type /Page /Parent 2 0 R"
+      " /MediaBox [0 0 10 10]>>]>>"});
+  expect_refused(source);
+  Loaded l(source);
+  GPDF_Doc * made = nullptr;
+  ASSERT_EQ(gpdf_doc_create(nullptr, &made), GPDF_OK);
+  EXPECT_EQ(gpdf_doc_import_pages(made, 0, l.doc, nullptr, 0, nullptr),
+      GPDF_OK);
+  string out;
+  const GPDF_SaveOptions options = linear();
+  EXPECT_EQ(gpdf_doc_save(made, &options,
+                [](void * c, const void * data, size_t size) {
+                  static_cast<string *>(c)->append(
+                      static_cast<const char *>(data), size);
+                  return GPDF_OK;
+                },
+                &out),
+      GPDF_OK);
+  EXPECT_TRUE(holds(out, "/Linearized 1"));
+  gpdf_doc_free(made);
+}
+
 TEST(Linearize, Refusals) {
   const string catalog = "<</Type /Catalog /Pages 2 0 R>>";
   /* No page. */

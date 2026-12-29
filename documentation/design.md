@@ -309,15 +309,29 @@ reader can show the first page before it has the whole file.
 - The page offset, shared object and outline hint tables are written. The other
   hint tables the annex allows (thumbnails, threads, named destinations, forms,
   information, logical structure, page labels, renditions, embedded files) are
-  not.
+  not: the annex leaves them optional, and neither the check nor the readers
+  here read them.
+- **The first page is page 0**, whatever the open action names, and no `/P` is
+  written, which the annex allows. A reader opening elsewhere fetches that page
+  as it would any other.
+- **A page written inside its parent in the page tree is refused.** Importing
+  the pages into a new document makes each an object, and that can be
+  linearized.
+- **Memory** grows with the file, which is built whole. A caller that cannot
+  afford that saves without linearizing.
+- **What a reader saves by it is the reader's doing.** `make linear-ranges` has
+  pdf.js fetch by byte ranges to draw page 1 of the 238 linearized sample files
+  of 256 KiB or more: it takes 59% of them, and 58% of their sources. It takes
+  the same 59% of `qpdf`'s linearization of those files.
 
 `make linear` linearizes the sample files; `make linear-check` asks qpdf to
 check each one and compares what PDFium and pdf.js read. Of 3,836 files that
-open, 3,805 are linearized and 31 refused (13 encrypted, 10 weakly encrypted,
+open, 3,807 are linearized and 29 refused (11 encrypted, 10 weakly encrypted,
 6 with no usable page tree, 1 unreadable, 1 encrypted in a way not written).
-qpdf finds no fault in 3,804; the other is a damaged file with a page that has
-no `/MediaBox`. PDFium reads every page the same, and pdf.js all but three, listed
-in `tools/linear/expected-pages.txt`.
+qpdf finds no fault in 3,804. One of the others is a damaged file with a page
+that has no `/MediaBox`, and two have encrypted attachments, for which qpdf asks
+a password, as it does of their sources. PDFium reads every page the same, and
+pdf.js all but three, listed in `tools/linear/expected-pages.txt`.
 
 ## Merging, splitting and moving pages
 
@@ -485,8 +499,8 @@ linearizing does not, so linearizing such a file is refused.
 
 Attaching writes the name tree as one node. Detaching takes a file out of the
 tree, every `/AF` and the annotations, and deletes its bytes unless another
-name holds them. An annotation list written inside a page that is itself no
-object cannot be changed, and then nothing is.
+name holds them. A page written inside its parent is made an object of its own
+where an annotation must be taken from it.
 
 ## Actions and sanitizing
 

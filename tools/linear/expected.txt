@@ -1,2 +1,4 @@
 # Files qpdf complains of, one per line: the source, a tab, why it is expected.
 pdfjs/test/pdfs/operator_list_cycle.pdf	The source is damaged, and a page of it has no /MediaBox to be found.
+pdfjs/test/pdfs/auth-event-ef-open.pdf	Its attachments are encrypted and qpdf asks for the password, as of the source.
+pdfjs/test/pdfs/encrypted-attachment.pdf	The same.
