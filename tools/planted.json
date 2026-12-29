@@ -2576,5 +2576,32 @@
    "tests": [
      "testCrypt"
    ]
+ },
+ {
+   "id": "import-streams-always-differ",
+   "file": "doc/carry.c",
+   "find": "  case GPDF_OBJECT_STREAM:\n    return equal_streams(im, x, y, depth - 1, steps, out);\n",
+   "replace": "",
+   "tests": [
+     "testAssemble"
+   ]
+ },
+ {
+   "id": "import-stream-bytes-not-read",
+   "file": "doc/carry.c",
+   "find": "q.stopped == GPDF_FILTER_NONE && p.length == q.length &&\n      (!p.length || !memcmp(p.data, q.data, p.length));",
+   "replace": "q.stopped == GPDF_FILTER_NONE;",
+   "tests": [
+     "testAssemble"
+   ]
+ },
+ {
+   "id": "import-stream-compared-as-written",
+   "file": "doc/carry.c",
+   "find": "  result = gpdf_doc_stream_decode(im->src, x, &p);\n",
+   "replace": "  *out = false;\n  return GPDF_OK;\n  result = gpdf_doc_stream_decode(im->src, x, &p);\n",
+   "tests": [
+     "testAssemble"
+   ]
  }
 ]

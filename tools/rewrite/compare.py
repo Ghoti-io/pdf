@@ -209,6 +209,88 @@ def differences(parts, after):
     return keys + document(parts, after)
 
 
+def structure(path):
+    """What qpdf says of a file's article threads, output intents and the
+    catalog's additional actions, which the other readers do not tell; None
+    where qpdf cannot read it."""
+    try:
+        done = subprocess.run(
+            ['qpdf', '--json=2', '--json-key=qpdf',
+             '--json-stream-data=none', '--', path],
+            capture_output=True, timeout=120)
+        objects = json.loads(done.stdout)['qpdf'][1]
+    except (subprocess.TimeoutExpired, ValueError, KeyError, IndexError):
+        return None
+
+    def reach(value):
+        if isinstance(value, str) and re.fullmatch(r'\d+ \d+ R', value):
+            held = objects.get('obj:' + value, {})
+            value = held.get('value', held.get('stream', {}).get('dict'))
+        return value
+
+    def entry(value, key):
+        value = reach(value)
+        return reach(value.get(key)) if isinstance(value, dict) else None
+
+    def listed(value):
+        return value if isinstance(value, list) else []
+
+    catalog = entry(objects.get('trailer', {}).get('value'), '/Root')
+    pages, stack, seen = [], [entry(catalog, '/Pages') and
+                              reach(catalog)['/Pages']], set()
+    while stack:
+        ref = stack.pop()
+        if not isinstance(ref, str) or ref in seen:
+            continue
+        seen.add(ref)
+        if entry(ref, '/Type') == '/Page':
+            pages.append(ref)
+        stack += reversed(listed(entry(ref, '/Kids')))
+    at = {ref: i for i, ref in enumerate(pages)}
+    threads = []
+    for thread in listed(entry(catalog, '/Threads')):
+        beads, ref, first = [], (reach(thread) or {}).get('/F'), None
+        walked = set()
+        while isinstance(ref, str) and ref not in walked:
+            walked.add(ref)
+            bead = reach(ref)
+            if not isinstance(bead, dict):
+                break
+            beads.append(at.get(bead.get('/P')))
+            ref = bead.get('/N')
+        threads.append(beads)
+    intents = [[entry(i, '/S'), entry(i, '/OutputConditionIdentifier')]
+               for i in listed(entry(catalog, '/OutputIntents'))]
+    actions = entry(catalog, '/AA')
+    additional = {key: [entry(action, '/S'),
+                        entry(action, '/JS')
+                        if isinstance(entry(action, '/JS'), str) else None]
+                  for key, action in actions.items()
+                  } if isinstance(actions, dict) else {}
+    return {'count': len(pages), 'threads': threads, 'intents': intents,
+            'additional': additional}
+
+
+def structures(parts, after):
+    """The keys in which qpdf finds other than the rules make of the parts:
+    threads are all kept, cut to the pages taken; the first output intents
+    stand; additional actions come with the first whole file that has them."""
+    threads, intents, additional, offset = [], [], {}, 0
+    for found, first, count, pages in parts:
+        for beads in found['threads']:
+            kept = [b - first + offset for b in beads
+                    if b is not None and first <= b < first + count]
+            if kept:
+                threads.append(kept)
+        intents = intents or found['intents']
+        if count == pages:
+            additional = additional or found['additional']
+        offset += count
+    wanted = {'threads': threads, 'intents': intents,
+              'additional': additional}
+    return [k for k, v in wanted.items() if after[k] != v]
+
+
 def assembled(directory, expected_file):
     originals = open(os.path.join(directory, 'originals')).read().splitlines()
     plan = [l.split('\t') for l in
@@ -238,6 +320,30 @@ def assembled(directory, expected_file):
                 print('DIRTIED %s: %s' % (label(row), first))
     print('results of qpdf-clean files %d, clean %d' % (total, total - bad))
     found = set()
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        told = list(pool.map(structure, originals))
+        results = list(pool.map(structure, [row[0] for row in plan]))
+    same = skipped = differ = 0
+    have = dict.fromkeys(('threads', 'intents', 'additional'), 0)
+    for row, after in zip(plan, results):
+        parts = [(told[s[0]], s[1], s[2], s[3]) for s in slices(row)]
+        if any(p[0] is None or p[0]['count'] != p[3] for p in parts):
+            skipped += 1
+            continue
+        if not any(p[0][k] for p in parts for k in have):
+            continue
+        for k in have:
+            have[k] += any(p[0][k] for p in parts)
+        keys = ['refused'] if after is None else structures(parts, after)
+        if keys:
+            differ += 1
+            found.add('qpdf %s: %s' % (label(row), ' '.join(keys)))
+        else:
+            same += 1
+    print('qpdf: %d as their parts, %d differ, %d with a part it would not'
+          ' read; %d with threads, %d with output intents, %d with additional'
+          ' actions' % (same, differ, skipped, have['threads'],
+                        have['intents'], have['additional']))
     for reader in ('pdfium', 'pdfjs'):
         same = skipped = differ = 0
         for number, row in enumerate(plan):

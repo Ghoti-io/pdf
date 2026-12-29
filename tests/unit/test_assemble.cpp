@@ -1017,6 +1017,40 @@ TEST(Document, AFontTwoFormsNameForDifferentThingsIsRenamed) {
   EXPECT_EQ(show(same.doc, "Root/AcroForm/DR/Font/Helv_2"), "none");
 }
 
+/** documented() whose font's file is the stream given. */
+string embedded(const string & stream_object) {
+  std::map<int, string> o = rich();
+  add(o, 16, "/FontFile 80 0 R");
+  o[80] = stream_object;
+  return file(o);
+}
+
+TEST(Document, ResourcesWithStreamsAreComparedByWhatTheyHold) {
+  const string plain = "<</Length 3>>\nstream\nabc\nendstream";
+  const struct {
+    string other;
+    bool renamed;
+  } cases[] = {
+      {plain, false},
+      /* The same bytes written another way. */
+      {"<</Length 7 /Filter /ASCIIHexDecode>>\nstream\n616263>\nendstream",
+          false},
+      {"<</Length 3>>\nstream\nabd\nendstream", true},
+      {"<</Length 3 /Length1 3>>\nstream\nabc\nendstream", true},
+      {"<</Length 3 /Filter /DCTDecode>>\nstream\nabc\nendstream", true},
+  };
+  for (const auto & c : cases) {
+    Loaded first(embedded(plain));
+    Loaded second(embedded(c.other));
+    Made made;
+    ASSERT_EQ(import(made.doc, 0, first.doc), GPDF_OK) << c.other;
+    ASSERT_EQ(import(made.doc, 2, second.doc), GPDF_OK) << c.other;
+    EXPECT_EQ(show(made.doc, "Root/AcroForm/DR/Font/Helv_2") != "none",
+        c.renamed)
+        << c.other;
+  }
+}
+
 TEST(Document, AnXfaFormComesOnlyAsTheOnlyForm) {
   Loaded source(documented("/Helvetica", "/XFA (form)"));
   Made alone;

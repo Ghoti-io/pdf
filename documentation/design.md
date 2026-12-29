@@ -361,9 +361,10 @@ Some choices that the format leaves open:
 - A custom role with no mapping means itself. Where one document uses a name so
   and the other maps it, the incoming one is renamed.
 - Where both forms have a default resource of one name for different things,
-  the incoming one is renamed, and the incoming `/DA` strings with it. A font
-  whose program is embedded counts as different from another copy of itself,
-  since stream contents are not compared.
+  the incoming one is renamed, and the incoming `/DA` strings with it. Streams
+  in them, such as an embedded font's program, are compared by their
+  dictionaries and bytes, decoded where they are written differently; bytes an
+  image filter still holds, or that cannot be decoded, count as different.
 
 **What a document says of itself** there is one of, so the destination's stands
 where it has one, and a `GPDF_DIAG_IMPORT_*` diagnostic says what was left

@@ -2184,7 +2184,106 @@ static GPDF_Result walk_element(gpdf_Import * im, const GPDF_Object * item,
 
 /* Whether a value of the source says what one of the destination says. */
 static GPDF_Result equal(gpdf_Import * im, const GPDF_Object * a,
-    const GPDF_Object * b, unsigned depth, bool * out) {
+    const GPDF_Object * b, unsigned depth, size_t * steps, bool * out);
+
+/* An entry of a stream's dictionary that says how its bytes are written. */
+static bool of_writing(const char * name) {
+  return !strcmp(name, "Length") || !strcmp(name, "Filter") ||
+      !strcmp(name, "DecodeParms");
+}
+
+/*
+ * Whether two dictionaries say the same: of two streams' dictionaries, leaving
+ * aside how the bytes are written.
+ */
+static GPDF_Result equal_entries(gpdf_Import * im, const GPDF_Object * x,
+    const GPDF_Object * y, bool streams, unsigned depth, size_t * steps,
+    bool * out) {
+  GPDF_Result result = GPDF_OK;
+  size_t mine = 0;
+  size_t others = 0;
+
+  *out = true;
+  for (size_t i = 0;
+      result == GPDF_OK && *out && i < gpdf_dictionary_count(x); i++) {
+    const char * name = terminated(im, gpdf_dictionary_key(x, i));
+    const GPDF_Object * other;
+    if (!name) {
+      return GPDF_ERR_OOM;
+    }
+    if (streams && of_writing(name)) {
+      continue;
+    }
+    mine++;
+    other = gpdf_dictionary_find(y, name);
+    *out = other != NULL;
+    if (other) {
+      result = equal(
+          im, gpdf_dictionary_value(x, i), other, depth, steps, out);
+    }
+  }
+  for (size_t i = 0;
+      result == GPDF_OK && *out && i < gpdf_dictionary_count(y); i++) {
+    const char * name = terminated(im, gpdf_dictionary_key(y, i));
+    if (!name) {
+      return GPDF_ERR_OOM;
+    }
+    others += !(streams && of_writing(name));
+  }
+  if (*out) {
+    *out = mine == others;
+  }
+  return result;
+}
+
+/* Whether two streams hold the same: as written, or else decoded. */
+static GPDF_Result equal_streams(gpdf_Import * im, const GPDF_Object * x,
+    const GPDF_Object * y, unsigned depth, size_t * steps, bool * out) {
+  GPDF_Decoded p = {0};
+  GPDF_Decoded q = {0};
+  GPDF_Result result = equal_entries(im, gpdf_stream_dictionary(x),
+      gpdf_stream_dictionary(y), true, depth, steps, out);
+  bool written = true;
+
+  if (result != GPDF_OK || !*out) {
+    return result;
+  }
+  for (int i = 0; result == GPDF_OK && written && i < 2; i++) {
+    const char * name = i ? "DecodeParms" : "Filter";
+    const GPDF_Object * a =
+        gpdf_dictionary_find(gpdf_stream_dictionary(x), name);
+    const GPDF_Object * b =
+        gpdf_dictionary_find(gpdf_stream_dictionary(y), name);
+    written = !a == !b;
+    if (written && a) {
+      result = equal(im, a, b, depth, steps, &written);
+    }
+  }
+  if (result != GPDF_OK) {
+    return result;
+  }
+  if (written && x->as.stream.length == y->as.stream.length &&
+      (!x->as.stream.length ||
+          !memcmp(x->as.stream.bytes, y->as.stream.bytes,
+              x->as.stream.length))) {
+    return GPDF_OK;
+  }
+  result = gpdf_doc_stream_decode(im->src, x, &p);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_stream_decode(im->dst, y, &q);
+  }
+  /* Bytes an image filter still holds are not the image's. */
+  *out = result == GPDF_OK && p.stopped == GPDF_FILTER_NONE &&
+      q.stopped == GPDF_FILTER_NONE && p.length == q.length &&
+      (!p.length || !memcmp(p.data, q.data, p.length));
+  gpdf_decoded_clear(&p, im->src->allocator);
+  gpdf_decoded_clear(&q, im->dst->allocator);
+  /* What cannot be decoded is not known to be the same. */
+  return result == GPDF_ERR_OOM ? result : GPDF_OK;
+}
+
+static GPDF_Result equal(gpdf_Import * im, const GPDF_Object * a,
+    const GPDF_Object * b, unsigned depth, size_t * steps, bool * out) {
   const GPDF_Object * x = NULL;
   const GPDF_Object * y = NULL;
   GPDF_Result result = gpdf_doc_reach(im->src, a, &x);
@@ -2194,9 +2293,11 @@ static GPDF_Result equal(gpdf_Import * im, const GPDF_Object * a,
   if (result == GPDF_OK) {
     result = gpdf_doc_reach(im->dst, b, &y);
   }
-  if (result != GPDF_OK || !depth || TYPE(x) != TYPE(y)) {
+  /* The steps bound what a value that leads back to itself can cost. */
+  if (result != GPDF_OK || !depth || !*steps || TYPE(x) != TYPE(y)) {
     return result;
   }
+  --*steps;
   switch (TYPE(x)) {
   case GPDF_OBJECT_NULL:
     *out = true;
@@ -2225,30 +2326,13 @@ static GPDF_Result equal(gpdf_Import * im, const GPDF_Object * a,
     *out = true;
     for (size_t i = 0; result == GPDF_OK && *out && i < count; i++) {
       result = equal(im, gpdf_array_get(x, i), gpdf_array_get(y, i),
-          depth - 1, out);
+          depth - 1, steps, out);
     }
     return result;
   case GPDF_OBJECT_DICTIONARY:
-    count = gpdf_dictionary_count(x);
-    if (count != gpdf_dictionary_count(y)) {
-      return GPDF_OK;
-    }
-    *out = true;
-    for (size_t i = 0; result == GPDF_OK && *out && i < count; i++) {
-      const GPDF_Object * key = gpdf_dictionary_key(x, i);
-      const char * name = terminated(im, key);
-      const GPDF_Object * other;
-      if (!name) {
-        return GPDF_ERR_OOM;
-      }
-      other = gpdf_dictionary_find(y, name);
-      *out = other != NULL;
-      if (other) {
-        result =
-            equal(im, gpdf_dictionary_value(x, i), other, depth - 1, out);
-      }
-    }
-    return result;
+    return equal_entries(im, x, y, false, depth - 1, steps, out);
+  case GPDF_OBJECT_STREAM:
+    return equal_streams(im, x, y, depth - 1, steps, out);
   default:
     return GPDF_OK;
   }
@@ -2256,7 +2340,8 @@ static GPDF_Result equal(gpdf_Import * im, const GPDF_Object * a,
 
 GPDF_Result gpdf_import_equal(gpdf_Import * im, const GPDF_Object * a,
     const GPDF_Object * b, bool * out) {
-  return equal(im, a, b, im->dst->limits.max_nesting, out);
+  size_t steps = im->dst->limits.max_objects;
+  return equal(im, a, b, im->dst->limits.max_nesting, &steps, out);
 }
 
 /* The types of a destination's elements. */
@@ -2402,7 +2487,8 @@ static GPDF_Result plan_map(gpdf_Import * im, const GPDF_Object * theirs,
     if (!mine) {
       continue;
     }
-    result = equal(im, name->value, mine->value, 32, &same);
+    size_t steps = im->dst->limits.max_objects;
+    result = equal(im, name->value, mine->value, 32, &steps, &same);
     if (result != GPDF_OK || same ||
         im->options.structure == GPDF_COLLISION_KEEP) {
       name->add = false;

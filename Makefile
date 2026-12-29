@@ -676,6 +676,8 @@ $(ASSEMBLE): tools/rewrite/assemble.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP)
 assemble: $(ASSEMBLE) ## Merge and split the pinned corpora and check each result, for assemble-check
 	@rm -rf $(ASSEMBLE_DIR) && mkdir -p $(ASSEMBLE_DIR)
 	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(ASSEMBLE_DIR)/list
+	@mkdir -p $(ASSEMBLE_DIR)/made && python3 tools/rewrite/documented.py $(ASSEMBLE_DIR)/made
+	@printf '%s\n' $(CURDIR)/$(ASSEMBLE_DIR)/made/made1.pdf $(CURDIR)/$(ASSEMBLE_DIR)/made/made2.pdf >> $(ASSEMBLE_DIR)/list
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(ASSEMBLE) $(ASSEMBLE_DIR) $(ASSEMBLE_DIR)/list
 
 assemble-check: ## Show what `make assemble` wrote to qpdf, PDFium and pdf.js
