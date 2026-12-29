@@ -333,6 +333,7 @@
 #define gpdf_doc_get GHOTIIO_PDF(gpdf_doc_get)
 #define gpdf_doc_dictionary_get GHOTIIO_PDF(gpdf_doc_dictionary_get)
 #define gpdf_doc_stream_decode GHOTIIO_PDF(gpdf_doc_stream_decode)
+#define gpdf_doc_allocator GHOTIIO_PDF(gpdf_doc_allocator)
 #define gpdf_doc_cached_bytes GHOTIIO_PDF(gpdf_doc_cached_bytes)
 #define gpdf_doc_trim GHOTIIO_PDF(gpdf_doc_trim)
 #define gpdf_doc_refuse GHOTIIO_PDF(gpdf_doc_refuse)

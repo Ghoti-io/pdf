@@ -191,6 +191,13 @@ GPDF_API GPDF_Result gpdf_doc_dictionary_get(GPDF_Doc * doc,
 GPDF_API GPDF_Result gpdf_doc_stream_decode(GPDF_Doc * doc,
     const GPDF_Object * stream, GPDF_Decoded * out);
 
+/**
+ * What the document allocates with, which releases what it gives: the
+ * allocator it was loaded or created with, or the default one.  NULL for no
+ * document.
+ */
+GPDF_API const GPDF_Allocator * gpdf_doc_allocator(const GPDF_Doc * doc);
+
 /** The bytes kept for objects read, which `max_cache_bytes` bounds: at most one
  * object over it. */
 GPDF_API uint64_t gpdf_doc_cached_bytes(const GPDF_Doc * doc);

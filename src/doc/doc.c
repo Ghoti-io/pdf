@@ -192,6 +192,10 @@ size_t gpdf_doc_named(const GPDF_Doc * doc, GPDF_Ref ref) {
 static GPDF_Result resolve_file(
     GPDF_Doc * doc, GPDF_Ref ref, const GPDF_Object ** out);
 
+const GPDF_Allocator * gpdf_doc_allocator(const GPDF_Doc * doc) {
+  return doc ? doc->allocator : NULL;
+}
+
 uint64_t gpdf_doc_cached_bytes(const GPDF_Doc * doc) {
   return doc ? gpdf_arena_bytes(doc->cache) + doc->stream_bytes : 0;
 }

@@ -1407,6 +1407,14 @@ TEST(AllocationFailure, EveryOneIsReportedAndNothingLeaks) {
   }
 }
 
+TEST(Doc, NamesTheAllocatorThatReleasesWhatItGives) {
+  EXPECT_EQ(gpdf_doc_allocator(nullptr), nullptr);
+  GPDF_Doc * doc = nullptr;
+  ASSERT_EQ(gpdf_doc_create(nullptr, &doc), GPDF_OK);
+  EXPECT_EQ(gpdf_doc_allocator(doc), gpdf_allocator_default());
+  gpdf_doc_free(doc);
+}
+
 int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
