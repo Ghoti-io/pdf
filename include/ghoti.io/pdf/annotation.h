@@ -30,7 +30,9 @@
  * are in the form of metadata.h.
  *
  * Nothing is drawn: an appearance is a form XObject the caller supplies.
- * Fields, and so new widgets, are not made here.
+ * A widget belongs to a field, so form.h makes it.  A page written inside its
+ * parent in the page tree is made an object of its own by a change to its
+ * annotations.
  */
 
 #ifndef GHOTI_IO_GPDF_ANNOTATION_H
@@ -207,7 +209,7 @@ GPDF_API GPDF_Result gpdf_doc_annotation(
  * @return ::GPDF_OK; ::GPDF_ERR_INVALID for a member that is missing, does not
  *   belong to the type or is not of its form, with nothing changed;
  *   ::GPDF_ERR_UNSUPPORTED for a type that is not made (widgets, media, 3D and
- *   the unknown) or a page that is no object; otherwise as gpdf_doc_set().
+ *   the unknown); otherwise as gpdf_doc_set().
  */
 GPDF_API GPDF_Result gpdf_doc_annotation_add(GPDF_Doc * doc, size_t page,
     const GPDF_Annotation * annotation, uint32_t fields, size_t * index);
@@ -218,8 +220,7 @@ GPDF_API GPDF_Result gpdf_doc_annotation_add(GPDF_Doc * doc, size_t page,
  * appearance is removed as stale (::GPDF_DIAG_APPEARANCE_REMOVED); moving or
  * sizing the rectangle alone keeps it.
  *
- * @return ::GPDF_OK; ::GPDF_ERR_INVALID; ::GPDF_ERR_UNSUPPORTED on a page that
- *   is no object; otherwise as gpdf_doc_set().
+ * @return ::GPDF_OK; ::GPDF_ERR_INVALID; otherwise as gpdf_doc_set().
  */
 GPDF_API GPDF_Result gpdf_doc_annotation_set(GPDF_Doc * doc, size_t page,
     size_t index, const GPDF_Annotation * annotation, uint32_t fields);
@@ -229,8 +230,7 @@ GPDF_API GPDF_Result gpdf_doc_annotation_set(GPDF_Doc * doc, size_t page,
  * nothing.
  *
  * @return ::GPDF_OK; ::GPDF_ERR_INVALID; ::GPDF_ERR_UNSUPPORTED for a widget,
- *   which belongs to a field, or a page that is no object; otherwise as
- *   gpdf_doc_set().
+ *   which belongs to a field; otherwise as gpdf_doc_set().
  */
 GPDF_API GPDF_Result gpdf_doc_annotation_remove(
     GPDF_Doc * doc, size_t page, size_t index);

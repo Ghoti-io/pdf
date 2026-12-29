@@ -422,8 +422,9 @@ members asked for and leaves every other entry, known or not.
 
 The types made are those a person marks a page with: notes, links, free text,
 lines, shapes, text markup, stamps, carets, ink, popups and file attachments.
-Widgets belong to form fields and are made with them. Media, 3D, redaction and
-the printing types are read and changed, never made.
+Widgets belong to form fields and are made with them. Redaction marks are
+made; applying one, taking what is under it out of the page, is not done here.
+Media, 3D and the printing types are read and changed, never made.
 
 Nothing is drawn here. An appearance is a form XObject the caller supplies.
 Changing what an annotation looks like without supplying one removes the old
@@ -432,12 +433,39 @@ then draws it from the entries. Moving or sizing it keeps the appearance, which
 is fitted to the rectangle.
 
 Removing one removes its popup, and replies to it stay as replies to nothing.
-An annotation written inline in the page's array is changed there.
+An annotation written inline in the page's array is changed there. A page
+written inside its parent in the page tree is made an object of its own by the
+first change to its annotations, since other things must be able to name it.
 
 `make annot` and `make annot-check` show each sample file's annotations to
 pdf.js, and a copy with one of each made type added to pdf.js and PDFium. Where
 an annotation has no appearance pdf.js reports the rectangle it would draw, not
 the one in the file: the check allows for that and holds PDFium to the file's.
+
+## Forms
+
+A field is a node of the tree with a value: one whose kids have no names of
+their own, or none at all. `/FT`, `/Ff`, `/V`, `/DV` and `/MaxLen` are taken
+from above where a field has none, and `/DA` and `/Q` from the form too.
+
+Setting a text or choice value removes the widgets' appearances, which would
+show the old value, and sets `/NeedAppearances`. Keeping the old drawing would
+let a reader that ignores the flag show a value the file no longer holds; such
+a reader shows an empty box instead. A check box or radio button already has a
+drawing for each state, so only `/V` and `/AS` change.
+
+A field made here is a field object with a widget object for each place. A
+button's appearances are a filled square and nothing: enough for its states to
+exist, and no drawing of text is needed. `/XFA` is left as it is and reported:
+a reader that runs it shows the XFA's values, not these.
+
+FDF and XFDF carry names and values only. Importing sets the fields the data
+names and counts those it cannot; annotations and scripts in the data are not
+taken. A document type definition in XFDF is skipped, and nothing it declares is
+used.
+
+`make forms` sets every field of the sample files' forms, and
+`make forms-check` asks qpdf, PDFium and pdf.js what each then holds.
 
 ## Attached files
 

@@ -558,6 +558,22 @@ pages-check: ## Compare what `make pages` wrote with PDFium and pdf.js
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/pages/pdfjs.mjs $(PAGES_DIR) $(PAGES_DIR)/list
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/pages/compare.py $(PAGES_DIR) $(PAGES_DIR)/list --self-test
 
+FORMS_DIR := build/forms
+FORMS_FILL := $(APP_DIR)/forms/fill$(EXE_EXTENSION)
+
+$(FORMS_FILL): tools/forms/fill.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+forms: $(FORMS_FILL) ## Fill the corpus's forms, for forms-check
+	@rm -rf $(FORMS_DIR) && mkdir -p $(FORMS_DIR)
+	@find $(CORPUS_DIR) -type f -name '*.pdf' | LC_ALL=C sort > $(FORMS_DIR)/list
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(FORMS_FILL) $(FORMS_DIR) $(FORMS_DIR)/list
+
+forms-check: ## Ask qpdf, PDFium and pdf.js what `make forms` filled in
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/forms/check.py $(FORMS_DIR) tools/forms/expected.txt
+	$(PAGES_RUN) localhost/ghoti-pdf-oracle-pdfjs:p0 node tools/forms/check.mjs $(FORMS_DIR) tools/forms/expected.txt
+
 # What each sample file says about itself, held to what pdf.js reads; and each
 # file with everything taken out, for pdf.js to find none of it in.
 META_DIR := build/meta

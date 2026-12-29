@@ -197,7 +197,7 @@ TEST(Annotation, MakesEachTypeThatIsMade) {
         t == GPDF_ANNOT_MOVIE || t == GPDF_ANNOT_WIDGET ||
         t == GPDF_ANNOT_SCREEN || t == GPDF_ANNOT_PRINTER_MARK ||
         t == GPDF_ANNOT_TRAP_NET || t == GPDF_ANNOT_WATERMARK ||
-        t == GPDF_ANNOT_3D || t == GPDF_ANNOT_REDACT ||
+        t == GPDF_ANNOT_3D ||
         t == GPDF_ANNOT_PROJECTION || t == GPDF_ANNOT_RICH_MEDIA;
     EXPECT_EQ(r, refused ? GPDF_ERR_UNSUPPORTED : GPDF_OK) << t;
     if (r == GPDF_OK) {
@@ -207,7 +207,7 @@ TEST(Annotation, MakesEachTypeThatIsMade) {
   }
   Loaded back(saved(l));
   ASSERT_EQ(count(back), made_count);
-  EXPECT_EQ(made_count, 17u);
+  EXPECT_EQ(made_count, 18u);
   EXPECT_EQ(count(back, 1), 0u);
   for (size_t i = 0; i < made_count; i++) {
     const GPDF_Annotation a = at(back, i);

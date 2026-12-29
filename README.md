@@ -12,7 +12,6 @@ It is written in C17, works from C++, and is part of the
 
 ## What's planned
 
-- Filling forms.
 - Signing, and checking signatures.
 
 Drawing a page, and turning drawings into pages, will be the job of
@@ -55,6 +54,10 @@ The library has not had its first release, so any of this can still change.
 - Annotations ([`annotation.h`](include/ghoti.io/pdf/annotation.h)): every type
   read, the usual ones added, and any changed or removed, with what is not read
   left as it was.
+- Forms ([`form.h`](include/ghoti.io/pdf/form.h)): the fields with what they
+  inherit, setting a value, making text, check box, radio, combo and list
+  fields, and reading and writing values as FDF and XFDF. Setting a value does
+  not draw it: the file asks the reader to.
 - Attached files: listing, reading, adding and removing them
   ([`attach.h`](include/ghoti.io/pdf/attach.h)).
 - What the document asks a viewer to do, such as running a script or opening an

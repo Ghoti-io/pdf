@@ -167,6 +167,103 @@ GPDF_Result gpdf_catalog_ref(GPDF_Doc * doc, GPDF_Ref * out) {
   return result == GPDF_OK ? gpdf_doc_set_trailer(doc, "Root", out) : result;
 }
 
+/* ---- A page written inside its parent ---------------------------------- */
+
+#define MOST_INLINE 64
+
+GPDF_Result gpdf_doc_page_own(
+    GPDF_Doc * doc, size_t page, struct gpdf_Features ** held) {
+  static const char * const KIDS[] = {"Kids"};
+  gpdf_Features * f = NULL;
+  GPDF_Arena * arena = NULL;
+  const GPDF_Object * chain[MOST_INLINE + 1];
+  uint32_t kid[MOST_INLINE];
+  const GPDF_Object * value = NULL;
+  GPDF_Ref anchor = {0, 0};
+  GPDF_Ref made = {0, 0};
+  uint32_t at;
+  size_t depth = 0;
+  GPDF_Result result = gpdf_doc_check_open(doc);
+
+  *held = NULL;
+  if (result == GPDF_OK) {
+    result = gpdf_doc_page_tree(doc, &f);
+  }
+  if (result != GPDF_OK || page >= f->page_count) {
+    return result == GPDF_OK ? GPDF_ERR_INVALID : result;
+  }
+  for (at = f->pages[page]; !f->nodes[at].ref.number; at = f->nodes[at].parent) {
+    if (depth == MOST_INLINE || f->nodes[at].parent == at) {
+      return GPDF_ERR_UNSUPPORTED;
+    }
+    kid[depth++] = f->nodes[at].kid;
+  }
+  if (!depth) {
+    return GPDF_OK;
+  }
+  anchor = f->nodes[at].ref;
+  *held = doc->features;
+  doc->features = NULL;
+  result = gpdf_doc_resolve(doc, anchor, &chain[0]);
+  /* Down from the nearest object to the page. */
+  for (size_t d = 0; result == GPDF_OK && d < depth; d++) {
+    const GPDF_Object * kids = NULL;
+    result = gpdf_doc_entry_of(doc, chain[d], "Kids", &kids);
+    if (result == GPDF_OK) {
+      chain[d + 1] = gpdf_array_get(kids, kid[depth - 1 - d]);
+      if (gpdf_object_type(chain[d + 1]) != GPDF_OBJECT_DICTIONARY) {
+        result = GPDF_ERR_CORRUPT;
+      }
+    }
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_arena_create(doc->allocator, &arena);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_add(doc, chain[depth], &made);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_reference(arena, made, &value);
+  }
+  /* And back up, each node naming the one remade below it. */
+  for (size_t d = depth; result == GPDF_OK && d > 0; d--) {
+    const GPDF_Object * kids = NULL;
+    const GPDF_Object * array = NULL;
+    const GPDF_Object ** items = NULL;
+    size_t count = 0;
+    result = gpdf_doc_entry_of(doc, chain[d - 1], "Kids", &kids);
+    if (result == GPDF_OK) {
+      count = gpdf_array_count(kids);
+      items = gpdf_arena_alloc(arena, (count + 1) * sizeof *items);
+      result = items ? GPDF_OK : GPDF_ERR_OOM;
+    }
+    if (result == GPDF_OK) {
+      for (size_t i = 0; i < count; i++) {
+        items[i] = i == kid[depth - d] ? value : gpdf_array_get(kids, i);
+      }
+      result = gpdf_object_new_array(arena, items, count, &array);
+    }
+    if (result == GPDF_OK) {
+      result = gpdf_dictionary_with(
+          doc, arena, chain[d - 1], KIDS, &array, 1, &value);
+    }
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_set(doc, anchor, value);
+  }
+  gpdf_arena_destroy(arena);
+  return result;
+}
+
+void gpdf_doc_page_owned(GPDF_Doc * doc, struct gpdf_Features * held) {
+  gpdf_Features * now = doc->features;
+  if (held) {
+    doc->features = held;
+    gpdf_doc_features_free(doc);
+    doc->features = now;
+  }
+}
+
 /* ---- Labels ------------------------------------------------------------ */
 
 typedef struct Range {

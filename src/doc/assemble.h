@@ -84,4 +84,16 @@ GPDF_Result gpdf_dictionary_with(GPDF_Doc * doc, GPDF_Arena * arena,
     const GPDF_Object * const * values, size_t count,
     const GPDF_Object ** out);
 
+/*
+ * Make a page written inside its parent an object of its own, so that it can be
+ * referred to and changed; nothing for one that is an object.  What was read
+ * before the change is kept in `*held`, so that what a caller got from it
+ * stays good until gpdf_doc_page_owned().
+ */
+GPDF_Result gpdf_doc_page_own(
+    GPDF_Doc * doc, size_t page, struct gpdf_Features ** held);
+
+/* Forget what gpdf_doc_page_own() kept; NULL is nothing. */
+void gpdf_doc_page_owned(GPDF_Doc * doc, struct gpdf_Features * held);
+
 #endif // GHOTI_IO_GPDF_SRC_DOC_ASSEMBLE_H

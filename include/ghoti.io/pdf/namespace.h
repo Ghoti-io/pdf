@@ -343,5 +343,16 @@
 #define gpdf_doc_rebuild GHOTIIO_PDF(gpdf_doc_rebuild)
 #define gpdf_parse_flagged GHOTIIO_PDF(gpdf_parse_flagged)
 #define gpdf_doc_read_xref GHOTIIO_PDF(gpdf_doc_read_xref)
+#define gpdf_doc_form_info GHOTIIO_PDF(gpdf_doc_form_info)
+#define gpdf_doc_field_count GHOTIIO_PDF(gpdf_doc_field_count)
+#define gpdf_doc_field GHOTIIO_PDF(gpdf_doc_field)
+#define gpdf_doc_field_find GHOTIIO_PDF(gpdf_doc_field_find)
+#define gpdf_doc_field_set GHOTIIO_PDF(gpdf_doc_field_set)
+#define gpdf_doc_field_add GHOTIIO_PDF(gpdf_doc_field_add)
+#define gpdf_doc_page_own GHOTIIO_PDF(gpdf_doc_page_own)
+#define gpdf_doc_page_owned GHOTIIO_PDF(gpdf_doc_page_owned)
+#define gpdf_doc_form_export GHOTIIO_PDF(gpdf_doc_form_export)
+#define gpdf_doc_form_import GHOTIIO_PDF(gpdf_doc_form_import)
+#define gpdf_doc_form_change GHOTIIO_PDF(gpdf_doc_form_change)
 
 #endif // GHOTI_IO_GPDF_NAMESPACE_H

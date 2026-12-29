@@ -1,0 +1,8 @@
+# Fields a reader tells differently: reader, file name, field name, and why.
+pdfium	checkbox-bad-appearance.pdf	agb	Its Off appearance is a name; PDFium reports it off in the file as it came too.
+pdfium	checkbox-bad-appearance.pdf	privacy	The same.
+qpdf	8.10.2.3-t01-fail-a.pdf	textbox	The page lists another widget than the field in the form.
+qpdf	8.6-t01-fail-a.pdf		The page lists no annotations; the field is in the form only.
+pdfium	8.6-t01-fail-a.pdf		The same.
+pdfjs	issue15092.pdf	total	Two fields share the name; pdf.js tells both.
+pdfjs	issue15096.pdf	Group1	The widgets name the field and have no /Parent, so pdf.js sees no field.

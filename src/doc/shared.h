@@ -30,6 +30,7 @@
 
 #include "doc.h"
 
+#include <ghoti.io/pdf/form.h>
 #include <ghoti.io/pdf/metadata.h>
 #include <ghoti.io/pdf/attach.h>
 #include <ghoti.io/pdf/layer.h>
@@ -118,6 +119,10 @@ typedef struct gpdf_Features {
   GPDF_XmpProperty * xmp;
   size_t xmp_count, xmp_capacity;
   bool have_xmp;
+
+  struct GPDF_Field * fields;
+  size_t field_count, field_capacity;
+  bool have_fields;
 
   /* The annotations read of one page, NULL where not asked for yet. */
   struct GPDF_Annotation ** annotations;

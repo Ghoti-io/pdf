@@ -49,6 +49,7 @@
 #include <ghoti.io/pdf/text.h>
 #include <ghoti.io/pdf/source.h>
 #include <ghoti.io/pdf/filter.h>
+#include <ghoti.io/pdf/form.h>
 #include <ghoti.io/pdf/libver.h>
 #include <ghoti.io/pdf/limits.h>
 #include <ghoti.io/pdf/object.h>

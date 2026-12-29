@@ -2552,5 +2552,11 @@
   "tests": [
    "testContent"
   ]
- }
+ },
+  {"id": "form-nothing-inherited", "file": "doc/form.c", "find": "if (result == GPDF_OK && TYPE(value) != GPDF_OBJECT_NULL) {\n        *slots[i] = value;", "replace": "if (result == GPDF_OK && TYPE(value) != GPDF_OBJECT_NULL && !depth) {\n        *slots[i] = value;", "tests": ["testForm"]},
+  {"id": "form-length-in-bytes", "file": "doc/form.c", "find": "n += ((unsigned char)*text & 0xC0) != 0x80;", "replace": "n++;", "tests": ["testForm"]},
+  {"id": "form-widgets-not-turned", "file": "doc/form.c", "find": "result = change(doc, arena, t->widgets[i], STATE, &shown, 1);", "replace": "(void)shown;", "tests": ["testForm"]},
+  {"id": "form-stale-drawing-kept", "file": "doc/form.c", "find": "result = change(doc, arena, t->widgets[i], STALE, &nothing, 1);", "replace": "(void)nothing;", "tests": ["testForm"]},
+  {"id": "form-hidden-field-exported", "file": "doc/fdf.c", "find": "!(field.flags & GPDF_FIELD_NO_EXPORT) &&", "replace": "true &&", "tests": ["testForm"]},
+  {"id": "form-return-lost-in-xml", "file": "doc/fdf.c", "find": "text(w, \"&#13;\");", "replace": "text(w, \"\\r\");", "tests": ["testForm"]}
 ]

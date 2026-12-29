@@ -82,7 +82,7 @@ static const struct Kind {
     [GPDF_ANNOT_TRAP_NET] = {"TrapNet", 0, 0, false},
     [GPDF_ANNOT_WATERMARK] = {"Watermark", 0, 0, false},
     [GPDF_ANNOT_3D] = {"3D", 0, 0, false},
-    [GPDF_ANNOT_REDACT] = {"Redact", QUADS | TEXT_LOOK, 0, false},
+    [GPDF_ANNOT_REDACT] = {"Redact", QUADS | TEXT_LOOK, 0, true},
     [GPDF_ANNOT_PROJECTION] = {"Projection", 0, 0, false},
     [GPDF_ANNOT_RICH_MEDIA] = {"RichMedia", 0, 0, false},
 };
@@ -1034,6 +1034,17 @@ static GPDF_Result copy_list(GPDF_Arena * arena, const GPDF_Object * list,
   return result;
 }
 
+/* A destination names its page by reference.  One past the end is left for
+ * the destination's own check. */
+static GPDF_Result own_target(
+    GPDF_Doc * doc, size_t page, struct gpdf_Features ** held) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_page_count(doc, &count);
+  return result == GPDF_OK && page < count
+      ? gpdf_doc_page_own(doc, page, held)
+      : result;
+}
+
 GPDF_Result gpdf_doc_annotation_add(GPDF_Doc * doc, size_t page,
     const GPDF_Annotation * a, uint32_t fields, size_t * index) {
   GPDF_Arena * arena = NULL;
@@ -1044,6 +1055,8 @@ GPDF_Result gpdf_doc_annotation_add(GPDF_Doc * doc, size_t page,
   GPDF_Ref ref = {0, 0};
   size_t count = 0;
   size_t parent = SIZE_MAX;
+  struct gpdf_Features * held = NULL;
+  struct gpdf_Features * held_target = NULL;
   Change c = {0};
   GPDF_Result result;
 
@@ -1060,9 +1073,13 @@ GPDF_Result gpdf_doc_annotation_add(GPDF_Doc * doc, size_t page,
               (GPDF_ANNOT_SET_DESTINATION | GPDF_ANNOT_SET_URI)))) {
     return GPDF_ERR_INVALID;
   }
-  result = list_of(doc, page, &entry, &list);
-  if (result == GPDF_OK && !entry.ref.number) {
-    result = GPDF_ERR_UNSUPPORTED;
+  result = gpdf_doc_page_own(doc, page, &held);
+  if (result == GPDF_OK && fields & GPDF_ANNOT_SET_DESTINATION &&
+      a->destination.kind != GPDF_DESTINATION_NONE) {
+    result = own_target(doc, a->destination.page, &held_target);
+  }
+  if (result == GPDF_OK) {
+    result = list_of(doc, page, &entry, &list);
   }
   if (result == GPDF_OK) {
     result = gpdf_arena_create(doc->allocator, &arena);
@@ -1141,6 +1158,8 @@ GPDF_Result gpdf_doc_annotation_add(GPDF_Doc * doc, size_t page,
     *index = count;
   }
   gpdf_arena_destroy(arena);
+  gpdf_doc_page_owned(doc, held_target);
+  gpdf_doc_page_owned(doc, held);
   return result;
 }
 
@@ -1155,6 +1174,8 @@ GPDF_Result gpdf_doc_annotation_set(GPDF_Doc * doc, size_t page, size_t index,
   GPDF_Annotation was;
   GPDF_Ref ref = {0, 0};
   size_t count = 0;
+  struct gpdf_Features * held = NULL;
+  struct gpdf_Features * held_target = NULL;
   Change c = {0};
   GPDF_Result result;
 
@@ -1168,6 +1189,13 @@ GPDF_Result gpdf_doc_annotation_set(GPDF_Doc * doc, size_t page, size_t index,
     result = GPDF_ERR_INVALID;
   }
   if (result == GPDF_OK) {
+    result = gpdf_doc_page_own(doc, page, &held);
+  }
+  if (result == GPDF_OK && fields & GPDF_ANNOT_SET_DESTINATION &&
+      a->destination.kind != GPDF_DESTINATION_NONE) {
+    result = own_target(doc, a->destination.page, &held_target);
+  }
+  if (result == GPDF_OK) {
     result = list_of(doc, page, &entry, &list);
   }
   if (result == GPDF_OK) {
@@ -1178,9 +1206,6 @@ GPDF_Result gpdf_doc_annotation_set(GPDF_Doc * doc, size_t page, size_t index,
   }
   if (result == GPDF_OK) {
     (void)gpdf_object_reference(items[index], &ref);
-    if (!ref.number && !entry.ref.number) {
-      result = GPDF_ERR_UNSUPPORTED;
-    }
   }
   if (result == GPDF_OK) {
     result = gpdf_doc_reach(doc, items[index], &had);
@@ -1227,6 +1252,8 @@ GPDF_Result gpdf_doc_annotation_set(GPDF_Doc * doc, size_t page, size_t index,
     }
   }
   gpdf_arena_destroy(arena);
+  gpdf_doc_page_owned(doc, held_target);
+  gpdf_doc_page_owned(doc, held);
   return result;
 }
 
@@ -1241,6 +1268,7 @@ GPDF_Result gpdf_doc_annotation_remove(
   GPDF_Ref popup = {0, 0};
   size_t count = 0;
   size_t kept = 0;
+  struct gpdf_Features * held = NULL;
   GPDF_Result result;
 
   if (!doc) {
@@ -1253,10 +1281,10 @@ GPDF_Result gpdf_doc_annotation_remove(
   if (result == GPDF_OK) {
     ref = was.ref;
     popup = was.popup;
-    result = list_of(doc, page, &entry, &list);
+    result = gpdf_doc_page_own(doc, page, &held);
   }
-  if (result == GPDF_OK && !entry.ref.number) {
-    result = GPDF_ERR_UNSUPPORTED;
+  if (result == GPDF_OK) {
+    result = list_of(doc, page, &entry, &list);
   }
   if (result == GPDF_OK) {
     result = gpdf_arena_create(doc->allocator, &arena);
@@ -1318,5 +1346,6 @@ GPDF_Result gpdf_doc_annotation_remove(
     result = gpdf_doc_delete(doc, popup);
   }
   gpdf_arena_destroy(arena);
+  gpdf_doc_page_owned(doc, held);
   return result;
 }

@@ -43,7 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define OUTCOMES 30
+#define OUTCOMES 32
 /* accepted, stream, corrupt, limit, unsupported; then decoding: whole,
  * corrupt, limit; then loading: loaded, corrupt, limit, repaired; then what
  * was built on a document: pages, an outline, layers, named destinations; then
@@ -605,11 +605,75 @@ static GPDF_Result annotations(GPDF_Doc * doc, uint64_t * sum) {
   return result;
 }
 
+static GPDF_Result fields(GPDF_Doc * doc, uint64_t * sum) {
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_field_count(doc, &count);
+  for (size_t i = 0; result == GPDF_OK && i < count && i < ASKED; i++) {
+    GPDF_Field f;
+    result = gpdf_doc_field(doc, i, &f);
+    if (result != GPDF_OK) {
+      break;
+    }
+    saw[30] = 1;
+    MIX(*sum, f.type);
+    MIX(*sum, f.flags);
+    MIX(*sum, f.widget_count);
+    MIX(*sum, f.option_count);
+    *sum = text_mix(*sum, f.name);
+    for (size_t k = 0; k < f.value_count && k < ASKED; k++) {
+      *sum = text_mix(*sum, f.values[k]);
+    }
+  }
+  return result;
+}
+
+/* The bytes as data for a form with a field of each kind that takes one. */
+static void imported(const uint8_t * data, size_t size) {
+  static const char FORM[] =
+      "%PDF-1.7\n1 0 obj <</Type /Catalog /Pages 2 0 R /AcroForm <</Fields "
+      "[3 0 R 4 0 R 5 0 R]>>>> endobj\n2 0 obj <</Type /Pages /Kids [] "
+      "/Count 0>> endobj\n3 0 obj <</T (a) /FT /Tx /MaxLen 9>> endobj\n"
+      "4 0 obj <</T (b) /FT /Btn /Subtype /Widget /AP <</N <</Yes null "
+      "/Off null>>>>>> endobj\n5 0 obj <</T (c) /FT /Ch /Ff 2097152 /Opt "
+      "[(x) (y)]>> endobj\ntrailer <</Root 1 0 R>>\n";
+  GPDF_Source * source = NULL;
+  GPDF_Doc * doc = NULL;
+  GPDF_FormImport report;
+
+  if (gpdf_source_create_memory(NULL, FORM, sizeof FORM - 1, &source) !=
+          GPDF_OK ||
+      gpdf_doc_load(NULL, source, NULL, &doc) != GPDF_OK) {
+    abort();
+  }
+  if (gpdf_doc_form_import(doc, data, size, &report) == GPDF_OK &&
+      report.set) {
+    /* What was taken is written, and reads back the same. */
+    for (int f = GPDF_FORM_FDF; f <= GPDF_FORM_XFDF; f++) {
+      GPDF_Decoded out;
+      GPDF_Result result =
+          gpdf_doc_form_export(doc, (GPDF_FormFormat)f, NULL, &out);
+      if (result == GPDF_ERR_UNSUPPORTED && f == GPDF_FORM_XFDF) {
+        continue;
+      }
+      if (result != GPDF_OK ||
+          gpdf_doc_form_import(doc, out.data, out.length, &report) !=
+              GPDF_OK ||
+          report.refused || report.unknown) {
+        abort();
+      }
+      saw[31] = 1;
+      gpdf_decoded_clear(&out, NULL);
+    }
+  }
+  gpdf_doc_free(doc);
+  gpdf_source_destroy(source);
+}
+
 /* Both documents say the same, whichever order they are asked in. */
 static void features(GPDF_Doc * one_doc, GPDF_Doc * other) {
   static GPDF_Result (*const ASK[])(GPDF_Doc *, uint64_t *) = {
       pages, outline, names, layers, metadata, attachments, actions,
-      annotations};
+      annotations, fields};
   enum { ASKS = sizeof ASK / sizeof *ASK };
   uint64_t sums[2][ASKS] = {{0}};
   GPDF_Result results[2][ASKS];
@@ -1256,6 +1320,7 @@ int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   one(data + 1, size - 1, &limits, 1);
   filtered(data + 1, size - 1);
   operators(data + 1, size - 1, &limits);
+  imported(data + 1, size - 1);
   encoded(data + 1, size - 1);
   loaded(data + 1, size - 1, data[0]);
   return 0;
