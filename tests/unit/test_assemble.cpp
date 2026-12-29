@@ -911,6 +911,21 @@ TEST(Document, AllOfItComesWithAllThePages) {
   sound(made.doc);
 }
 
+/* The format asks for a reference; a dictionary written in the trailer is
+ * carried as an object of its own. */
+TEST(Document, AnInfoWrittenInTheTrailerComesToo) {
+  string bytes = documented();
+  const string named = " /Info 65 0 R";
+  const size_t at = bytes.rfind(named);
+  ASSERT_NE(at, string::npos);
+  bytes.replace(at, named.size(), " /Info <</Title (Direct)>>");
+  Loaded source(bytes, false);
+  Made made;
+  ASSERT_EQ(import(made.doc, 0, source.doc), GPDF_OK);
+  EXPECT_EQ(show(made.doc, "Info/Title"), "(Direct)");
+  sound(made.doc);
+}
+
 TEST(Document, APageAloneTakesWhatIsAboutIt) {
   Loaded source(documented());
   Made made;
