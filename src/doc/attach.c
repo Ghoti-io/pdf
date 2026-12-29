@@ -868,22 +868,32 @@ static GPDF_Result disassociate(GPDF_Doc * doc, void * context,
   return result;
 }
 
-/* ::GPDF_ERR_UNSUPPORTED when an inline page holds what is going. */
-static GPDF_Result held_inline(
+/* Give each inline page holding what is going an object of its own, so that
+ * it can be changed. */
+static GPDF_Result own_inline(
     GPDF_Doc * doc, GPDF_Arena * arena, const Gone * gone) {
-  gpdf_Features * f = NULL;
-  GPDF_Result result = gpdf_doc_page_tree(doc, &f);
+  size_t count = 1;
+  GPDF_Result result = GPDF_OK;
 
-  for (size_t i = 0; result == GPDF_OK && i < f->page_count; i++) {
+  for (size_t i = 0; result == GPDF_OK && i < count; i++) {
+    gpdf_Features * f = NULL;
+    gpdf_Features * held = NULL;
     gpdf_PageEntry page;
+    const GPDF_Object * array = NULL;
+    bool taken = false;
+    /* Each page made an object forgets the walk of the tree. */
+    result = gpdf_doc_page_tree(doc, &f);
+    if (result != GPDF_OK || i >= f->page_count) {
+      break;
+    }
+    count = f->page_count;
     result = gpdf_doc_page_entry(doc, f, i, &page);
     if (result == GPDF_OK && !page.ref.number) {
-      const GPDF_Object * array = NULL;
-      bool taken = false;
       result =
           without(doc, arena, page.dictionary, "Annots", gone, &taken, &array);
       if (result == GPDF_OK && taken) {
-        result = GPDF_ERR_UNSUPPORTED;
+        result = gpdf_doc_page_own(doc, i, &held);
+        gpdf_doc_page_owned(doc, held);
       }
     }
   }
@@ -924,14 +934,13 @@ GPDF_Result gpdf_doc_detach(GPDF_Doc * doc, size_t index) {
             other->info.stream.number == gone.stream.number);
   }
   result = gpdf_arena_create(doc->allocator, &arena);
-  /* Before any change: a page written inside its parent is no object, and
-   * what it holds cannot be taken out. */
-  if (result == GPDF_OK) {
-    result = held_inline(doc, arena, &gone);
-  }
   /* The key outlives the features, which the first change forgets. */
   if (result == GPDF_OK && file.key) {
     result = gpdf_object_copy(arena, file.key, 0, &file.key);
+  }
+  /* First: a page that cannot be made an object refuses the whole. */
+  if (result == GPDF_OK) {
+    result = own_inline(doc, arena, &gone);
   }
   if (result == GPDF_OK) {
     result = read_tree(doc, &names, &pairs);

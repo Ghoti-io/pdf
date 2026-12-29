@@ -130,11 +130,13 @@ GPDF_API GPDF_Result gpdf_doc_attach(GPDF_Doc * doc,
 /**
  * Take an attachment out: its name, its associations, its annotations and,
  * where no other name holds them, its bytes.  An appended save keeps what was
- * there (save.h); a rewrite drops it.
+ * there (save.h); a rewrite drops it.  A page written inside its parent, as no
+ * page should be, is made an object of its own where an annotation must be
+ * taken from it.
  *
  * @return ::GPDF_OK; ::GPDF_ERR_INVALID for an index past the last;
- *   ::GPDF_ERR_UNSUPPORTED, with nothing changed, where a page written inside
- *   its parent holds it, as no page should be; otherwise as gpdf_doc_set().
+ *   ::GPDF_ERR_UNSUPPORTED where such a page cannot be made one; otherwise as
+ *   gpdf_doc_set().
  */
 GPDF_API GPDF_Result gpdf_doc_detach(GPDF_Doc * doc, size_t index);
 

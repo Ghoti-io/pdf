@@ -1928,13 +1928,13 @@
   ]
  },
  {
-  "id": "detach-inline-page-ignored",
-  "file": "doc/attach.c",
-  "find": "        result = GPDF_ERR_UNSUPPORTED;\n      }\n    }\n  }\n  return result;",
-  "replace": "      }\n    }\n  }\n  return result;",
-  "tests": [
-   "testAttach"
-  ]
+   "id": "detach-inline-page-ignored",
+   "file": "doc/attach.c",
+   "find": "      if (result == GPDF_OK && taken) {\n        result = gpdf_doc_page_own(doc, i, &held);",
+   "replace": "      if (result == GPDF_OK && !taken) {\n        result = gpdf_doc_page_own(doc, i, &held);",
+   "tests": [
+     "testAttach"
+   ]
  },
  {
   "id": "crypt-key-rounds",

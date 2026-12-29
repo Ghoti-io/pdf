@@ -308,18 +308,21 @@ TEST(Attachment, BytesAnotherNameHoldsStay) {
   EXPECT_EQ(data(l, 0), "shared");
 }
 
-/* An annotation list of a page that is no object of its own cannot be changed,
- * so nothing is.  An association there can: the object that holds it is. */
-TEST(Attachment, OneHeldByAnInlinePageStays) {
+/* A page that is no object of its own is made one, so that its annotations can
+ * be changed.  An association there needs none: the object that holds it is
+ * changed. */
+TEST(Attachment, OneHeldByAnInlinePageGoes) {
   Loaded l(file({"<</Type /Catalog /Pages 2 0 R>>",
       "<</Type /Pages /Count 1 /Kids [<</Type /Page /Parent 2 0 R"
       " /MediaBox [0 0 10 10] /Annots [<</Type /Annot /Subtype /FileAttachment"
       " /Rect [0 0 1 1] /FS 3 0 R>>]>>]>>",
       "<</F (n) /EF <</F 4 0 R>>>>", stream("", "stays")}));
   ASSERT_EQ(count(l), 1u);
-  EXPECT_EQ(gpdf_doc_detach(l.doc, 0), GPDF_ERR_UNSUPPORTED);
-  EXPECT_FALSE(gpdf_doc_is_changed(l.doc));
-  EXPECT_EQ(data(l, 0), "stays");
+  ASSERT_EQ(gpdf_doc_detach(l.doc, 0), GPDF_OK);
+  EXPECT_EQ(count(l), 0u);
+  const string bytes = saved(l);
+  EXPECT_FALSE(holds(bytes, "stays"));
+  EXPECT_FALSE(holds(bytes, "/FileAttachment"));
 
   Loaded associated(file({"<</Type /Catalog /Pages 2 0 R>>",
       "<</Type /Pages /Count 1 /Kids [<</Type /Page /Parent 2 0 R"
