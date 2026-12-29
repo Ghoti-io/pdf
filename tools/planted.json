@@ -353,9 +353,9 @@
  {
   "id": "external-stream-read",
   "file": "filter/decode.c",
-  "find": "if (gpdf_dictionary_find(dictionary, \"F\")) {",
-  "replace": "if (gpdf_dictionary_find(dictionary, \"Fx\")) {",
-  "tests": [
+  "find": "} else if (short_filter) {",
+   "replace": "} else if (0 && short_filter) {",
+   "tests": [
    "testFilter"
   ]
  },

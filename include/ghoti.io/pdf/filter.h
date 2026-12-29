@@ -120,6 +120,18 @@ GPDF_API GPDF_Result gpdf_stream_decode(const GPDF_Object * stream,
     const GPDF_DecodeOptions * options, GPDF_Decoded * out);
 
 /**
+ * Decode an inline image's bytes (8.9.7): as gpdf_stream_decode(), with the
+ * filters taken from `/F` or `/Filter` and their parameters from `/DP` or
+ * `/DecodeParms`.
+ *
+ * @param dictionary The image's dictionary, as the content reader gives it.
+ * @param data The bytes between `ID` and `EI`; NULL only with no length.
+ */
+GPDF_API GPDF_Result gpdf_inline_image_decode(const GPDF_Object * dictionary,
+    const void * data, size_t length, const GPDF_DecodeOptions * options,
+    GPDF_Decoded * out);
+
+/**
  * Free the bytes of a result and zero it.
  *
  * @param decoded The result; NULL is allowed.

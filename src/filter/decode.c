@@ -254,12 +254,10 @@ static GPDF_Result stage(Decoding * d, Stage which,
   return result;
 }
 
-static GPDF_Result chain(Decoding * d, const GPDF_Object * stream,
+static GPDF_Result chain(Decoding * d, const GPDF_Object * dictionary,
+    const uint8_t * data, size_t length, bool inline_image,
     GPDF_Decoded * out) {
-  const GPDF_Object * dictionary = stream->as.stream.dictionary;
-  const uint8_t * data = stream->as.stream.bytes;
-  size_t length = stream->as.stream.length;
-  const uint64_t stored = stream->as.stream.length;
+  const uint64_t stored = length;
   const GPDF_Object * filter;
   const GPDF_Object * all_parameters;
   uint64_t cap = d->limits.max_stream_bytes;
@@ -270,15 +268,20 @@ static GPDF_Result chain(Decoding * d, const GPDF_Object * stream,
   size_t count;
   GPDF_Result result;
 
-  if (gpdf_dictionary_find(dictionary, "F")) {
+  /* `/F` names a file in a stream, and is `/Filter` in an inline image. */
+  const GPDF_Object * short_filter = gpdf_dictionary_find(dictionary, "F");
+  const GPDF_Object * named = gpdf_dictionary_find(dictionary, "Filter");
+  const GPDF_Object * with = gpdf_dictionary_find(dictionary, "DecodeParms");
+  if (inline_image) {
+    named = named ? named : short_filter;
+    with = with ? with : gpdf_dictionary_find(dictionary, "DP");
+  } else if (short_filter) {
     return refuse(
         d, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_EXTERNAL_STREAM, 0);
   }
-  result = follow(
-      d, gpdf_dictionary_find(dictionary, "Filter"), 0, &filter);
+  result = follow(d, named, 0, &filter);
   if (result == GPDF_OK) {
-    result = follow(d, gpdf_dictionary_find(dictionary, "DecodeParms"), 0,
-        &all_parameters);
+    result = follow(d, with, 0, &all_parameters);
   }
   if (result != GPDF_OK) {
     return result;
@@ -344,7 +347,9 @@ static GPDF_Result chain(Decoding * d, const GPDF_Object * stream,
         break;
       }
       if (is_name(name, filters[k].abbreviation)) {
-        report(d, GPDF_DIAG_FILTER_ABBREVIATION, i);
+        if (!inline_image) {
+          report(d, GPDF_DIAG_FILTER_ABBREVIATION, i);
+        }
         break;
       }
     }
@@ -423,16 +428,11 @@ done:
   return result;
 }
 
-GPDF_Result gpdf_stream_decode(const GPDF_Object * stream,
+static GPDF_Result decode(const GPDF_Object * dictionary,
+    const uint8_t * data, size_t length, bool inline_image,
     const GPDF_DecodeOptions * options, GPDF_Decoded * out) {
   Decoding d = {0};
   GPDF_Result result;
-  if (out) {
-    memset(out, 0, sizeof *out);
-  }
-  if (!out || !stream || stream->type != GPDF_OBJECT_STREAM) {
-    return GPDF_ERR_INVALID;
-  }
   d.options = options;
   d.allocator = options && options->allocator ? options->allocator
                                               : gpdf_allocator_default();
@@ -441,12 +441,38 @@ GPDF_Result gpdf_stream_decode(const GPDF_Object * stream,
   } else {
     gpdf_limits_default(&d.limits);
   }
-  result = chain(&d, stream, out);
+  result = chain(&d, dictionary, data, length, inline_image, out);
   if (result != GPDF_OK) {
     memset(out, 0, sizeof *out);
     out->failure = d.failure;
   }
   return result;
+}
+
+GPDF_Result gpdf_stream_decode(const GPDF_Object * stream,
+    const GPDF_DecodeOptions * options, GPDF_Decoded * out) {
+  if (out) {
+    memset(out, 0, sizeof *out);
+  }
+  if (!out || !stream || stream->type != GPDF_OBJECT_STREAM) {
+    return GPDF_ERR_INVALID;
+  }
+  return decode(stream->as.stream.dictionary, stream->as.stream.bytes,
+      stream->as.stream.length, false, options, out);
+}
+
+GPDF_Result gpdf_inline_image_decode(const GPDF_Object * dictionary,
+    const void * data, size_t length, const GPDF_DecodeOptions * options,
+    GPDF_Decoded * out) {
+  if (out) {
+    memset(out, 0, sizeof *out);
+  }
+  if (!out || !dictionary || dictionary->type != GPDF_OBJECT_DICTIONARY ||
+      (!data && length)) {
+    return GPDF_ERR_INVALID;
+  }
+  return decode(dictionary, data ? data : (const void *)"", length, true,
+      options, out);
 }
 
 void gpdf_decoded_clear(GPDF_Decoded * decoded,

@@ -223,6 +223,7 @@
 #define gpdf_object_type GHOTIIO_PDF(gpdf_object_type)
 #define gpdf_result_string GHOTIIO_PDF(gpdf_result_string)
 #define gpdf_stream_data GHOTIIO_PDF(gpdf_stream_data)
+#define gpdf_inline_image_decode GHOTIIO_PDF(gpdf_inline_image_decode)
 #define gpdf_stream_decode GHOTIIO_PDF(gpdf_stream_decode)
 #define gpdf_stream_dictionary GHOTIIO_PDF(gpdf_stream_dictionary)
 #define gpdf_token_is GHOTIIO_PDF(gpdf_token_is)

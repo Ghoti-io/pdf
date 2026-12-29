@@ -644,3 +644,64 @@ int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+namespace {
+
+/** The first inline image of `content`, decoded. */
+GPDF_Result inline_image(const std::string & content, std::string * out) {
+  GPDF_Content * reader = nullptr;
+  GPDF_Operation operation = {};
+  GPDF_Decoded decoded = {};
+  GPDF_Result result = GPDF_ERR_INVALID;
+  GPDF_Result made = gpdf_content_create(
+      nullptr, nullptr, nullptr, content.data(), content.size(), &reader);
+  EXPECT_EQ(made, GPDF_OK);
+  if (gpdf_content_next(reader, &operation) == GPDF_OK && operation.image) {
+    result = gpdf_inline_image_decode(operation.operands[0], operation.image,
+        operation.image_length, nullptr, &decoded);
+  }
+  if (result == GPDF_OK) {
+    out->assign(reinterpret_cast<const char *>(decoded.data), decoded.length);
+  }
+  gpdf_decoded_clear(&decoded, nullptr);
+  gpdf_content_destroy(reader);
+  return result;
+}
+
+} // namespace
+
+TEST(InlineImage, TheFiltersAreNamedByEitherKey) {
+  for (const char * filter : {"/F /AHx", "/Filter /ASCIIHexDecode",
+           "/F [/AHx] /DP [null]"}) {
+    std::string out;
+    EXPECT_EQ(inline_image(
+                  "BI " + std::string(filter) + " ID 4142>\nEI", &out),
+        GPDF_OK)
+        << filter;
+    EXPECT_EQ(out, "AB") << filter;
+  }
+  std::string out;
+  EXPECT_EQ(inline_image("BI /W 2 ID AB\nEI", &out), GPDF_OK);
+  EXPECT_EQ(out, "AB");
+}
+
+TEST(InlineImage, AnImageFilterStopsTheChain) {
+  GPDF_Content * reader = nullptr;
+  GPDF_Operation operation = {};
+  GPDF_Decoded decoded = {};
+  const std::string content = "BI /F [/AHx /DCT] /DP [null <</A 1>>] ID 41>\nEI";
+  GPDF_Result made = gpdf_content_create(
+      nullptr, nullptr, nullptr, content.data(), content.size(), &reader);
+  ASSERT_EQ(made, GPDF_OK);
+  ASSERT_EQ(gpdf_content_next(reader, &operation), GPDF_OK);
+  ASSERT_EQ(gpdf_inline_image_decode(operation.operands[0], operation.image,
+                operation.image_length, nullptr, &decoded),
+      GPDF_OK);
+  EXPECT_EQ(decoded.stopped, GPDF_FILTER_DCT);
+  EXPECT_EQ(decoded.length, 1u);
+  EXPECT_NE(decoded.parameters, nullptr);
+  EXPECT_EQ(gpdf_inline_image_decode(nullptr, "", 0, nullptr, &decoded),
+      GPDF_ERR_INVALID);
+  gpdf_decoded_clear(&decoded, nullptr);
+  gpdf_content_destroy(reader);
+}
