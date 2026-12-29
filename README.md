@@ -36,8 +36,10 @@ The library has not had its first release, so any of this can still change.
   ([`crypt.h`](include/ghoti.io/pdf/crypt.h)). Permissions are reported, not
   enforced.
 - The pages, with their boxes, rotation and labels, the outline, the named
-  destinations, and the optional content groups (layers)
-  ([`page.h`](include/ghoti.io/pdf/page.h),
+  destinations, the optional content groups (layers), and the order a tagged
+  file's structure tree puts each page's content in
+  ([`structure.h`](include/ghoti.io/pdf/structure.h),
+  [`page.h`](include/ghoti.io/pdf/page.h),
   [`outline.h`](include/ghoti.io/pdf/outline.h),
   [`layer.h`](include/ghoti.io/pdf/layer.h)).
 - Changing a document: replacing, adding and deleting objects, and setting the

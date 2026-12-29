@@ -2624,5 +2624,41 @@
  {"id": "signature-sha1-content", "file": "doc/signature.c", "find": "(data->content_len != 20 || memcmp(data->content, digest, 20))", "replace": "false", "tests": ["testSignature"]},
  {"id": "signature-whole-file", "file": "doc/signature.c", "find": "if (doc->source->size - at > 2) {", "replace": "if (doc->source->size < at) {", "tests": ["testSignature"]},
  {"id": "signature-revision-order", "file": "doc/signature.c", "find": "if (end <= older) {", "replace": "if (end < older) {", "tests": ["testSignature"]},
- {"id": "signature-permits", "file": "doc/signature.c", "find": "*out = p >= 1 && p <= 3 ? (int)p : 2;", "replace": "*out = 2 + (int)(p - p);", "tests": ["testSignature"]}
+ {"id": "signature-permits", "file": "doc/signature.c", "find": "*out = p >= 1 && p <= 3 ? (int)p : 2;", "replace": "*out = 2 + (int)(p - p);", "tests": ["testSignature"]},
+  {
+    "id": "structure-cycle",
+    "file": "doc/structure.c",
+    "find": "  if (gpdf_visited(&w->visited, kid)) {\n",
+    "replace": "  if (gpdf_visited(&w->visited, kid) && w->elements > 40) {\n",
+    "tests": [
+      "testPages"
+    ]
+  },
+  {
+    "id": "structure-content-twice",
+    "file": "doc/structure.c",
+    "find": "          w->placed[kept - 1].content.mcid != p->content.mcid) {\n",
+    "replace": "          true) {\n",
+    "tests": [
+      "testPages"
+    ]
+  },
+  {
+    "id": "structure-reference-page",
+    "file": "doc/structure.c",
+    "find": "    result = page_of(w, node, page, &on);\n",
+    "replace": "    result = page_of(w, node, GPDF_NO_PAGE, &on);\n",
+    "tests": [
+      "testPages"
+    ]
+  },
+  {
+    "id": "structure-unbounded",
+    "file": "doc/structure.c",
+    "find": "  if (++w->elements > w->doc->limits.max_objects) {\n",
+    "replace": "  if (++w->elements > UINT32_MAX) {\n",
+    "tests": [
+      "testPages"
+    ]
+  }
 ]

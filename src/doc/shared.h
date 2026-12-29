@@ -30,6 +30,7 @@
 
 #include "doc.h"
 
+#include <ghoti.io/pdf/structure.h>
 #include <ghoti.io/pdf/form.h>
 #include <ghoti.io/pdf/metadata.h>
 #include <ghoti.io/pdf/attach.h>
@@ -68,6 +69,13 @@ typedef struct gpdf_File {
   const GPDF_Object * key;  /* As the tree writes it, or NULL. */
 } gpdf_File;
 
+/* Marked content as a walk of the structure tree meets it. */
+typedef struct gpdf_Placed {
+  size_t page;
+  size_t order;
+  GPDF_MarkedContent content;
+} gpdf_Placed;
+
 /* Everything a feature has read and keeps; each part is read once. */
 typedef struct gpdf_Features {
   GPDF_Arena * arena; /* What the lists below point into. */
@@ -94,6 +102,11 @@ typedef struct gpdf_Features {
   GPDF_OutlineItem * outline;
   size_t outline_count, outline_capacity;
   bool have_outline;
+
+  /* The structure tree's marked content, page by page, and where each page's
+   * begins: NULL until read. */
+  GPDF_MarkedContent * marked;
+  size_t * marked_first;
 
   GPDF_Layer * layers;
   size_t layer_count, layer_capacity;

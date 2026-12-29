@@ -61,6 +61,8 @@ void gpdf_doc_features_free(GPDF_Doc * doc) {
   doc->allocator->free_fn(doc->allocator->ctx, f->labels);
   doc->allocator->free_fn(doc->allocator->ctx, f->named);
   doc->allocator->free_fn(doc->allocator->ctx, f->outline);
+  doc->allocator->free_fn(doc->allocator->ctx, f->marked);
+  doc->allocator->free_fn(doc->allocator->ctx, f->marked_first);
   doc->allocator->free_fn(doc->allocator->ctx, f->layers);
   doc->allocator->free_fn(doc->allocator->ctx, f->layer_order);
   doc->allocator->free_fn(doc->allocator->ctx, f->states);

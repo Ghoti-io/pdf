@@ -185,6 +185,10 @@ objects in object streams and with them the structure tree.
   default. A page with no usable media box is US Letter.
 - **What is read is copied** (labels, outline, named destinations, layers), and
   lasts as long as the document. A read that fails half way leaves nothing.
+- **The structure tree is read for order only:** each page's marked content,
+  as `{stream, MCID}` in the tree's order, gathered in one walk of the whole
+  tree. An element's content is on its own `/Pg`, which is not inherited. An
+  element met twice and content named twice are taken once.
 - **Text strings** are UTF-16BE, UTF-8 or PDFDocEncoding by their first bytes;
   little-endian UTF-16 is read too, which some writers use.
 - **A name is looked for in `/Dests` first and a string in the name tree**, and

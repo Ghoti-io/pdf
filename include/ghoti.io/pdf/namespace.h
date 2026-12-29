@@ -54,6 +54,7 @@
 #define gpdf_doc_named_destination GHOTIIO_PDF(gpdf_doc_named_destination)
 #define gpdf_doc_outline_count GHOTIIO_PDF(gpdf_doc_outline_count)
 #define gpdf_doc_outline_item GHOTIIO_PDF(gpdf_doc_outline_item)
+#define gpdf_doc_page_structure GHOTIIO_PDF(gpdf_doc_page_structure)
 #define gpdf_doc_layer_count GHOTIIO_PDF(gpdf_doc_layer_count)
 #define gpdf_doc_layer GHOTIIO_PDF(gpdf_doc_layer)
 #define gpdf_doc_layer_set GHOTIIO_PDF(gpdf_doc_layer_set)

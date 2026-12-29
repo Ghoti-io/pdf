@@ -404,9 +404,28 @@ static GPDF_Result pages(GPDF_Doc * doc, uint64_t * sum) {
   return GPDF_OK;
 }
 
+static GPDF_Result structure(GPDF_Doc * doc, uint64_t * sum) {
+  size_t pages = 0;
+  GPDF_Result result = gpdf_doc_page_count(doc, &pages);
+  for (size_t p = 0; result == GPDF_OK && p < pages && p < ASKED; p++) {
+    const GPDF_MarkedContent * items = NULL;
+    size_t count = 0;
+    result = gpdf_doc_page_structure(doc, p, &items, &count);
+    for (size_t i = 0; result == GPDF_OK && i < count && i < ASKED; i++) {
+      MIX(*sum, items[i].mcid);
+      MIX(*sum, items[i].stream.number);
+    }
+  }
+  return result;
+}
+
 static GPDF_Result outline(GPDF_Doc * doc, uint64_t * sum) {
+  GPDF_Result result = structure(doc, sum);
+  if (result != GPDF_OK) {
+    return result;
+  }
   size_t count = 0;
-  GPDF_Result result = gpdf_doc_outline_count(doc, &count);
+  result = gpdf_doc_outline_count(doc, &count);
   if (result != GPDF_OK) {
     return result;
   }

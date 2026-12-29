@@ -652,6 +652,86 @@ TEST(Outline, InReadingOrderWithWhatEachDoes) {
   EXPECT_EQ(gpdf_doc_outline_item(l.doc, 5, &item), GPDF_ERR_INVALID);
 }
 
+/* Two pages and a tree over them: a heading on the second page before two
+ * paragraphs on the first, one of them through a reference into a form, an
+ * element listed twice over, and one that is its own kid. */
+string tagged() {
+  return file({"<</Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R>>",
+      "<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>>",
+      "<</Type /Page /Parent 2 0 R /MediaBox [0 0 9 9]>>",
+      "<</Type /Page /Parent 2 0 R /MediaBox [0 0 9 9]>>",
+      "<</Type /StructTreeRoot /K 6 0 R>>",
+      "<</S /Document /K [7 0 R 8 0 R 9 0 R 6 0 R]>>",
+      "<</S /H1 /Pg 4 0 R /K 0>>",
+      "<</S /P /Pg 3 0 R /K [2 <</Type /MCR /Stm 10 0 R /MCID 0>>"
+      " <</Type /OBJR /Obj 10 0 R>> 1]>>",
+      "<</S /P /K [<</Type /MCR /Pg 3 0 R /MCID 5>> 7 <</Type /MCR /Pg 3 0 R"
+      " /MCID 2>> 9 0 R]>>",
+      "<</Type /XObject /Subtype /Form>>"});
+}
+
+/* A page's content as `stream:mcid` pairs. */
+string structure_of(GPDF_Doc * doc, size_t page) {
+  const GPDF_MarkedContent * items = nullptr;
+  size_t count = 0;
+  EXPECT_EQ(gpdf_doc_page_structure(doc, page, &items, &count), GPDF_OK);
+  string out;
+  for (size_t i = 0; i < count; i++) {
+    out += std::to_string(items[i].stream.number) + ":" +
+        std::to_string(items[i].mcid) + " ";
+  }
+  return out;
+}
+
+TEST(Structure, EachPagesContentInTheTreesOrder) {
+  Loaded l(tagged());
+  ASSERT_EQ(l.result, GPDF_OK);
+  /* The second time MCID 2 is named is not listed, and neither is an integer
+   * of an element that names no page. */
+  EXPECT_EQ(structure_of(l.doc, 0), "0:2 10:0 0:1 0:5 ");
+  EXPECT_EQ(structure_of(l.doc, 1), "0:0 ");
+  const GPDF_MarkedContent * items = nullptr;
+  size_t count = 0;
+  EXPECT_EQ(gpdf_doc_page_structure(l.doc, 2, &items, &count),
+      GPDF_ERR_INVALID);
+  Loaded strict(tagged(), true);
+  ASSERT_EQ(strict.result, GPDF_OK);
+  EXPECT_NE(gpdf_doc_page_structure(strict.doc, 0, &items, &count), GPDF_OK);
+}
+
+TEST(Structure, AnUntaggedDocumentHasNone) {
+  Loaded l(outlined());
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_EQ(structure_of(l.doc, 0), "");
+}
+
+TEST(Structure, Limits) {
+  GPDF_Limits limits;
+  gpdf_limits_default(&limits);
+  limits.max_objects = 20;
+  const GPDF_MarkedContent * items = nullptr;
+  size_t count = 0;
+  /* The element that is its own kid is not gone round until a limit stops
+   * it. */
+  Loaded l(tagged(), false, &limits);
+  ASSERT_EQ(l.result, GPDF_OK);
+  EXPECT_EQ(gpdf_doc_page_structure(l.doc, 0, &items, &count), GPDF_OK);
+  EXPECT_TRUE(l.reported(GPDF_DIAG_TREE_CYCLE));
+  /* Elements written in place are counted, though they are no objects. */
+  string kids;
+  for (int i = 0; i < 30; i++) {
+    kids += "<</S /P>> ";
+  }
+  Loaded wide(file({"<</Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R>>",
+                       "<</Type /Pages /Kids [3 0 R] /Count 1>>",
+                       "<</Type /Page /Parent 2 0 R /MediaBox [0 0 9 9]>>",
+                       "<</Type /StructTreeRoot /K [" + kids + "]>>"}),
+      false, &limits);
+  ASSERT_EQ(wide.result, GPDF_OK);
+  EXPECT_EQ(gpdf_doc_page_structure(wide.doc, 0, &items, &count),
+      GPDF_ERR_LIMIT);
+}
+
 TEST(Outline, ChainsThatReturn) {
   for (const char * last : {" /Next 6 0 R", " /First 5 0 R"}) {
     Loaded l(outlined(last));
