@@ -433,8 +433,8 @@ GPDF_Result gpdf_content_next(GPDF_Content * content, GPDF_Operation * out) {
 
 /* Append a stream's decoded bytes and a line feed.  The decoder holds what a
  * document gives out to `max_decoded_bytes`, a stream named twice included. */
-static GPDF_Result join(const GPDF_Allocator * allocator, gpdf_Text * text,
-    GPDF_Doc * doc, const GPDF_Object * stream) {
+static GPDF_Result join(
+    GPDF_Doc * doc, gpdf_Text * text, const GPDF_Object * stream) {
   GPDF_Decoded decoded;
   GPDF_Result result = gpdf_doc_stream_decode(doc, stream, &decoded);
   if (result == GPDF_OK) {
@@ -443,12 +443,12 @@ static GPDF_Result join(const GPDF_Allocator * allocator, gpdf_Text * text,
   if (result == GPDF_OK) {
     result = gpdf_text_append(text, "\n", 1);
   }
-  gpdf_decoded_clear(&decoded, allocator);
+  gpdf_decoded_clear(&decoded, doc->allocator);
   return result;
 }
 
-GPDF_Result gpdf_doc_page_content(
-    GPDF_Doc * doc, const GPDF_Page * page, GPDF_Decoded * out) {
+GPDF_Result gpdf_doc_page_content(GPDF_Doc * doc, const GPDF_Page * page,
+    const GPDF_Allocator * allocator, GPDF_Decoded * out) {
   const GPDF_Object * contents = NULL;
   gpdf_Text text;
   GPDF_Result result;
@@ -460,7 +460,7 @@ GPDF_Result gpdf_doc_page_content(
   }
   memset(out, 0, sizeof *out);
   memset(&text, 0, sizeof text);
-  text.allocator = doc->allocator;
+  text.allocator = allocator ? allocator : gpdf_allocator_default();
   result = gpdf_text_append(&text, "", 0);
   if (result == GPDF_OK) {
     result = gpdf_doc_dictionary_get(
@@ -478,14 +478,14 @@ GPDF_Result gpdf_doc_page_content(
       break;
     }
     if (gpdf_object_type(stream) == GPDF_OBJECT_STREAM) {
-      result = join(doc->allocator, &text, doc, stream);
+      result = join(doc, &text, stream);
     }
     else if (gpdf_object_type(stream) != GPDF_OBJECT_NULL) {
       gpdf_diagnostics_add(doc->diagnostics, GPDF_DIAG_CONTENT_SYNTAX, 0);
     }
   }
   if (result != GPDF_OK) {
-    doc->allocator->free_fn(doc->allocator->ctx, text.bytes);
+    text.allocator->free_fn(text.allocator->ctx, text.bytes);
     return result;
   }
   out->data = (uint8_t *)text.bytes;

@@ -71,14 +71,16 @@ typedef struct GPDF_Operation {
  *
  * @param doc The document.
  * @param page A page of it.
- * @param out The bytes, to be freed with gpdf_decoded_clear() and the
- *        document's allocator.
+ * @param allocator What the bytes are allocated with; NULL for the default.
+ * @param out The bytes, to be freed with gpdf_decoded_clear() and
+ *        `allocator`.
  * @return ::GPDF_OK; ::GPDF_ERR_INVALID for a NULL argument; the error of a
  *         stream that could not be read or decoded; ::GPDF_ERR_LIMIT past
  *         `max_decoded_bytes`.
  */
-GPDF_API GPDF_Result gpdf_doc_page_content(
-    GPDF_Doc * doc, const GPDF_Page * page, GPDF_Decoded * out);
+GPDF_API GPDF_Result gpdf_doc_page_content(GPDF_Doc * doc,
+    const GPDF_Page * page, const GPDF_Allocator * allocator,
+    GPDF_Decoded * out);
 
 /**
  * Start reading content.

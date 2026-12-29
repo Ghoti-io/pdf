@@ -166,7 +166,7 @@ TEST(Content, APagesStreamsAreJoined) {
   GPDF_Page page = {};
   ASSERT_EQ(gpdf_doc_page(l.doc, 0, &page), GPDF_OK);
   GPDF_Decoded decoded = {};
-  ASSERT_EQ(gpdf_doc_page_content(l.doc, &page, &decoded), GPDF_OK);
+  ASSERT_EQ(gpdf_doc_page_content(l.doc, &page, nullptr, &decoded), GPDF_OK);
   EXPECT_EQ(string(reinterpret_cast<char *>(decoded.data), decoded.length),
       "q\nQ\n");
   gpdf_decoded_clear(&decoded, nullptr);
@@ -179,7 +179,7 @@ TEST(Content, APageWithNoContentGivesNone) {
   GPDF_Page page = {};
   ASSERT_EQ(gpdf_doc_page(l.doc, 0, &page), GPDF_OK);
   GPDF_Decoded decoded = {};
-  ASSERT_EQ(gpdf_doc_page_content(l.doc, &page, &decoded), GPDF_OK);
+  ASSERT_EQ(gpdf_doc_page_content(l.doc, &page, nullptr, &decoded), GPDF_OK);
   EXPECT_EQ(decoded.length, 0u);
   gpdf_decoded_clear(&decoded, nullptr);
 }
@@ -196,7 +196,7 @@ TEST(Content, JoinedStreamsAreHeldToTheDecodedLimit) {
   GPDF_Page page = {};
   ASSERT_EQ(gpdf_doc_page(l.doc, 0, &page), GPDF_OK);
   GPDF_Decoded decoded = {};
-  EXPECT_EQ(gpdf_doc_page_content(l.doc, &page, &decoded), GPDF_ERR_LIMIT);
+  EXPECT_EQ(gpdf_doc_page_content(l.doc, &page, nullptr, &decoded), GPDF_ERR_LIMIT);
 }
 
 TEST(Content, NullArgumentsAreRefused) {
@@ -204,7 +204,7 @@ TEST(Content, NullArgumentsAreRefused) {
   EXPECT_EQ(gpdf_content_create(nullptr, nullptr, nullptr, nullptr, 1, &content),
       GPDF_ERR_INVALID);
   EXPECT_EQ(gpdf_content_next(nullptr, nullptr), GPDF_ERR_INVALID);
-  EXPECT_EQ(gpdf_doc_page_content(nullptr, nullptr, nullptr), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_page_content(nullptr, nullptr, nullptr, nullptr), GPDF_ERR_INVALID);
   gpdf_content_destroy(nullptr);
 }
 
