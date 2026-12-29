@@ -1186,6 +1186,45 @@ static void encoded(const uint8_t * data, size_t size) {
   }
 }
 
+/* The bytes read as a content stream: every operator, and each operand written
+ * out.  The reader must come to an end. */
+static void operators(
+    const uint8_t * data, size_t size, const GPDF_Limits * limits) {
+  GPDF_Content * content = NULL;
+  size_t given = 0;
+  if (gpdf_content_create(NULL, limits, NULL, data, size, &content) !=
+      GPDF_OK) {
+    abort();
+  }
+  for (;;) {
+    GPDF_Operation operation;
+    if (gpdf_content_next(content, &operation) != GPDF_OK) {
+      abort();
+    }
+    if (!operation.name) {
+      break;
+    }
+    /* Each operator takes at least one byte. */
+    if (++given > size || operation.offset >= size ||
+        operation.count > GPDF_CONTENT_MAX_OPERANDS ||
+        (operation.image &&
+            (operation.image < data ||
+                operation.image_length > (size_t)(data + size - operation.image)))) {
+      abort();
+    }
+    for (size_t i = 0; i < operation.count; i++) {
+      size_t length = 0;
+      char * text = NULL;
+      if (gpdf_object_dump(NULL, operation.operands[i], &text, &length) !=
+          GPDF_OK) {
+        abort();
+      }
+      free(text);
+    }
+  }
+  gpdf_content_destroy(content);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   GPDF_Limits limits;
   if (size < 1) {
@@ -1216,6 +1255,7 @@ int LLVMFuzzerTestOneInput(const uint8_t * data, size_t size) {
   one(data + 1, size - 1, &limits, 0);
   one(data + 1, size - 1, &limits, 1);
   filtered(data + 1, size - 1);
+  operators(data + 1, size - 1, &limits);
   encoded(data + 1, size - 1);
   loaded(data + 1, size - 1, data[0]);
   return 0;

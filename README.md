@@ -68,6 +68,9 @@ The library has not had its first release, so any of this can still change.
   way the same input gives the same bytes, except where new encryption draws
   random keys. It can also be written linearized, so that a reader can show the
   first page before it has the whole file.
+- Reading a page's content one operator at a time, inline images included
+  ([`content.h`](include/ghoti.io/pdf/content.h)), for a program that
+  interprets it.
 - Encoding with Flate, ASCIIHex, ASCII85 and the PNG predictors
   ([`encode.h`](include/ghoti.io/pdf/encode.h)).
 - Repairing a damaged file as it is read, and saying that it did. It is on

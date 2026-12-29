@@ -110,6 +110,9 @@ GPDF_Result gpdf_object_copy(GPDF_Arena * arena, const GPDF_Object * object,
 /** Bytes from the arena, aligned for any type, or NULL. */
 void * gpdf_arena_alloc(GPDF_Arena * arena, size_t size);
 
+/** Free every object in an arena and keep the arena. */
+void gpdf_arena_reset(GPDF_Arena * arena);
+
 /** The allocator an arena uses. */
 const GPDF_Allocator * gpdf_arena_allocator(const GPDF_Arena * arena);
 

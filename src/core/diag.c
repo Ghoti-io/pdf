@@ -243,6 +243,10 @@ const char * gpdf_diagnostic_string(GPDF_DiagnosticCode code) {
     return "Weak encryption is not written unless asked for";
   case GPDF_DIAG_SAVE_LINEARIZE:
     return "The document cannot be linearized";
+  case GPDF_DIAG_CONTENT_SYNTAX:
+    return "Part of a content stream cannot be read";
+  case GPDF_DIAG_CONTENT_OPERANDS:
+    return "A content stream has operands no operator takes";
   case GPDF_DIAG_LIMIT_XREF_SECTIONS:
     return "Too many cross-reference sections";
   case GPDF_DIAG_LIMIT_REVISIONS:

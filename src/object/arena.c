@@ -80,6 +80,18 @@ void gpdf_arena_destroy(GPDF_Arena * arena) {
   a->free_fn(a->ctx, arena);
 }
 
+void gpdf_arena_reset(GPDF_Arena * arena) {
+  const GPDF_Allocator * a = arena->allocator;
+  Chunk * chunk = arena->chunks;
+  while (chunk) {
+    Chunk * next = chunk->next;
+    a->free_fn(a->ctx, chunk);
+    chunk = next;
+  }
+  arena->chunks = NULL;
+  arena->bytes = sizeof *arena;
+}
+
 size_t gpdf_arena_bytes(const GPDF_Arena * arena) {
   return arena ? arena->bytes : 0;
 }

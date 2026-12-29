@@ -2516,5 +2516,41 @@
   "tests": [
    "testLinearize"
   ]
+ },
+ {
+  "id": "content-keeps-oldest",
+  "file": "doc/content.c",
+  "find": "    content->count--;\n  }\n  content->operands",
+  "replace": "    content->count--;\n    return;\n  }\n  content->operands",
+  "tests": [
+   "testContent"
+  ]
+ },
+ {
+  "id": "content-image-never-measured",
+  "file": "doc/content.c",
+  "find": "if (size <= length - start) {",
+  "replace": "if (size < 1) {",
+  "tests": [
+   "testContent"
+  ]
+ },
+ {
+  "id": "content-streams-run-together",
+  "file": "doc/content.c",
+  "find": "result = gpdf_text_append(text, \"\\n\", 1);",
+  "replace": "result = GPDF_OK;",
+  "tests": [
+   "testContent"
+  ]
+ },
+ {
+  "id": "content-dangling-silent",
+  "file": "doc/content.c",
+  "find": "        report(content, GPDF_DIAG_CONTENT_OPERANDS, token.offset);\n",
+  "replace": "\n",
+  "tests": [
+   "testContent"
+  ]
  }
 ]
