@@ -121,6 +121,18 @@ typedef struct GPDF_SignatureReport {
   /** When the signer says it signed, seconds since 1970; it proves nothing. */
   bool has_claimed_time;
   int64_t claimed_time;
+  /** A time-stamp was found: the signature's, or for
+   * ::GPDF_SIGNATURE_TIMESTAMP the message itself.  Its authority's
+   * certificate is still to be trusted, and `stamp_problems` still to be
+   * zero, before `stamp_time` says anything. */
+  bool stamped;
+  int64_t stamp_time;        ///< The token's genTime, seconds since 1970.
+  uint32_t stamp_problems;   ///< `GCERT_TSP_PROBLEM_*` of certificate/tsp.h.
+  uint32_t stamp_weaknesses; ///< It rests on MD5 or SHA-1.
+  /** The authority's certificate in DER, the report's own; NULL where none
+   * was chosen, and for a document time-stamp, whose `certificate` it is. */
+  unsigned char * stamp_certificate;
+  size_t stamp_certificate_len;
 } GPDF_SignatureReport;
 
 /** How many signature fields hold a signature. */

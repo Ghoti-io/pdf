@@ -365,11 +365,22 @@ TEST(Signature, ARepairedFileIsNotCheckable) {
 
 TEST(Signature, AFormThisDoesNotVerifyIsSaidToBeSo) {
   SignedFile file(replaced(sample("pkcs7-rsa"), "/adbe.pkcs7.detached",
-      "/ETSI.RFC3161       "));
-  EXPECT_EQ(file.signature(0).format, GPDF_SIGNATURE_TIMESTAMP);
+      "/adbe.pkcs7.unknown "));
+  EXPECT_EQ(file.signature(0).format, GPDF_SIGNATURE_OTHER);
   Verified v(file);
   EXPECT_EQ(v.r.problems, GPDF_SIGNATURE_UNSUPPORTED);
   EXPECT_EQ(v.r.signature, GPDF_VERDICT_UNSUPPORTED);
+}
+
+/* A time-stamp is a token, and a signature of the file's bytes is none. */
+TEST(Signature, AMessageThatIsNoTokenIsNoTimeStamp) {
+  SignedFile file(replaced(sample("pkcs7-rsa"), "/adbe.pkcs7.detached",
+      "/ETSI.RFC3161       "));
+  EXPECT_EQ(file.signature(0).format, GPDF_SIGNATURE_TIMESTAMP);
+  Verified v(file);
+  EXPECT_EQ(v.r.problems, GPDF_SIGNATURE_MALFORMED);
+  EXPECT_EQ(v.r.signature, GPDF_VERDICT_NOT_CHECKED);
+  EXPECT_FALSE(v.r.stamped);
 }
 
 TEST(Signature, APdfSignatureHasOneSigner) {

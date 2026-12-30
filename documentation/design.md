@@ -525,8 +525,12 @@ verifies and does not reach the end of the file says so.
 
 `adbe.pkcs7.detached` and `ETSI.CAdES.detached` are read as CMS by the
 certificate library, with exactly one signer. `adbe.pkcs7.sha1` and
-`adbe.x509.rsa_sha1` are verified and reported weak. Document time-stamps
-(`ETSI.RFC3161`) are reported unsupported.
+`adbe.x509.rsa_sha1` are verified and reported weak. A document time-stamp
+(`ETSI.RFC3161`) is a token whose imprint is of the covered bytes, verified by
+the certificate library; the first time-stamp over a signature's own value is
+read too. Both report the time, what is wrong with the token and the
+authority's certificate. SHA-1 is accepted there, since old files hold it, and
+reported weak; MD5 is not.
 
 A revision is what the file held after one save. Its length comes from the
 chain of cross-reference sections, and a slice of the source of that length
@@ -549,8 +553,10 @@ list or response is for, so each is offered for every certificate checked, and
 believed only as far as its own signature goes. What is missing is in the
 result's targets: the certificate, its issuer, the request and the URLs. A
 path and no usable evidence is not trust, unless the policy says to fail soft,
-and the report then says so. With no time-stamp read, a file signed long ago
-and judged today needs evidence fresh today.
+and the report then says so. A time-stamp's time is not taken up as the time to
+judge at: it says nothing until the authority is itself trusted, which the
+caller decides. So a file signed long ago and judged today needs evidence fresh
+today.
 
 `gpdf_doc_signature_changes()` reads the file as signed beside the file as it
 is and finds every object that differs in what it says. The order of a
@@ -583,8 +589,14 @@ second, so nothing is kept between them.
 A signature field is made as one object with its widget, since Poppler finds no
 signature in a field whose widget is apart.  After a certification only a field
 the file already has is signed: the specification permits signing there, and
-pyHanko refuses a field added for it.  There is no time-stamp, since nothing
-yet makes or reads one, and no revocation evidence is added.
+pyHanko refuses a field added for it.  No revocation evidence is added.
+
+A time-stamp comes from a function of the caller's, which carries the request
+to an authority: the library has no network and no clock.  The request names
+SHA-256, a random nonce and the authority's certificate, and an answer that
+does not verify against it is refused.  Over a signature the token is added as
+an unsigned attribute (PAdES B-T); as a document time-stamp it is the whole of
+`/Contents`, under `/Type /DocTimeStamp`.
 
 ## Attached files
 

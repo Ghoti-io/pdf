@@ -2939,5 +2939,17 @@
   "tests": [
    "testSign"
   ]
- }
+ },
+  {"id": "stamp-no-nonce", "file": "doc/sign.c", "find": "ask.nonce_len = sizeof nonce;", "replace": "ask.nonce_len = 1;", "tests": ["testSign"]},
+  {"id": "stamp-no-certificate-asked", "file": "doc/sign.c", "find": "ask.cert_req = 1;", "replace": "ask.cert_req = 0;", "tests": ["testSign"]},
+  {"id": "stamp-answer-unchecked", "file": "doc/sign.c", "find": "result == GPDF_OK && report.problems", "replace": "0 && report.problems", "tests": ["testSign"]},
+  {"id": "stamp-never-asked", "file": "doc/sign.c", "find": "result == GPDF_OK && o->timestamp", "replace": "0 && o->timestamp", "tests": ["testSign"]},
+  {"id": "stamp-takes-a-reason", "file": "doc/sign.c", "find": "!o->certify && !o->has_time && !o->name && !o->reason &&", "replace": "!o->certify && !o->has_time && !o->name &&", "tests": ["testSign"]},
+  {"id": "stamp-called-a-signature", "file": "doc/sign.c", "find": "stamp ? \"DocTimeStamp\" : \"Sig\"", "replace": "\"Sig\"", "tests": ["testSign"]},
+  {"id": "stamp-prepared", "file": "doc/sign.c", "find": "!usable(options) ||\n      options->format == GPDF_SIGNATURE_TIMESTAMP) {", "replace": "!usable(options)) {", "tests": ["testSign"]},
+  {"id": "signature-stamp-unread", "file": "doc/signature.c", "find": "result = signature_stamp(doc, &data->signers[0], out);", "replace": "result = GPDF_OK;", "tests": ["testSign"]},
+  {"id": "stamp-problems-dropped", "file": "doc/signature.c", "find": "out->stamp_problems = report->problems;", "replace": "out->stamp_problems = 0;", "tests": ["testSign"]},
+  {"id": "stamp-weakness-unsaid", "file": "doc/signature.c", "find": "out->weaknesses = out->stamp_weaknesses;", "replace": "out->weaknesses = 0;", "tests": ["testSign"]},
+  {"id": "stamp-altered-called-intact", "file": "doc/signature.c", "find": "? GPDF_INTEGRITY_ALTERED\n          : GPDF_INTEGRITY_INTACT;", "replace": "? GPDF_INTEGRITY_INTACT\n          : GPDF_INTEGRITY_INTACT;", "tests": ["testSign"]},
+  {"id": "stamp-sha1-refused", "file": "doc/signature.c", "find": "GPDF_Result result = GPDF_OK;\n  memset(&input, 0, sizeof input);\n  input.allow_sha1 = 1;", "replace": "GPDF_Result result = GPDF_OK;\n  memset(&input, 0, sizeof input);\n  input.allow_sha1 = 0;", "tests": ["testSign"]}
 ]

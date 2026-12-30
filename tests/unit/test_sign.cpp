@@ -32,6 +32,7 @@
 #include <ghoti.io/pdf/sign.h>
 
 #include <ghoti.io/certificate/key.h>
+#include <ghoti.io/certificate/tsp.h>
 
 #include <cstring>
 #include <fstream>
@@ -371,6 +372,290 @@ TEST(Sign, WhatDoesNotGoTogetherIsRefused) {
   string damaged = before;
   damaged.resize(damaged.find("xref"));
   sign(damaged, signer.options, GPDF_ERR_UNSUPPORTED);
+}
+
+/* ---- Time-stamps --------------------------------------------------------- */
+
+string der(uint8_t tag, const string & body) {
+  string out(1, static_cast<char>(tag));
+  if (body.size() < 128) {
+    out += static_cast<char>(body.size());
+  }
+  else {
+    out += '\x82';
+    out += static_cast<char>(body.size() >> 8);
+    out += static_cast<char>(body.size());
+  }
+  return out + body;
+}
+
+string bytes_of(const unsigned char * at, size_t n) {
+  return string(reinterpret_cast<const char *>(at), n);
+}
+
+/* A time-stamping authority of the tests' own. */
+struct Authority {
+  enum Fault { NONE, REFUSES, OTHER_NONCE, OTHER_IMPRINT, FAILS, NOT_DER };
+  Fault fault = NONE;
+  Signer signer{"tsa"};
+  int asked = 0;
+
+  static GPDF_Result answer(void * context, const uint8_t * request,
+      size_t request_length, uint8_t * response, size_t capacity,
+      size_t * response_length) {
+    Authority & a = *static_cast<Authority *>(context);
+    a.asked++;
+    if (a.fault == FAILS) {
+      return GPDF_ERR_IO;
+    }
+    GCERT_TspRequest asked;
+    EXPECT_EQ(
+        gcert_tsp_request_parse(request, request_length, &asked), GCERT_OK);
+    EXPECT_EQ(asked.cert_req, 1);
+    EXPECT_EQ(asked.digest_len, 32u);
+    string digest = bytes_of(asked.digest, asked.digest_len);
+    string nonce = bytes_of(asked.nonce, asked.nonce_len);
+    EXPECT_GT(nonce.size(), 8u);
+    if (a.fault == OTHER_NONCE) {
+      nonce[nonce.size() - 1] ^= 1;
+    }
+    if (a.fault == OTHER_IMPRINT) {
+      digest[0] ^= 1;
+    }
+    if (!nonce.empty() && (nonce[0] & 0x80)) {
+      nonce.insert(0, 1, '\0');
+    }
+    const string sha256("\x60\x86\x48\x01\x65\x03\x04\x02\x01", 9);
+    const string info = der(0x30,
+        der(0x02, "\x01") + der(0x06, "\x2A\x03") +
+            der(0x30,
+                der(0x30, der(0x06, sha256) + string("\x05\x00", 2)) +
+                    der(0x04, digest)) +
+            der(0x02, "\x07") + der(0x18, "20271227000000Z") +
+            der(0x02, nonce));
+    static const char TSTINFO[] =
+        "\x2A\x86\x48\x86\xF7\x0D\x01\x09\x10\x01\x04";
+    GCERT_CmsNewMessage message = {};
+    GCERT_CmsNewSigner signer = {};
+    message.content.type = TSTINFO;
+    message.content.type_len = sizeof TSTINFO - 1;
+    message.content.data = info.data();
+    message.content.data_len = info.size();
+    signer.certificate = a.signer.certificate.data();
+    signer.certificate_len = a.signer.certificate.size();
+    signer.key = a.signer.key;
+    message.signers = &signer;
+    message.signer_count = 1;
+    unsigned char * token = nullptr;
+    size_t token_length = 0;
+    EXPECT_EQ(
+        gcert_cms_sign(nullptr, &message, &token, &token_length), GCERT_OK);
+    string said = a.fault == REFUSES
+        ? der(0x30, der(0x30, der(0x02, "\x02")))
+        : der(0x30,
+              der(0x30, der(0x02, string(1, '\0'))) +
+                  bytes_of(token, token_length));
+    gcert_cms_encoding_free(nullptr, token);
+    if (a.fault == NOT_DER) {
+      said = "no";
+    }
+    EXPECT_LE(said.size(), capacity);
+    memcpy(response, said.data(), said.size());
+    *response_length = said.size();
+    return GPDF_OK;
+  }
+
+  void into(GPDF_SignOptions & options) {
+    options.timestamp = answer;
+    options.timestamp_context = this;
+  }
+};
+
+const int64_t STAMPED_AT = 1829865600; // 2027-12-27T00:00:00Z
+
+void expect_stamped(const Checked & c, const Authority & a) {
+  EXPECT_TRUE(c.report.stamped);
+  EXPECT_EQ(c.report.stamp_time, STAMPED_AT);
+  EXPECT_EQ(c.report.stamp_problems, 0u);
+  EXPECT_EQ(c.report.stamp_weaknesses, 0u);
+  const unsigned char * at = c.signature.format == GPDF_SIGNATURE_TIMESTAMP
+      ? c.report.certificate
+      : c.report.stamp_certificate;
+  const size_t n = c.signature.format == GPDF_SIGNATURE_TIMESTAMP
+      ? c.report.certificate_len
+      : c.report.stamp_certificate_len;
+  EXPECT_EQ(bytes_of(at, n), a.signer.certificate);
+}
+
+TEST(Sign, AnAuthorityStampsTheSignature) {
+  Signer signer;
+  Authority authority;
+  authority.into(signer.options);
+  const string after = sign(file(PAGE), signer.options);
+  EXPECT_EQ(authority.asked, 1);
+  Checked c(after);
+  EXPECT_TRUE(c.good()) << c.report.problems << " " << c.report.cms_problems;
+  expect_stamped(c, authority);
+}
+
+TEST(Sign, AStampChangedAfterwardsDoesNotVerifyAndTheSignatureStillDoes) {
+  Signer signer;
+  Authority authority;
+  authority.into(signer.options);
+  string after = sign(file(PAGE), signer.options);
+  /* genTime, in the hexadecimal of /Contents, which no range covers. */
+  const size_t at = after.find("3230323731323237");
+  ASSERT_NE(at, string::npos);
+  after[at + 15] = '8';
+  Checked c(after);
+  EXPECT_TRUE(c.good());
+  EXPECT_TRUE(c.report.stamped);
+  EXPECT_NE(c.report.stamp_problems, 0u);
+}
+
+TEST(Sign, TheSecondStepAsksForTheStamp) {
+  Signer signer;
+  Authority authority;
+  GPDF_SignOptions options = signer.options;
+  options.key = nullptr;
+  authority.into(options);
+  Loaded l(file(PAGE));
+  GPDF_PreparedSignature prepared;
+  ASSERT_EQ(gpdf_doc_sign_prepare(l.doc, &options, &prepared), GPDF_OK);
+  EXPECT_EQ(authority.asked, 0);
+  uint8_t signature[160];
+  size_t length = 0;
+  ASSERT_EQ(gcert_key_sign_digest(signer.key, GCERT_SIG_ECDSA_P256_SHA256,
+                prepared.digest, prepared.digest_length, signature,
+                sizeof signature, &length),
+      GCERT_OK);
+  ASSERT_EQ(gpdf_sign_complete(nullptr, &options, prepared.file,
+                prepared.length, prepared.contents, prepared.contents_length,
+                signature, length),
+      GPDF_OK);
+  Checked c(bytes_of(prepared.file, prepared.length));
+  EXPECT_TRUE(c.good());
+  expect_stamped(c, authority);
+  gpdf_prepared_signature_clear(l.doc, &prepared);
+}
+
+TEST(Sign, ADocumentTimeStampCoversTheFileAndTheSignaturesBefore) {
+  Signer signer;
+  const string once = sign(file(PAGE), signer.options);
+  Authority authority;
+  GPDF_SignOptions options = {};
+  options.format = GPDF_SIGNATURE_TIMESTAMP;
+  authority.into(options);
+  const string twice = sign(once, options);
+  EXPECT_EQ(twice.substr(0, once.size()), once);
+  EXPECT_TRUE(holds(twice, "/Type /DocTimeStamp"));
+  {
+    Checked c(twice, 0);
+    ASSERT_EQ(c.count, 2u);
+    EXPECT_TRUE(c.good());
+    EXPECT_FALSE(c.report.stamped);
+  }
+  {
+    Checked c(twice, 1);
+    EXPECT_EQ(c.signature.format, GPDF_SIGNATURE_TIMESTAMP);
+    EXPECT_TRUE(c.good()) << c.report.problems;
+    EXPECT_TRUE(c.report.whole_file);
+    EXPECT_EQ(c.report.weaknesses, 0u);
+    expect_stamped(c, authority);
+  }
+  string altered = twice;
+  altered[altered.find("200 100")] = '3';
+  Checked c(altered, 1);
+  EXPECT_EQ(c.report.integrity, GPDF_INTEGRITY_ALTERED);
+  EXPECT_EQ(c.report.signature, GPDF_VERDICT_VERIFIES);
+  EXPECT_NE(c.report.stamp_problems, 0u);
+}
+
+/* Old files hold these: SHA-1 is read for what it was, and said to be weak. */
+TEST(Sign, ADocumentTimeStampSignedWithSha1IsReadAndCalledWeak) {
+  Authority authority;
+  GPDF_SignOptions options = {};
+  options.format = GPDF_SIGNATURE_TIMESTAMP;
+  authority.into(options);
+  string after = sign(file(PAGE), options);
+  const string reply = slurp("sha1signed.tsr");
+  GCERT_TspResponse said;
+  ASSERT_EQ(gcert_tsp_response_parse(reply.data(), reply.size(), &said),
+      GCERT_OK);
+  const size_t open = after.find('<', after.find("/Contents"));
+  const size_t close = after.find('>', open);
+  ASSERT_LT(2 * said.token_len, close - open - 1);
+  for (size_t i = open + 1; i < close; i++) {
+    after[i] = '0';
+  }
+  for (size_t i = 0; i < said.token_len; i++) {
+    static const char DIGITS[] = "0123456789ABCDEF";
+    after[open + 1 + 2 * i] = DIGITS[said.token[i] >> 4];
+    after[open + 2 + 2 * i] = DIGITS[said.token[i] & 15];
+  }
+  Checked c(after);
+  EXPECT_EQ(c.report.signature, GPDF_VERDICT_VERIFIES);
+  /* The stamp is of other data, and that is all that is wrong with it. */
+  EXPECT_EQ(c.report.stamp_problems, GCERT_TSP_PROBLEM_IMPRINT);
+  EXPECT_NE(c.report.weaknesses & GCERT_CMS_WEAK_DIGEST, 0u);
+}
+
+TEST(Sign, AnAnswerThatIsNotWhatWasAskedIsRefused) {
+  const struct {
+    Authority::Fault fault;
+    GPDF_Result result;
+  } cases[] = {
+      {Authority::REFUSES, GPDF_ERR_MISMATCH},
+      {Authority::OTHER_NONCE, GPDF_ERR_MISMATCH},
+      {Authority::OTHER_IMPRINT, GPDF_ERR_MISMATCH},
+      {Authority::FAILS, GPDF_ERR_IO},
+      {Authority::NOT_DER, GPDF_ERR_INVALID},
+  };
+  for (const auto & each : cases) {
+    SCOPED_TRACE(each.fault);
+    Signer signer;
+    Authority authority;
+    authority.fault = each.fault;
+    authority.into(signer.options);
+    EXPECT_EQ(sign(file(PAGE), signer.options, each.result), "");
+    GPDF_SignOptions options = {};
+    options.format = GPDF_SIGNATURE_TIMESTAMP;
+    authority.into(options);
+    EXPECT_EQ(sign(file(PAGE), options, each.result), "");
+  }
+}
+
+TEST(Sign, ADocumentTimeStampTakesNoSignersThings) {
+  Signer signer;
+  Authority authority;
+  GPDF_SignOptions options = signer.options;
+  options.format = GPDF_SIGNATURE_TIMESTAMP;
+  authority.into(options);
+  EXPECT_EQ(sign(file(PAGE), options, GPDF_ERR_INVALID), "");
+  options = {};
+  options.format = GPDF_SIGNATURE_TIMESTAMP;
+  EXPECT_EQ(sign(file(PAGE), options, GPDF_ERR_INVALID), "");
+  authority.into(options);
+  options.reason = "because";
+  EXPECT_EQ(sign(file(PAGE), options, GPDF_ERR_INVALID), "");
+  options.reason = nullptr;
+  Loaded l(file(PAGE));
+  GPDF_PreparedSignature prepared;
+  EXPECT_EQ(
+      gpdf_doc_sign_prepare(l.doc, &options, &prepared), GPDF_ERR_INVALID);
+  uint8_t room[4] = {'<', '0', '0', '>'};
+  EXPECT_EQ(gpdf_sign_complete(nullptr, &options, room, sizeof room, 0,
+                sizeof room, "x", 1),
+      GPDF_ERR_INVALID);
+  EXPECT_EQ(authority.asked, 0);
+  /* Refused before anything was added to the document. */
+  Signer other;
+  uint8_t * out = nullptr;
+  size_t length = 0;
+  ASSERT_EQ(gpdf_doc_sign(l.doc, &other.options, &out, &length), GPDF_OK);
+  EXPECT_FALSE(holds(string(reinterpret_cast<char *>(out), length),
+      "Signature2"));
+  free(out);
 }
 
 } // namespace

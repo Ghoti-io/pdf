@@ -35,8 +35,9 @@
  * Anchors are certification authorities.  A signer's own certificate among
  * them does not make it trusted, as gcert_chain_build() has it.
  *
- * No time-stamp is read, so nothing in the file says when it was signed: the
- * time is the caller's alone.
+ * The time judged at is the caller's: a time-stamp's (signature.h,
+ * `stamp_time`) is not taken up here, since it says nothing until its
+ * authority is itself trusted.
  */
 
 #ifndef GHOTI_IO_GPDF_TRUST_H

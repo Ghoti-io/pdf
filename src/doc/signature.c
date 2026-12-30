@@ -33,6 +33,7 @@
 #include "../object/lex.h"
 
 #include <ghoti.io/certificate/cms.h>
+#include <ghoti.io/certificate/tsp.h>
 #include <ghoti.io/certificate/x509.h>
 #include <ghoti.io/pdf/form.h>
 #include <ghoti.io/pdf/signature.h>
@@ -384,6 +385,121 @@ static GPDF_Result keep_certificate(GPDF_Doc * doc, const void * der,
   return GPDF_OK;
 }
 
+static GPDF_Result keep(GPDF_Doc * doc, const void * der, size_t length,
+    unsigned char ** out, size_t * out_length) {
+  if (!length) {
+    return GPDF_OK;
+  }
+  *out = doc->allocator->malloc_fn(doc->allocator->ctx, length);
+  if (!*out) {
+    return GPDF_ERR_OOM;
+  }
+  memcpy(*out, der, length);
+  *out_length = length;
+  return GPDF_OK;
+}
+
+/* What a token's report says of it. */
+static void stamp_of(const GCERT_TspToken * token,
+    const GCERT_TspReport * report, GPDF_SignatureReport * out) {
+  out->stamped = true;
+  out->stamp_time = gcert_tsp_token_info(token)->gen_time;
+  out->stamp_problems = report->problems;
+  out->stamp_weaknesses = report->signer.weaknesses |
+      (report->weaknesses & GCERT_TSP_WEAK_IMPRINT ? GCERT_CMS_WEAK_DIGEST
+                                                    : 0);
+}
+
+/* The time-stamp over a signature, the first of them where there are several.
+ * One that cannot be read is one that does not verify. */
+static GPDF_Result signature_stamp(GPDF_Doc * doc,
+    const GCERT_CmsSigner * signer, GPDF_SignatureReport * out) {
+  size_t cursor = 0;
+  const GCERT_CmsAttribute * attribute = NULL;
+  GCERT_Result made =
+      gcert_cms_signature_timestamp_next(signer, &cursor, &attribute);
+  if (made != GCERT_OK || !attribute || !attribute->value_count) {
+    return from_certificate(made);
+  }
+  GCERT_TspToken * token = NULL;
+  made = gcert_tsp_token_parse(doc->allocator,
+      attribute->values[0].encoding, attribute->values[0].encoding_len, 0,
+      NULL, &token);
+  GCERT_TspVerifyInput input;
+  GCERT_TspReport report;
+  memset(&input, 0, sizeof input);
+  input.allow_sha1 = 1;
+  if (made == GCERT_OK) {
+    made = gcert_tsp_token_verify_signature(token, signer, &input, &report);
+  }
+  GPDF_Result result = from_certificate(made);
+  if (made == GCERT_OK) {
+    stamp_of(token, &report, out);
+    result = keep(doc, report.signer.certificate,
+        report.signer.certificate_len, &out->stamp_certificate,
+        &out->stamp_certificate_len);
+  }
+  else {
+    out->stamped = true;
+    out->stamp_problems = GCERT_TSP_PROBLEM_SIGNATURE;
+  }
+  gcert_tsp_token_free(token);
+  return result;
+}
+
+/* `ETSI.RFC3161`: a token whose imprint is of the ranges. */
+static GPDF_Result verify_stamp(GPDF_Doc * doc,
+    const GPDF_Signature * signature, const uint8_t * message, size_t length,
+    GPDF_SignatureReport * out) {
+  GCERT_TspToken * token = NULL;
+  GCERT_Result made = gcert_tsp_token_parse(doc->allocator, message, length,
+      GCERT_CMS_ZERO_PADDED, NULL, &token);
+  if (made != GCERT_OK) {
+    out->problems |= made == GCERT_ERR_UNSUPPORTED ? GPDF_SIGNATURE_UNSUPPORTED
+                                                   : GPDF_SIGNATURE_MALFORMED;
+    return from_certificate(made);
+  }
+  const uint32_t hash = gcert_tsp_token_info(token)->hash;
+  uint8_t digest[64];
+  GCERT_TspVerifyInput input;
+  GCERT_TspReport report;
+  GPDF_Result result = GPDF_OK;
+  memset(&input, 0, sizeof input);
+  input.allow_sha1 = 1;
+  if (digest_length(hash)) {
+    result = digest_of(doc, signature->byte_range, hash, digest);
+    input.digest = digest;
+    input.digest_len = digest_length(hash);
+    input.digest_hash = hash;
+  }
+  if (result == GPDF_OK) {
+    made = gcert_tsp_token_verify(token, &input, &report);
+    result = from_certificate(made);
+    if (made != GCERT_OK) {
+      out->problems |= GPDF_SIGNATURE_MALFORMED;
+    }
+    else if (result == GPDF_OK) {
+      stamp_of(token, &report, out);
+      out->weaknesses = out->stamp_weaknesses;
+      out->integrity = report.problems & GCERT_TSP_PROBLEM_IMPRINT_UNCHECKED
+          ? GPDF_INTEGRITY_NOT_CHECKABLE
+          : report.problems & GCERT_TSP_PROBLEM_IMPRINT
+          ? GPDF_INTEGRITY_ALTERED
+          : GPDF_INTEGRITY_INTACT;
+      out->signature =
+          report.signer.signature == GCERT_CMS_SIGNATURE_VERIFIES
+          ? GPDF_VERDICT_VERIFIES
+          : report.signer.signature == GCERT_CMS_SIGNATURE_FAILS
+          ? GPDF_VERDICT_FAILS
+          : GPDF_VERDICT_UNSUPPORTED;
+      result = keep_certificate(doc, report.signer.certificate,
+          report.signer.certificate_len, out);
+    }
+  }
+  gcert_tsp_token_free(token);
+  return result;
+}
+
 /* A CMS message: detached over the ranges, or holding their SHA-1. */
 static GPDF_Result verify_cms(GPDF_Doc * doc, const GPDF_Signature * signature,
     const uint8_t * message, size_t length, GPDF_SignatureReport * out) {
@@ -455,6 +571,9 @@ static GPDF_Result verify_cms(GPDF_Doc * doc, const GPDF_Signature * signature,
       if (result == GPDF_OK) {
         result = keep_certificate(
             doc, report.certificate, report.certificate_len, out);
+      }
+      if (result == GPDF_OK) {
+        result = signature_stamp(doc, &data->signers[0], out);
       }
     }
   }
@@ -626,6 +745,9 @@ GPDF_Result gpdf_doc_signature_verify(
     case GPDF_SIGNATURE_X509_RSA_SHA1:
       result = verify_rsa_sha1(doc, &signature, message, length, out);
       break;
+    case GPDF_SIGNATURE_TIMESTAMP:
+      result = verify_stamp(doc, &signature, message, length, out);
+      break;
     default:
       out->problems |= GPDF_SIGNATURE_UNSUPPORTED;
       out->signature = GPDF_VERDICT_UNSUPPORTED;
@@ -642,6 +764,7 @@ void gpdf_signature_report_clear(
     GPDF_Doc * doc, GPDF_SignatureReport * report) {
   if (doc && report) {
     doc->allocator->free_fn(doc->allocator->ctx, report->certificate);
+    doc->allocator->free_fn(doc->allocator->ctx, report->stamp_certificate);
     memset(report, 0, sizeof *report);
   }
 }

@@ -30,7 +30,10 @@
  * writes the file with room for it and says what is to be signed, and
  * gpdf_sign_complete() puts it in; the document need not stay open between.
  *
- * No time-stamp is asked for or added, and the library has no clock.
+ * The library has no clock and reaches no network.  A time-stamp (RFC 3161)
+ * comes from a function of the caller's, which takes the request to an
+ * authority and brings the answer back: over a signature, or with
+ * ::GPDF_SIGNATURE_TIMESTAMP over the whole document.
  *
  * After any of these the document holds the changes the signature needed, with
  * no signature in them: free it, and load the signed file for anything more.
@@ -55,10 +58,27 @@
 extern "C" {
 #endif
 
+/**
+ * Take a TimeStampReq to a time-stamping authority and bring back its
+ * TimeStampResp, both in DER (over HTTP, the types
+ * `application/timestamp-query` and `application/timestamp-reply`).
+ *
+ * @param context The options' `timestamp_context`.
+ * @param response Room for the answer.
+ * @param capacity How much.
+ * @param response_length Receives the answer's length.
+ * @return ::GPDF_OK, or why there is no answer, which the signing call returns.
+ */
+typedef GPDF_Result (*GPDF_TimeStampFunction)(void * context,
+    const uint8_t * request, size_t request_length, uint8_t * response,
+    size_t capacity, size_t * response_length);
+
 /** How to sign.  Zero it, then set what applies. */
 typedef struct GPDF_SignOptions {
-  /** ::GPDF_SIGNATURE_CADES (the default) or
-   * ::GPDF_SIGNATURE_PKCS7_DETACHED. */
+  /** ::GPDF_SIGNATURE_CADES (the default), ::GPDF_SIGNATURE_PKCS7_DETACHED,
+   * or ::GPDF_SIGNATURE_TIMESTAMP: a document time-stamp, which needs
+   * `timestamp` and takes no certificate, key, chain, certification, hash,
+   * time or signer's entries. */
   GPDF_SignatureFormat format;
   const void * certificate; ///< The signer's, in DER.  Required.
   size_t certificate_len;
@@ -101,6 +121,11 @@ typedef struct GPDF_SignOptions {
    * which holds any this can make with a key.  A time-stamping or
    * revocation-carrying service needs more. */
   size_t reserve;
+  /** NULL for no time-stamp.  With a signature, its authority stamps the
+   * signature (PAdES B-T).  The request is for SHA-256 with a random nonce and
+   * the authority's certificate, and the token is checked against it. */
+  GPDF_TimeStampFunction timestamp;
+  void * timestamp_context; ///< Passed to it.
 } GPDF_SignOptions;
 
 /** Sign a document and give the signed file.  Free `*out` with the free_fn of
@@ -111,7 +136,8 @@ typedef struct GPDF_SignOptions {
  *   document; ::GPDF_ERR_UNSUPPORTED for a document that cannot be appended to
  *   (repaired, or certified as permitting no change), a new field in a
  *   certified one, or a key or format this does not sign with; ::GPDF_ERR_MISMATCH for a key that is not the
- *   certificate's; ::GPDF_ERR_LIMIT for a signature larger than `reserve`;
+ *   certificate's, or for a time-stamp that was refused or is not of what was
+ *   asked; ::GPDF_ERR_LIMIT for a signature larger than `reserve`;
  *   ::GPDF_ERR_OOM; or what gpdf_doc_save() returns. */
 GPDF_API GPDF_Result gpdf_doc_sign(GPDF_Doc * doc,
     const GPDF_SignOptions * options, uint8_t ** out, size_t * out_length);
@@ -130,7 +156,8 @@ typedef struct GPDF_PreparedSignature {
   size_t digest_length;
 } GPDF_PreparedSignature;
 
-/** The first of two steps.  Clear the result with
+/** The first of two steps, not for a document time-stamp.  A signature's
+ * time-stamp is asked for in the second.  Clear the result with
  * gpdf_prepared_signature_clear().  Returns as gpdf_doc_sign(). */
 GPDF_API GPDF_Result gpdf_doc_sign_prepare(GPDF_Doc * doc,
     const GPDF_SignOptions * options, GPDF_PreparedSignature * out);

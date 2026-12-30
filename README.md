@@ -10,13 +10,6 @@ it (damaged ones too), changing it, saving it, encrypting it and signing it.
 It is written in C17, works from C++, and is part of the
 [Ghoti.io suite](https://github.com/Ghoti-io/suite).
 
-## What's planned
-
-- Signing, and reading time-stamps.
-
-Drawing a page, and turning drawings into pages, will be the job of
-PDF Scene, a separate library that is not written yet either.
-
 Nothing in a PDF is ever run, and the library opens no file or network
 connection of its own.
 
@@ -74,9 +67,13 @@ The library has not had its first release, so any of this can still change.
   way the same input gives the same bytes, except where new encryption draws
   random keys. It can also be written linearized, so that a reader can show the
   first page before it has the whole file.
+- Signing ([`sign.h`](include/ghoti.io/pdf/sign.h)): with a key, a function
+  that signs or a signature made elsewhere, visible or not, and time-stamped by
+  an authority you reach for it, over a signature or over the whole document.
 - Checking signatures ([`signature.h`](include/ghoti.io/pdf/signature.h)):
   whether the covered bytes are unchanged and whether the signature verifies,
-  the two reported apart, and the file as it was at each earlier save.
+  the two reported apart, with any time-stamp, and the file as it was at each
+  earlier save.
 - Judging a signer's certificate
   ([`trust.h`](include/ghoti.io/pdf/trust.h)): a path to an anchor you give,
   and evidence that it was not revoked, from you or from the file, with a list

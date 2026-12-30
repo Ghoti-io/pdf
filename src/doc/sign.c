@@ -34,6 +34,9 @@
 #include <ghoti.io/pdf/save.h>
 
 #include <ghoti.io/chron/calendar.h>
+#include <ghoti.io/certificate/tsp.h>
+#include <ghoti.io/security/random.h>
+#include <ghoti.io/security/sha256.h>
 
 #include "../object/internal.h"
 #include "assemble.h"
@@ -420,12 +423,15 @@ static GPDF_Result add_signature(GPDF_Doc * doc, GPDF_Arena * arena,
     made = a_dictionary(&m);
     reference = an_array(&m, &made, 1);
   }
-  entry(&m, "Type", a_name(&m, "Sig"));
+  const bool stamp = o->format == GPDF_SIGNATURE_TIMESTAMP;
+  entry(&m, "Type", a_name(&m, stamp ? "DocTimeStamp" : "Sig"));
   entry(&m, "Filter", a_name(&m, "Adobe.PPKLite"));
   entry(&m, "SubFilter",
       a_name(&m,
-          o->format == GPDF_SIGNATURE_PKCS7_DETACHED ? "adbe.pkcs7.detached"
-                                                     : "ETSI.CAdES.detached"));
+          stamp ? "ETSI.RFC3161"
+              : o->format == GPDF_SIGNATURE_PKCS7_DETACHED
+              ? "adbe.pkcs7.detached"
+              : "ETSI.CAdES.detached"));
   /* These two come first, and are found by their names. */
   entry(&m, "ByteRange", an_array(&m, range, 4));
   entry(&m, "Contents", contents);
@@ -591,6 +597,154 @@ static GPDF_Result message_of(const GPDF_Allocator * a,
   return GPDF_OK;
 }
 
+/* A time-stamp over `data` from the caller's authority, checked against what
+ * was asked.  `*response` holds the answer `*token` points into, to be freed. */
+static GPDF_Result time_stamp(const GPDF_Allocator * a,
+    const GPDF_SignOptions * o, const void * data, size_t length,
+    size_t capacity, uint8_t ** response, const uint8_t ** token,
+    size_t * token_length) {
+  uint8_t digest[32];
+  uint8_t nonce[16];
+  uint8_t request[GCERT_TSP_REQUEST_MAX];
+  size_t request_length = 0;
+  GCERT_TspNewRequest ask;
+  *response = NULL;
+  if (gsec_sha256(data, length, digest) != GSEC_OK ||
+      gsec_random_bytes(nonce, sizeof nonce, NULL) != GSEC_OK) {
+    return GPDF_ERR_INTERNAL;
+  }
+  memset(&ask, 0, sizeof ask);
+  ask.hash = GSEC_RSA_SHA256;
+  ask.digest = digest;
+  ask.digest_len = sizeof digest;
+  ask.nonce = nonce;
+  ask.nonce_len = sizeof nonce;
+  ask.cert_req = 1;
+  GPDF_Result result = from_cms(gcert_tsp_request_build(
+      &ask, request, sizeof request, &request_length));
+  if (result != GPDF_OK) {
+    return result;
+  }
+  *response = a->malloc_fn(a->ctx, capacity ? capacity : 1);
+  if (!*response) {
+    return GPDF_ERR_OOM;
+  }
+  size_t answered = 0;
+  result = o->timestamp(o->timestamp_context, request, request_length,
+      *response, capacity, &answered);
+  GCERT_TspResponse said;
+  GCERT_TspToken * parsed = NULL;
+  memset(&said, 0, sizeof said);
+  if (result == GPDF_OK && answered > capacity) {
+    result = GPDF_ERR_LIMIT;
+  }
+  if (result == GPDF_OK) {
+    result = from_cms(gcert_tsp_response_parse(*response, answered, &said));
+  }
+  if (result == GPDF_OK && !said.token) {
+    result = GPDF_ERR_MISMATCH;
+  }
+  if (result == GPDF_OK) {
+    result = from_cms(gcert_tsp_token_parse(
+        a, said.token, said.token_len, 0, NULL, &parsed));
+  }
+  if (result == GPDF_OK) {
+    GCERT_TspVerifyInput input;
+    GCERT_TspReport report;
+    memset(&input, 0, sizeof input);
+    input.request = request;
+    input.request_len = request_length;
+    result = from_cms(gcert_tsp_token_verify(parsed, &input, &report));
+    if (result == GPDF_OK && report.problems) {
+      result = GPDF_ERR_MISMATCH;
+    }
+  }
+  gcert_tsp_token_free(parsed);
+  if (result == GPDF_OK) {
+    *token = said.token;
+    *token_length = said.token_len;
+  }
+  return result;
+}
+
+/* The message with a time-stamp over its signature (RFC 3161 appendix A). */
+static GPDF_Result stamped(const GPDF_Allocator * a,
+    const GPDF_SignOptions * o, size_t capacity, unsigned char ** message,
+    size_t * length) {
+  /* id-aa-signatureTimeStampToken, 1.2.840.113549.1.9.16.2.14. */
+  static const uint8_t TYPE[] = {
+      0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x10, 0x02, 0x0E};
+  GCERT_Cms * cms = NULL;
+  uint8_t * response = NULL;
+  const uint8_t * token = NULL;
+  size_t token_length = 0;
+  GPDF_Result result =
+      from_cms(gcert_cms_parse(a, *message, *length, 0, NULL, &cms));
+  if (result == GPDF_OK) {
+    const GCERT_CmsSigner * signer = &gcert_cms_signed_data(cms)->signers[0];
+    result = time_stamp(a, o, signer->signature, signer->signature_len,
+        capacity, &response, &token, &token_length);
+  }
+  gcert_cms_free(cms);
+  if (result == GPDF_OK) {
+    GCERT_CmsNewAttribute attribute;
+    unsigned char * made = NULL;
+    size_t made_length = 0;
+    attribute.type = TYPE;
+    attribute.type_len = sizeof TYPE;
+    attribute.value = token;
+    attribute.value_len = token_length;
+    result = from_cms(gcert_cms_add_unsigned_attribute(
+        a, *message, *length, 0, &attribute, NULL, &made, &made_length));
+    if (result == GPDF_OK) {
+      gcert_cms_encoding_free(a, *message);
+      *message = made;
+      *length = made_length;
+    }
+  }
+  a->free_fn(a->ctx, response);
+  return result;
+}
+
+/* Write `length` bytes in hexadecimal into the room for `/Contents`. */
+static GPDF_Result put_contents(uint8_t * file, size_t contents,
+    size_t contents_length, const uint8_t * bytes, size_t length) {
+  static const char DIGITS[] = "0123456789ABCDEF";
+  if (length > (contents_length - 2) / 2) {
+    return GPDF_ERR_LIMIT;
+  }
+  for (size_t i = 0; i < length; i++) {
+    file[contents + 1 + 2 * i] = (uint8_t)DIGITS[bytes[i] >> 4];
+    file[contents + 2 + 2 * i] = (uint8_t)DIGITS[bytes[i] & 15];
+  }
+  return GPDF_OK;
+}
+
+/* A document time-stamp: the token is the message. */
+static GPDF_Result fill_stamp(const GPDF_Allocator * a,
+    const GPDF_SignOptions * o, uint8_t * file, size_t length,
+    size_t contents, size_t contents_length) {
+  const size_t end = contents + contents_length;
+  uint8_t * joined = a->malloc_fn(a->ctx, length - contents_length + 1);
+  if (!joined) {
+    return GPDF_ERR_OOM;
+  }
+  memcpy(joined, file, contents);
+  memcpy(joined + contents, file + end, length - end);
+  uint8_t * response = NULL;
+  const uint8_t * token = NULL;
+  size_t token_length = 0;
+  GPDF_Result result = time_stamp(a, o, joined, length - contents_length,
+      contents_length / 2 + 1024, &response, &token, &token_length);
+  if (result == GPDF_OK) {
+    result = put_contents(
+        file, contents, contents_length, token, token_length);
+  }
+  a->free_fn(a->ctx, response);
+  a->free_fn(a->ctx, joined);
+  return result;
+}
+
 /* Sign over the file and write the message, in hexadecimal, into its room. */
 static GPDF_Result fill(const GPDF_Allocator * a, const GPDF_SignOptions * o,
     uint8_t * file, size_t length, size_t contents, size_t contents_length,
@@ -620,13 +774,13 @@ static GPDF_Result fill(const GPDF_Allocator * a, const GPDF_SignOptions * o,
   message.certificates = o->chain;
   message.certificate_count = o->chain_count;
   result = from_cms(gcert_cms_sign(a, &message, &made, &made_length));
-  if (result == GPDF_OK && made_length > (contents_length - 2) / 2) {
-    result = GPDF_ERR_LIMIT;
+  if (result == GPDF_OK && o->timestamp) {
+    result = stamped(
+        a, o, contents_length / 2 + 1024, &made, &made_length);
   }
-  for (size_t i = 0; result == GPDF_OK && i < made_length; i++) {
-    static const char DIGITS[] = "0123456789ABCDEF";
-    file[contents + 1 + 2 * i] = (uint8_t)DIGITS[made[i] >> 4];
-    file[contents + 2 + 2 * i] = (uint8_t)DIGITS[made[i] & 15];
+  if (result == GPDF_OK) {
+    result =
+        put_contents(file, contents, contents_length, made, made_length);
   }
   gcert_cms_encoding_free(a, made);
   a->free_fn(a->ctx, covered);
@@ -634,6 +788,13 @@ static GPDF_Result fill(const GPDF_Allocator * a, const GPDF_SignOptions * o,
 }
 
 static bool usable(const GPDF_SignOptions * o) {
+  if (o && o->format == GPDF_SIGNATURE_TIMESTAMP) {
+    return o->timestamp && !o->certificate && !o->certificate_len &&
+        !o->chain_count && !o->key && !o->sign && !o->hash && !o->pss &&
+        !o->certify && !o->has_time && !o->name && !o->reason &&
+        !o->location && !o->contact && (!o->line_count || o->lines) &&
+        o->line_count <= 64 && o->reserve <= (size_t)1 << 24;
+  }
   return o && o->certificate && o->certificate_len &&
       (o->format == GPDF_SIGNATURE_OTHER ||
           o->format == GPDF_SIGNATURE_CADES ||
@@ -657,6 +818,8 @@ static GPDF_Result unsigned_file(GPDF_Doc * doc, const GPDF_SignOptions * o,
     for (size_t i = 0; i < o->chain_count; i++) {
       reserve += o->chain[i].encoding_len;
     }
+    /* A token carries its authority's certificates. */
+    reserve += o->timestamp ? 16384 : 0;
   }
   const size_t original = (size_t)doc->source->size;
   GPDF_Result result = gpdf_arena_create(doc->allocator, &arena);
@@ -686,7 +849,8 @@ GPDF_Result gpdf_doc_sign(GPDF_Doc * doc, const GPDF_SignOptions * options,
   size_t contents = 0;
   size_t contents_length = 0;
   if (!doc || !out || !out_length || !usable(options) ||
-      !!options->key == !!options->sign) {
+      (options->format != GPDF_SIGNATURE_TIMESTAMP &&
+          !!options->key == !!options->sign)) {
     return GPDF_ERR_INVALID;
   }
   *out = NULL;
@@ -694,8 +858,11 @@ GPDF_Result gpdf_doc_sign(GPDF_Doc * doc, const GPDF_SignOptions * options,
   GPDF_Result result = unsigned_file(
       doc, options, out, out_length, &contents, &contents_length);
   if (result == GPDF_OK) {
-    result = fill(doc->allocator, options, *out, *out_length, contents,
-        contents_length, NULL, 0);
+    result = options->format == GPDF_SIGNATURE_TIMESTAMP
+        ? fill_stamp(doc->allocator, options, *out, *out_length, contents,
+              contents_length)
+        : fill(doc->allocator, options, *out, *out_length, contents,
+              contents_length, NULL, 0);
     if (result != GPDF_OK) {
       doc->allocator->free_fn(doc->allocator->ctx, *out);
       *out = NULL;
@@ -720,7 +887,8 @@ GPDF_Result gpdf_doc_sign_prepare(GPDF_Doc * doc,
   uint8_t * covered = NULL;
   GCERT_CmsNewContent content;
   GCERT_CmsNewSigner signer;
-  if (!doc || !out || !usable(options)) {
+  if (!doc || !out || !usable(options) ||
+      options->format == GPDF_SIGNATURE_TIMESTAMP) {
     return GPDF_ERR_INVALID;
   }
   memset(out, 0, sizeof *out);
@@ -746,7 +914,8 @@ GPDF_Result gpdf_sign_complete(const GPDF_Allocator * allocator,
     const GPDF_SignOptions * options, uint8_t * file, size_t length,
     size_t contents, size_t contents_length, const void * signature,
     size_t signature_length) {
-  if (!usable(options) || !file || !signature || !signature_length ||
+  if (!usable(options) || options->format == GPDF_SIGNATURE_TIMESTAMP ||
+      !file || !signature || !signature_length ||
       contents_length < 2 || contents > length ||
       contents_length > length - contents || file[contents] != '<' ||
       file[contents + contents_length - 1] != '>') {

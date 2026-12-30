@@ -1,2 +1,6 @@
 Keys made for the tests of signing and used for nothing else; their
 certificates sign themselves.
+
+`tsa.*` is a time-stamping authority's certificate and key, for the tests' own
+authority.  `sha1signed.tsr` is a reply `openssl ts` made and signed with SHA-1,
+of some other data.
