@@ -589,7 +589,15 @@ second, so nothing is kept between them.
 A signature field is made as one object with its widget, since Poppler finds no
 signature in a field whose widget is apart.  After a certification only a field
 the file already has is signed: the specification permits signing there, and
-pyHanko refuses a field added for it.  No revocation evidence is added.
+pyHanko refuses a field added for it.  A document time-stamp is the exception,
+as PAdES has it: it follows any certification.
+
+`gpdf_doc_add_evidence()` puts certificates, CRLs and OCSP responses into the
+`/DSS`, keeping what it holds and adding nothing twice.  Each item must parse as
+what it says it is, and is not otherwise judged.  Appended to a time-stamped
+signature that makes PAdES B-LT, and a document time-stamp after it B-LTA.
+Nothing is fetched, no `/VRI` is written, and signing adds no evidence of its
+own.
 
 A time-stamp comes from a function of the caller's, which carries the request
 to an authority: the library has no network and no clock.  The request names

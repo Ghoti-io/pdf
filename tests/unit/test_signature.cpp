@@ -29,6 +29,9 @@
 
 #include <ghoti.io/pdf/signature.h>
 #include <ghoti.io/pdf/trust.h>
+#include <ghoti.io/pdf/changes.h>
+#include <ghoti.io/pdf/save.h>
+#include <ghoti.io/pdf/sign.h>
 
 #include <ghoti.io/certificate/cms.h>
 #include <ghoti.io/certificate/x509.h>
@@ -551,6 +554,94 @@ TEST(Trust, SoftFailTrustsAndSaysSo) {
   EXPECT_EQ(j.r.trust, GPDF_TRUST_TRUSTED);
   EXPECT_TRUE(j.r.revocation_unchecked);
   EXPECT_EQ(j.missing(), 2u);
+}
+
+namespace {
+
+/* `file` with `names` of the hierarchy added as evidence and appended. */
+string with_evidence(const string & file, const std::vector<string> & names,
+    GPDF_Result expected = GPDF_OK) {
+  SignedFile loaded(file);
+  std::vector<string> bytes;
+  std::vector<GPDF_Evidence> evidence;
+  for (const string & name : names) {
+    bytes.push_back(name == "junk" ? "0\x03\x02\x01\x01" : pki(name));
+  }
+  for (size_t i = 0; i < names.size(); i++) {
+    const string & name = names[i];
+    evidence.push_back(
+        {name.find(".crl") != string::npos    ? GPDF_EVIDENCE_CRL
+            : name.find("ocsp") != string::npos ? GPDF_EVIDENCE_OCSP
+                                                : GPDF_EVIDENCE_CERTIFICATE,
+            bytes[i].data(), bytes[i].size()});
+  }
+  EXPECT_EQ(gpdf_doc_add_evidence(loaded.doc, evidence.data(),
+                evidence.size()),
+      expected);
+  GPDF_SaveOptions save = {};
+  save.mode = GPDF_SAVE_APPEND;
+  uint8_t * out = nullptr;
+  size_t length = 0;
+  EXPECT_EQ(gpdf_doc_save_to_memory(loaded.doc, &save, &out, &length),
+      GPDF_OK);
+  string made(reinterpret_cast<char *>(out), length);
+  free(out);
+  return made;
+}
+
+size_t times(const string & in, const string & what) {
+  size_t n = 0;
+  for (size_t at = in.find(what); at != string::npos;
+       at = in.find(what, at + 1)) {
+    n++;
+  }
+  return n;
+}
+
+} // namespace
+
+TEST(Evidence, WhatIsAddedMakesTheFileJudgeItself) {
+  const string before = pki("signed.pdf");
+  const string after =
+      with_evidence(before, {"root.crl", "ca.crl", "signer.ocsp", "ca.der"});
+  EXPECT_EQ(after.substr(0, before.size()), before);
+  Judged j(after);
+  EXPECT_EQ(j.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_EQ(j.r.from_file, 6u);
+  SignedFile loaded(after);
+  Verified v(loaded);
+  EXPECT_EQ(v.r.signature, GPDF_VERDICT_VERIFIES);
+  EXPECT_EQ(v.r.integrity, GPDF_INTEGRITY_INTACT);
+  GPDF_ChangeReport changes = {};
+  ASSERT_EQ(gpdf_doc_signature_changes(loaded.doc, 0, nullptr, 0, &changes), GPDF_OK);
+  EXPECT_EQ(changes.verdict, GPDF_CHANGES_PERMITTED);
+  gpdf_change_report_clear(loaded.doc, &changes);
+}
+
+TEST(Evidence, WhatIsThereIsKeptAndNotAddedTwice) {
+  const string before = pki("signed-dss.pdf");
+  const string same = with_evidence(before, {"root.crl", "ca.crl"});
+  EXPECT_EQ(same, before);
+  const string more = with_evidence(before, {"ca.crl", "ca.ocsp", "ca.ocsp"});
+  Judged j(more);
+  EXPECT_EQ(j.r.from_file, 7u);
+  EXPECT_EQ(with_evidence(more, {"ca.ocsp"}), more);
+  /* One stream of evidence, beside any cross-reference stream. */
+  const string appended = more.substr(before.size());
+  EXPECT_EQ(times(appended, "endstream"), 1 + times(appended, "/XRef"));
+}
+
+TEST(Evidence, AnItemThatIsNotItsKindChangesNothing) {
+  const string before = pki("signed.pdf");
+  EXPECT_EQ(with_evidence(before, {"root.crl", "junk"}, GPDF_ERR_INVALID),
+      before);
+  SignedFile loaded(before);
+  const string crl = pki("root.crl");
+  const GPDF_Evidence wrong = {
+      GPDF_EVIDENCE_CERTIFICATE, crl.data(), crl.size()};
+  EXPECT_EQ(
+      gpdf_doc_add_evidence(loaded.doc, &wrong, 1), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_add_evidence(loaded.doc, nullptr, 1), GPDF_ERR_INVALID);
 }
 
 int main(int argc, char ** argv) {

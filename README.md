@@ -70,6 +70,8 @@ The library has not had its first release, so any of this can still change.
 - Signing ([`sign.h`](include/ghoti.io/pdf/sign.h)): with a key, a function
   that signs or a signature made elsewhere, visible or not, and time-stamped by
   an authority you reach for it, over a signature or over the whole document.
+  Certificates and revocation evidence you hold can be added to the file, so
+  that it can be judged years later (PAdES B-LT and B-LTA).
 - Checking signatures ([`signature.h`](include/ghoti.io/pdf/signature.h)):
   whether the covered bytes are unchanged and whether the signature verifies,
   the two reported apart, with any time-stamp, and the file as it was at each

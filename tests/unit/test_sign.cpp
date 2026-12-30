@@ -571,6 +571,24 @@ TEST(Sign, ADocumentTimeStampCoversTheFileAndTheSignaturesBefore) {
   EXPECT_NE(c.report.stamp_problems, 0u);
 }
 
+TEST(Sign, ADocumentTimeStampFollowsAnyCertification) {
+  Signer signer;
+  signer.options.certify = 1;
+  const string certified = sign(file(PAGE), signer.options);
+  Authority authority;
+  GPDF_SignOptions options = {};
+  options.format = GPDF_SIGNATURE_TIMESTAMP;
+  authority.into(options);
+  const string stamped = sign(certified, options);
+  Checked c(stamped, 1);
+  ASSERT_EQ(c.count, 2u);
+  EXPECT_TRUE(c.good());
+  GPDF_ChangeReport changes = {};
+  ASSERT_EQ(gpdf_doc_signature_changes(c.l.doc, 0, nullptr, 0, &changes), GPDF_OK);
+  EXPECT_EQ(changes.verdict, GPDF_CHANGES_PERMITTED);
+  gpdf_change_report_clear(c.l.doc, &changes);
+}
+
 /* Old files hold these: SHA-1 is read for what it was, and said to be weak. */
 TEST(Sign, ADocumentTimeStampSignedWithSha1IsReadAndCalledWeak) {
   Authority authority;

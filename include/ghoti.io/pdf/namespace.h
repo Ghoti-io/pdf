@@ -119,6 +119,7 @@
 #define gpdf_object_copy GHOTIIO_PDF(gpdf_object_copy)
 #define gpdf_doc_set GHOTIIO_PDF(gpdf_doc_set)
 #define gpdf_doc_add GHOTIIO_PDF(gpdf_doc_add)
+#define gpdf_doc_add_evidence GHOTIIO_PDF(gpdf_doc_add_evidence)
 #define gpdf_doc_delete GHOTIIO_PDF(gpdf_doc_delete)
 #define gpdf_doc_set_info GHOTIIO_PDF(gpdf_doc_set_info)
 #define gpdf_doc_is_changed GHOTIIO_PDF(gpdf_doc_is_changed)

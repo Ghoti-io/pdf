@@ -34,6 +34,9 @@
 #include <ghoti.io/pdf/save.h>
 
 #include <ghoti.io/chron/calendar.h>
+#include <ghoti.io/certificate/crl.h>
+#include <ghoti.io/certificate/ocsp.h>
+#include <ghoti.io/certificate/x509.h>
 #include <ghoti.io/certificate/tsp.h>
 #include <ghoti.io/security/random.h>
 #include <ghoti.io/security/sha256.h>
@@ -144,6 +147,10 @@ static GPDF_Result change(Made * m, GPDF_Ref ref, const char * key,
  * precede one that certifies. */
 static GPDF_Result check_signed(
     GPDF_Doc * doc, const GPDF_SignOptions * o, bool * certified) {
+  /* A document time-stamp changes nothing a certification protects (PAdES). */
+  if (o->format == GPDF_SIGNATURE_TIMESTAMP) {
+    return GPDF_OK;
+  }
   size_t count = 0;
   GPDF_Result result = gpdf_doc_signature_count(doc, &count);
   if (result == GPDF_OK && o->certify && count) {
@@ -501,6 +508,181 @@ static GPDF_Result add_signature(GPDF_Doc * doc, GPDF_Arena * arena,
     }
   }
   *out = signature;
+  return m.result;
+}
+
+/* ---- Evidence ------------------------------------------------------------ */
+
+#define MOST_EVIDENCE 4096
+
+static bool is_what_it_says(const GPDF_Evidence * item) {
+  GCERT_X509 certificate;
+  GCERT_Crl crl;
+  GCERT_Ocsp ocsp;
+  if (!item->der || !item->length) {
+    return false;
+  }
+  switch (item->kind) {
+  case GPDF_EVIDENCE_CERTIFICATE:
+    return gcert_x509_parse(item->der, item->length, &certificate) ==
+        GCERT_OK;
+  case GPDF_EVIDENCE_CRL:
+    return gcert_crl_parse(item->der, item->length, NULL, &crl) == GCERT_OK;
+  case GPDF_EVIDENCE_OCSP:
+    return gcert_ocsp_parse(item->der, item->length, &ocsp) == GCERT_OK;
+  default:
+    return false;
+  }
+}
+
+/* Whether one of the streams `items` refer to decodes to these bytes. */
+static GPDF_Result held(GPDF_Doc * doc, const GPDF_Object * const * items,
+    size_t count, const GPDF_Evidence * item, bool * out) {
+  GPDF_Result result = GPDF_OK;
+  for (size_t i = 0; result == GPDF_OK && !*out && i < count; i++) {
+    const GPDF_Object * stream = items[i];
+    GPDF_Ref ref;
+    if (gpdf_object_reference(stream, &ref) == GPDF_OK) {
+      result = gpdf_doc_resolve(doc, ref, &stream);
+    }
+    if (result != GPDF_OK ||
+        gpdf_object_type(stream) != GPDF_OBJECT_STREAM) {
+      continue;
+    }
+    GPDF_Decoded decoded;
+    const GPDF_Result read = gpdf_doc_stream_decode(doc, stream, &decoded);
+    if (read == GPDF_OK) {
+      *out = decoded.length == item->length &&
+          !memcmp(decoded.data, item->der, item->length);
+      gpdf_decoded_clear(&decoded, doc->allocator);
+    } else if (read == GPDF_ERR_OOM || read == GPDF_ERR_LIMIT) {
+      result = read;
+    }
+  }
+  return result;
+}
+
+/* The `/DSS` array of one kind with what is new of it added.  `items` has room
+ * for MOST_EVIDENCE, and `*added` counts what this wrote. */
+static void evidence_array(Made * m, const GPDF_Object * dss,
+    const char * key, GPDF_EvidenceKind kind, const GPDF_Evidence * evidence,
+    size_t count, const GPDF_Object ** items, size_t * added) {
+  const GPDF_Object * array = NULL;
+  size_t n = 0;
+  if (m->result == GPDF_OK) {
+    m->result = gpdf_doc_entry_of(m->doc, dss, key, &array);
+  }
+  if (m->result == GPDF_OK && gpdf_array_count(array) > MOST_EVIDENCE) {
+    m->result = GPDF_ERR_LIMIT;
+  }
+  for (; m->result == GPDF_OK && n < gpdf_array_count(array); n++) {
+    items[n] = gpdf_array_get(array, n);
+  }
+  for (size_t i = 0; m->result == GPDF_OK && i < count; i++) {
+    bool there = false;
+    const GPDF_Object * stream = NULL;
+    GPDF_Ref ref = {0, 0};
+    if (evidence[i].kind != kind) {
+      continue;
+    }
+    m->result = held(m->doc, items, n, &evidence[i], &there);
+    if (m->result != GPDF_OK || there) {
+      continue;
+    }
+    if (n == MOST_EVIDENCE) {
+      m->result = GPDF_ERR_LIMIT;
+      break;
+    }
+    const GPDF_Object * nothing = a_dictionary(m);
+    if (m->result == GPDF_OK) {
+      m->result = gpdf_object_new_stream(
+          m->arena, nothing, evidence[i].der, evidence[i].length, &stream);
+    }
+    if (m->result == GPDF_OK) {
+      m->result = gpdf_doc_add(m->doc, stream, &ref);
+    }
+    items[n++] = a_reference(m, ref);
+    (*added)++;
+  }
+  if (n) {
+    entry(m, key, an_array(m, items, n));
+  }
+}
+
+GPDF_Result gpdf_doc_add_evidence(
+    GPDF_Doc * doc, const GPDF_Evidence * evidence, size_t count) {
+  static const char * const KINDS[] = {"Certs", "CRLs", "OCSPs"};
+  static const char * const DSS[] = {"DSS"};
+  if (!doc || (count && !evidence)) {
+    return GPDF_ERR_INVALID;
+  }
+  if (count > MOST_EVIDENCE) {
+    return GPDF_ERR_LIMIT;
+  }
+  for (size_t i = 0; i < count; i++) {
+    if (!is_what_it_says(&evidence[i])) {
+      return GPDF_ERR_INVALID;
+    }
+  }
+  const GPDF_Object * catalog = NULL;
+  const GPDF_Object * dss = NULL;
+  const GPDF_Object * arrays[3] = {NULL, NULL, NULL};
+  size_t added = 0;
+  Made m = {doc, NULL, {0}, {0}, 0, GPDF_OK};
+  const GPDF_Object ** items = doc->allocator->malloc_fn(
+      doc->allocator->ctx, 3 * MOST_EVIDENCE * sizeof *items);
+  if (!items) {
+    return GPDF_ERR_OOM;
+  }
+  m.result = gpdf_arena_create(doc->allocator, &m.arena);
+  if (m.result == GPDF_OK) {
+    m.result = gpdf_doc_catalog(doc, &catalog);
+  }
+  if (m.result == GPDF_OK) {
+    m.result = gpdf_doc_entry_of(doc, catalog, "DSS", &dss);
+  }
+  /* Each array is made, and its entry held, before the dictionary is. */
+  for (int k = 0; k < 3; k++) {
+    evidence_array(&m, dss, KINDS[k], (GPDF_EvidenceKind)k, evidence, count,
+        items + k * MOST_EVIDENCE, &added);
+    arrays[k] = NULL;
+    if (m.count) {
+      arrays[k] = m.values[0];
+      m.count = 0;
+    }
+  }
+  if (m.result == GPDF_OK && added) {
+    const char * keys[3];
+    const GPDF_Object * values[3];
+    size_t n = 0;
+    const GPDF_Object * made = NULL;
+    GPDF_Ref ref = {0, 0};
+    for (int k = 0; k < 3; k++) {
+      if (arrays[k]) {
+        keys[n] = KINDS[k];
+        values[n++] = arrays[k];
+      }
+    }
+    m.result = gpdf_dictionary_with(doc, m.arena,
+        gpdf_object_type(dss) == GPDF_OBJECT_DICTIONARY ? dss
+                                                        : a_dictionary(&m),
+        keys, values, n, &made);
+    /* An indirect `/DSS` stays where it is. */
+    const GPDF_Object * named = gpdf_dictionary_find(catalog, "DSS");
+    if (m.result == GPDF_OK &&
+        gpdf_object_reference(named, &ref) == GPDF_OK &&
+        gpdf_object_type(dss) == GPDF_OBJECT_DICTIONARY) {
+      m.result = gpdf_doc_set(doc, ref, made);
+    } else if (m.result == GPDF_OK) {
+      m.result = gpdf_doc_add(doc, made, &ref);
+      made = a_reference(&m, ref);
+      if (m.result == GPDF_OK) {
+        m.result = gpdf_doc_edit_catalog(doc, m.arena, DSS, &made, 1);
+      }
+    }
+  }
+  gpdf_arena_destroy(m.arena);
+  doc->allocator->free_fn(doc->allocator->ctx, items);
   return m.result;
 }
 

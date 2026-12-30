@@ -33,7 +33,8 @@
  * The library has no clock and reaches no network.  A time-stamp (RFC 3161)
  * comes from a function of the caller's, which takes the request to an
  * authority and brings the answer back: over a signature, or with
- * ::GPDF_SIGNATURE_TIMESTAMP over the whole document.
+ * ::GPDF_SIGNATURE_TIMESTAMP over the whole document.  A document time-stamp
+ * may be added after any certification.
  *
  * After any of these the document holds the changes the signature needed, with
  * no signature in them: free it, and load the signed file for anything more.
@@ -47,6 +48,7 @@
 #include <ghoti.io/pdf/macros.h>
 #include <ghoti.io/pdf/page.h>
 #include <ghoti.io/pdf/signature.h>
+#include <ghoti.io/pdf/trust.h>
 
 #include <ghoti.io/certificate/cms.h>
 
@@ -141,6 +143,23 @@ typedef struct GPDF_SignOptions {
  *   ::GPDF_ERR_OOM; or what gpdf_doc_save() returns. */
 GPDF_API GPDF_Result gpdf_doc_sign(GPDF_Doc * doc,
     const GPDF_SignOptions * options, uint8_t ** out, size_t * out_length);
+
+/**
+ * Put certificates, CRLs and OCSP responses into the document's `/DSS`, so
+ * that a signature can be judged later from the file alone (PAdES B-LT).  What
+ * it holds already is kept, and what is there is not added twice.  Save the
+ * document by appending, which keeps its signatures good; a document
+ * time-stamp signed after that dates the evidence too (B-LTA).
+ *
+ * The library fetches nothing: ::GPDF_TrustReport says what is missing.  What
+ * is added is read and not judged.  Permitted at every certification level.
+ *
+ * @return ::GPDF_OK; ::GPDF_ERR_INVALID, with nothing changed, for an item
+ *   that is not what its kind says; ::GPDF_ERR_LIMIT for more than 4096
+ *   items, those the document holds included; ::GPDF_ERR_OOM.
+ */
+GPDF_API GPDF_Result gpdf_doc_add_evidence(
+    GPDF_Doc * doc, const GPDF_Evidence * evidence, size_t count);
 
 /** A file with room for a signature, and what is to be signed. */
 typedef struct GPDF_PreparedSignature {
