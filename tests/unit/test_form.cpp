@@ -450,9 +450,11 @@ TEST(Form, AFieldThatIsNotOfTheFormIsNotMade) {
     EXPECT_EQ(gpdf_doc_field_add(l.doc, &f, nullptr), GPDF_ERR_INVALID)
         << f.name << " " << f.type;
   }
-  GPDF_NewField seal = a_field("a", GPDF_FIELD_SIGNATURE, good, 1);
-  EXPECT_EQ(
-      gpdf_doc_field_add(l.doc, &seal, nullptr), GPDF_ERR_UNSUPPORTED);
+  /* A signature's field is its one widget, which may have no size. */
+  const GPDF_NewWidget two[] = {{0, {0, 0, 0, 0}, nullptr},
+      {0, {0, 0, 0, 0}, nullptr}};
+  GPDF_NewField seal = a_field("a", GPDF_FIELD_SIGNATURE, two, 2);
+  EXPECT_EQ(gpdf_doc_field_add(l.doc, &seal, nullptr), GPDF_ERR_INVALID);
   EXPECT_FALSE(gpdf_doc_is_changed(l.doc));
   GPDF_NewField a = a_field("a", GPDF_FIELD_TEXT, good, 1);
   ASSERT_EQ(gpdf_doc_field_add(l.doc, &a, nullptr), GPDF_OK);

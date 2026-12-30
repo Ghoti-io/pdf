@@ -167,7 +167,9 @@ typedef struct GPDF_NewWidget {
 /** A field to be made.  All zero but the name, type and widgets is usual. */
 typedef struct GPDF_NewField {
   const char * name; ///< Not empty, without `.`, and not taken.
-  GPDF_FieldType type; ///< Text, check box, radio, combo or list.
+  GPDF_FieldType type; ///< Text, check box, radio, combo, list or signature; a
+                        ///< signature's field has one widget, itself, which may have
+                        ///< no size.
   uint32_t flags;      ///< `/Ff`; the bits that say the type are set for it.
   const GPDF_NewWidget * widgets;
   size_t widget_count; ///< At least one.

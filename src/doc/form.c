@@ -1040,15 +1040,18 @@ static GPDF_Result check_new(GPDF_Doc * doc, const GPDF_NewField * spec) {
   size_t index = SIZE_MAX;
   GPDF_Result result;
 
-  if (spec->type == GPDF_FIELD_PUSH_BUTTON ||
-      spec->type == GPDF_FIELD_SIGNATURE) {
+  const bool signature = spec->type == GPDF_FIELD_SIGNATURE;
+
+  if (spec->type == GPDF_FIELD_PUSH_BUTTON) {
     return GPDF_ERR_UNSUPPORTED;
   }
-  if ((spec->type != GPDF_FIELD_TEXT && spec->type != GPDF_FIELD_CHECK_BOX &&
+  if ((!signature && spec->type != GPDF_FIELD_TEXT &&
+          spec->type != GPDF_FIELD_CHECK_BOX &&
           spec->type != GPDF_FIELD_RADIO && spec->type != GPDF_FIELD_COMBO &&
           spec->type != GPDF_FIELD_LIST) ||
       !spec->name || !spec->name[0] || strchr(spec->name, '.') ||
       !spec->widgets || !spec->widget_count ||
+      (signature && spec->widget_count != 1) ||
       (spec->option_count && !spec->options)) {
     return GPDF_ERR_INVALID;
   }
@@ -1057,8 +1060,10 @@ static GPDF_Result check_new(GPDF_Doc * doc, const GPDF_NewField * spec) {
     const GPDF_NewWidget * w = &spec->widgets[i];
     double width = w->rect.right - w->rect.left;
     double height = w->rect.top - w->rect.bottom;
-    if (w->page >= pages || !(width > 0 && width < 1e9) ||
-        !(height > 0 && height < 1e9) || !(w->rect.left - w->rect.left == 0) ||
+    /* A signature's widget may have no size, and is then not shown. */
+    if (w->page >= pages || !(width > 0 || (signature && width == 0)) ||
+        !(height > 0 || (signature && height == 0)) || !(width < 1e9) ||
+        !(height < 1e9) || !(w->rect.left - w->rect.left == 0) ||
         !(w->rect.bottom - w->rect.bottom == 0) ||
         (w->export_value &&
             (!w->export_value[0] || !strcmp(w->export_value, "Off"))) ||
@@ -1156,12 +1161,15 @@ GPDF_Result gpdf_doc_field_add(
   entry(&m, "T", a_text(doc, &m, spec->name));
   entry(&m, "FT",
       a_name(&m,
-          button ? "Btn" : spec->type == GPDF_FIELD_TEXT ? "Tx" : "Ch"));
+          button ? "Btn"
+              : spec->type == GPDF_FIELD_TEXT      ? "Tx"
+              : spec->type == GPDF_FIELD_SIGNATURE ? "Sig"
+                                                   : "Ch"));
   entry(&m, "Ff", an_integer(&m, flags));
   if (spec->alternate_name) {
     entry(&m, "TU", a_text(doc, &m, spec->alternate_name));
   }
-  if (!button) {
+  if (!button && spec->type != GPDF_FIELD_SIGNATURE) {
     entry(&m, "DA",
         a_text(doc, &m,
             spec->default_appearance ? spec->default_appearance
@@ -1181,17 +1189,36 @@ GPDF_Result gpdf_doc_field_add(
     }
     entry(&m, "Opt", an_array(&m, options, spec->option_count));
   }
+  /* A signature's field is its own widget: readers look for one object. */
+  const bool merged = spec->type == GPDF_FIELD_SIGNATURE;
+  if (merged) {
+    const GPDF_NewWidget * w = &spec->widgets[0];
+    const GPDF_Object * rect[4] = {NULL, NULL, NULL, NULL};
+    const double sides[4] = {
+        w->rect.left, w->rect.bottom, w->rect.right, w->rect.top};
+    for (int side = 0; m.result == GPDF_OK && side < 4; side++) {
+      m.result = gpdf_object_new_real(arena, sides[side], &rect[side]);
+    }
+    entry(&m, "Type", a_name(&m, "Annot"));
+    entry(&m, "Subtype", a_name(&m, "Widget"));
+    entry(&m, "Rect", an_array(&m, rect, 4));
+    entry(&m, "F", an_integer(&m, 4));
+  }
   made = a_dictionary(&m);
   result = m.result;
   if (result == GPDF_OK) {
     result = gpdf_doc_add(doc, made, &field);
+  }
+  if (result == GPDF_OK && merged) {
+    result = place(doc, arena, spec->widgets[0].page, field);
   }
   kids = gpdf_arena_alloc(
       arena, (spec->widget_count + 1) * sizeof *kids);
   if (result == GPDF_OK && !kids) {
     result = GPDF_ERR_OOM;
   }
-  for (size_t i = 0; result == GPDF_OK && i < spec->widget_count; i++) {
+  for (size_t i = 0; result == GPDF_OK && !merged && i < spec->widget_count;
+       i++) {
     const GPDF_NewWidget * w = &spec->widgets[i];
     const GPDF_Object * rect[4] = {NULL, NULL, NULL, NULL};
     const double sides[4] = {
@@ -1242,14 +1269,14 @@ GPDF_Result gpdf_doc_field_add(
       result = place(doc, arena, w->page, widget);
     }
   }
-  if (result == GPDF_OK) {
+  if (result == GPDF_OK && !merged) {
     result =
         gpdf_object_new_array(arena, kids, spec->widget_count, &made);
   }
-  if (result == GPDF_OK) {
+  if (result == GPDF_OK && !merged) {
     result = change(doc, arena, field, KIDS, &made, 1);
   }
-  if (result == GPDF_OK && !button) {
+  if (result == GPDF_OK && !button && spec->type != GPDF_FIELD_SIGNATURE) {
     result = resources(doc, arena);
   }
   if (result == GPDF_OK) {

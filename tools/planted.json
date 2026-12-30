@@ -2831,5 +2831,113 @@
     "tests": [
       "testChanges"
     ]
-  }
+  },
+ {
+  "id": "sign-new-field-after-certification",
+  "file": "doc/sign.c",
+  "find": "index == SIZE_MAX && certified) {",
+  "replace": "index == SIZE_MAX && certified && 0) {",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-certify-late",
+  "file": "doc/sign.c",
+  "find": "o->certify && count) {",
+  "replace": "o->certify && count && 0) {",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-closed-document",
+  "file": "doc/sign.c",
+  "find": "signature.permits == 1) {",
+  "replace": "signature.permits == 9) {",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-field-twice",
+  "file": "doc/sign.c",
+  "find": "(value && gpdf_object_type(value) != GPDF_OBJECT_NULL)) {",
+  "replace": "(value && 0)) {",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-widget-unlocked",
+  "file": "doc/sign.c",
+  "find": "change(&m, widget, \"F\", an_integer(&m, 132));",
+  "replace": "change(&m, widget, \"F\", an_integer(&m, 4));",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-flags",
+  "file": "doc/sign.c",
+  "find": "made = an_integer(&m, 3);",
+  "replace": "made = an_integer(&m, 1);",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-time-dropped",
+  "file": "doc/sign.c",
+  "find": "  if (o->has_time) {\n    entry",
+  "replace": "  if (o->has_time && 0) {\n    entry",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-signing-time",
+  "file": "doc/sign.c",
+  "find": "signer->has_signing_time = 1;",
+  "replace": "signer->has_signing_time = 0;",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-unescaped",
+  "file": "doc/sign.c",
+  "find": "code == ')' || ",
+  "replace": "",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-not-drawn",
+  "file": "doc/sign.c",
+  "find": "const double height = rect.top - rect.bottom;",
+  "replace": "const double height = 0 * (rect.top - rect.bottom);",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-chain-dropped",
+  "file": "doc/sign.c",
+  "find": "message.certificate_count = o->chain_count;",
+  "replace": "message.certificate_count = 0;",
+  "tests": [
+   "testSign"
+  ]
+ },
+ {
+  "id": "sign-field-not-merged",
+  "file": "doc/form.c",
+  "find": "const bool merged = spec->type == GPDF_FIELD_SIGNATURE;",
+  "replace": "const bool merged = false;",
+  "tests": [
+   "testSign"
+  ]
+ }
 ]

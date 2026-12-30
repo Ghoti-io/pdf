@@ -570,6 +570,22 @@ judgment is of objects, not of what a page looks like: an annotation that is
 permitted may still cover what was signed, and what the signed file itself
 could already swap (hidden layers, spare objects) is not looked for.
 
+## Signing
+
+A signature is added by appending (`sign.h`): the field, the signature
+dictionary and, where one is shown, its appearance go into the change set, with
+zeros where `/Contents` will be and ten-digit numbers in `/ByteRange`; the
+update is written, and both are then written over in place.  The message is
+certificate's: CAdES by default, or `adbe.pkcs7.detached`.  A signer elsewhere
+takes two steps, and the signed attributes are made again from the file for the
+second, so nothing is kept between them.
+
+A signature field is made as one object with its widget, since Poppler finds no
+signature in a field whose widget is apart.  After a certification only a field
+the file already has is signed: the specification permits signing there, and
+pyHanko refuses a field added for it.  There is no time-stamp, since nothing
+yet makes or reads one, and no revocation evidence is added.
+
 ## Attached files
 
 Files are listed from the `/EmbeddedFiles` name tree, every `/AF` the document
