@@ -103,22 +103,136 @@ static const GPDF_Object * dictionary_of(const GPDF_Object * object) {
       : object;
 }
 
-/* Whether two values are written alike.  What they refer to is compared as an
- * object of its own.  An absent value and the null object are alike. */
-static GPDF_Result alike(Changes * c, const GPDF_Object * a,
+/* How deep two values are compared part by part; deeper ones must be written
+ * alike. */
+enum { MOST_NESTED = 64 };
+
+static GPDF_Result alike_to(Changes * c, const GPDF_Object * a,
+    const GPDF_Object * b, unsigned depth, bool * out);
+
+static GPDF_Result written_alike(Changes * c, const GPDF_Object * a,
     const GPDF_Object * b, bool * out) {
   uint8_t x[DIGEST], y[DIGEST];
-  if (!a || !b) {
-    const GPDF_Object * other = a ? a : b;
-    *out = !other || gpdf_object_type(other) == GPDF_OBJECT_NULL;
-    return GPDF_OK;
-  }
   GPDF_Result result = gpdf_object_digest(c->now->allocator, a, x);
   if (result == GPDF_OK) {
     result = gpdf_object_digest(c->now->allocator, b, y);
   }
   *out = result == GPDF_OK && !memcmp(x, y, DIGEST);
   return result;
+}
+
+/* Whether a key says how a stream's data is stored. */
+static bool is_storage(const uint8_t * key, size_t length) {
+  static const char * const STORAGE[] = {
+      "Length", "Filter", "DecodeParms", "DL"};
+  for (size_t i = 0; i < sizeof STORAGE / sizeof *STORAGE; i++) {
+    if (length == strlen(STORAGE[i]) && !memcmp(key, STORAGE[i], length)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* Every entry of `a` must be alike in `b`. */
+static GPDF_Result entries_within(Changes * c, const GPDF_Object * a,
+    const GPDF_Object * b, bool stream, unsigned depth, bool * out) {
+  GPDF_Result result = GPDF_OK;
+  for (size_t i = 0;
+      result == GPDF_OK && *out && i < gpdf_dictionary_count(a); i++) {
+    const uint8_t * key = NULL;
+    size_t length = 0;
+    if (gpdf_object_name(gpdf_dictionary_key(a, i), &key, &length) !=
+            GPDF_OK ||
+        (stream && is_storage(key, length))) {
+      continue;
+    }
+    result = alike_to(c, gpdf_dictionary_find_bytes(a, key, length),
+        gpdf_dictionary_find_bytes(b, key, length), depth + 1, out);
+  }
+  return result;
+}
+
+/* Whether two streams decode to the same bytes, however each is stored.  One
+ * that cannot be decoded to its end must be written as the other is. */
+static GPDF_Result same_data(Changes * c, const GPDF_Object * a,
+    const GPDF_Object * b, bool * out) {
+  GPDF_Decoded x = {0}, y = {0};
+  GPDF_Result first = gpdf_doc_stream_decode(c->was, a, &x);
+  GPDF_Result second = gpdf_doc_stream_decode(c->now, b, &y);
+  GPDF_Result result = GPDF_OK;
+  if (first == GPDF_ERR_OOM || second == GPDF_ERR_OOM) {
+    result = GPDF_ERR_OOM;
+  } else if (first == GPDF_OK && second == GPDF_OK &&
+      x.stopped == GPDF_FILTER_NONE && y.stopped == GPDF_FILTER_NONE) {
+    *out = x.length == y.length &&
+        (!x.length || !memcmp(x.data, y.data, x.length));
+  } else {
+    result = written_alike(c, a, b, out);
+  }
+  if (first == GPDF_OK) {
+    gpdf_decoded_clear(&x, gpdf_doc_allocator(c->was));
+  }
+  if (second == GPDF_OK) {
+    gpdf_decoded_clear(&y, gpdf_doc_allocator(c->now));
+  }
+  return result;
+}
+
+/* Whether two values mean the same: the order of a dictionary's entries, how
+ * a number or string is spelled and how a stream is compressed do not count.
+ * What they refer to is compared as an object of its own.  An absent value and
+ * the null object are alike. */
+static GPDF_Result alike_to(Changes * c, const GPDF_Object * a,
+    const GPDF_Object * b, unsigned depth, bool * out) {
+  if (!a || !b) {
+    const GPDF_Object * other = a ? a : b;
+    *out = !other || gpdf_object_type(other) == GPDF_OBJECT_NULL;
+    return GPDF_OK;
+  }
+  const GPDF_ObjectType type = gpdf_object_type(a);
+  double m = 0, n = 0;
+  if (type != gpdf_object_type(b)) {
+    /* 200 and 200.0 are one number. */
+    *out = gpdf_object_number(a, &m) == GPDF_OK &&
+        gpdf_object_number(b, &n) == GPDF_OK && m == n;
+    return GPDF_OK;
+  }
+  if (depth >= MOST_NESTED) {
+    return written_alike(c, a, b, out);
+  }
+  GPDF_Result result = GPDF_OK;
+  *out = true;
+  switch (type) {
+  case GPDF_OBJECT_ARRAY:
+    *out = gpdf_array_count(a) == gpdf_array_count(b);
+    for (size_t i = 0;
+        result == GPDF_OK && *out && i < gpdf_array_count(a); i++) {
+      result = alike_to(
+          c, gpdf_array_get(a, i), gpdf_array_get(b, i), depth + 1, out);
+    }
+    return result;
+  case GPDF_OBJECT_DICTIONARY:
+  case GPDF_OBJECT_STREAM: {
+    const bool stream = type == GPDF_OBJECT_STREAM;
+    const GPDF_Object * m_entries = stream ? gpdf_stream_dictionary(a) : a;
+    const GPDF_Object * n_entries = stream ? gpdf_stream_dictionary(b) : b;
+    result = entries_within(c, m_entries, n_entries, stream, depth, out);
+    if (result == GPDF_OK && *out) {
+      result = entries_within(c, n_entries, m_entries, stream, depth, out);
+    }
+    if (result == GPDF_OK && *out && stream) {
+      result = same_data(c, a, b, out);
+    }
+    return result;
+  }
+  default:
+    return written_alike(c, a, b, out);
+  }
+}
+
+static GPDF_Result alike(Changes * c, const GPDF_Object * a,
+    const GPDF_Object * b, bool * out) {
+  return alike_to(c, a, b, 0, out);
 }
 
 /* Which objects are not as signed. */

@@ -215,6 +215,29 @@ TEST(Changes, ASaveThatOnlyWritesAgainIsPermitted) {
   EXPECT_EQ(info.r.verdict, GPDF_CHANGES_PERMITTED) << info.listed();
 }
 
+TEST(Changes, AnObjectSpelledAnotherWayIsNotChanged) {
+  const string page = "<</Contents 4 0 R /Annots [6 0 R 7 0 R]"
+                      " /MediaBox [0.0 0 200.0 100] /Parent 2 0 R"
+                      " /Type /Page /Tabs null>>";
+  /* Entries in another order, numbers written as reals, and a null. */
+  Judged pages(saved(signed_form(CERTIFY_1),
+      {{2, "<</Count 1 /Kids [3 0 R] /Type /Pages>>"}, {3, page}}));
+  EXPECT_EQ(pages.r.verdict, GPDF_CHANGES_NONE) << pages.listed();
+  /* A content stream compressed, or stored another way, with the same bytes.
+   * The content is "0 0 m". */
+  Judged packed(saved(signed_form(CERTIFY_1),
+      {{4, files::stream("/Filter /ASCIIHexDecode", "3020 3020 6d>")}}));
+  EXPECT_EQ(packed.r.verdict, GPDF_CHANGES_NONE) << packed.listed();
+  /* Other bytes, however they are stored. */
+  Judged other(saved(signed_form(),
+      {{4, files::stream("/Filter /ASCIIHexDecode", "3120 3120 6d>")}}));
+  EXPECT_EQ(other.r.verdict, GPDF_CHANGES_NOT_PERMITTED) << other.listed();
+  /* An entry more is a change, whatever the data. */
+  Judged marked(saved(signed_form(),
+      {{4, files::stream("/Extra 1", "0 0 m")}}));
+  EXPECT_EQ(marked.r.verdict, GPDF_CHANGES_NOT_PERMITTED) << marked.listed();
+}
+
 TEST(Changes, WhatEachLevelAllows) {
   const struct {
     const char * what;

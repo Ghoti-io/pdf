@@ -2795,5 +2795,41 @@
     "tests": [
       "testChanges"
     ]
+  },
+  {
+    "id": "changes-numbers-by-spelling",
+    "file": "doc/changes.c",
+    "find": "        gpdf_object_number(b, &n) == GPDF_OK && m == n;",
+    "replace": "        gpdf_object_number(b, &n) == GPDF_OK && m != n;",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-added-entry-unseen",
+    "file": "doc/changes.c",
+    "find": "      result = entries_within(c, n_entries, m_entries, stream, depth, out);",
+    "replace": "      result = GPDF_OK;",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-stream-data-unread",
+    "file": "doc/changes.c",
+    "find": "      result = same_data(c, a, b, out);",
+    "replace": "      result = GPDF_OK;",
+    "tests": [
+      "testChanges"
+    ]
+  },
+  {
+    "id": "changes-storage-compared",
+    "file": "doc/changes.c",
+    "find": "    if (length == strlen(STORAGE[i]) && !memcmp(key, STORAGE[i], length)) {",
+    "replace": "    if (length == 0 && !memcmp(key, STORAGE[i], length)) {",
+    "tests": [
+      "testChanges"
+    ]
   }
 ]

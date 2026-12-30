@@ -553,7 +553,13 @@ and the report then says so. With no time-stamp read, a file signed long ago
 and judged today needs evidence fresh today.
 
 `gpdf_doc_signature_changes()` reads the file as signed beside the file as it
-is and finds every object that differs. Rules then walk the catalog, the pages
+is and finds every object that differs in what it says. The order of a
+dictionary's entries, the spelling of a number or a string and the compression
+of a stream are not differences: a save by a program that writes every object
+again (PDFium does, on an incremental save with nothing edited) would
+otherwise read as altering the page tree and the page content. A stream is
+compared by the bytes it decodes to, and one that cannot be decoded to its end
+must be stored as it was. Rules then walk the catalog, the pages
 and the form and claim the differences they recognize, each permitted or not;
 a difference no rule claims is unclassified, and so is an object the signed
 file only referred to and a later save defines. What nothing refers to is
