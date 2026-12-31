@@ -219,6 +219,15 @@ TEST(Pdfua, TaggedAndArtifacts) {
   EXPECT_EQ(of("/Artifact BMC " + marked(RECT) + " EMC"), Rules{"7.1-2"});
   // An EMC with no sequence open closes nothing.
   EXPECT_EQ(of("EMC /Artifact BMC " + RECT + " EMC"), Rules{});
+  // A sequence never closed marks nothing; an EMC closes the innermost.
+  EXPECT_EQ(of("/Artifact BMC " + RECT), Rules{"7.1-3"});
+  EXPECT_EQ(of("/Artifact BMC " + marked(RECT)), Rules{});
+  EXPECT_EQ(of("/Artifact BMC /Artifact BMC " + RECT + " EMC"), Rules{});
+  string deep;
+  for (int i = 0; i < 100; i++) {
+    deep += "/Artifact BMC ";
+  }
+  EXPECT_EQ(of(deep + RECT + " EMC"), Rules{});
 }
 
 TEST(Pdfua, Forms) {

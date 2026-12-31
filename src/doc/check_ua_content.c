@@ -220,6 +220,53 @@ static bool is_one(const char * name, const char * const * names) {
   return false;
 }
 
+static bool opens(const char * name) {
+  return !strcmp(name, "BMC") || !strcmp(name, "BDC");
+}
+
+/* Which of a stream's marked-content sequences are closed, in the order they
+ * open; NULL when there is none or memory has run out. */
+static bool * closed_sequences(
+    Pages * p, const void * data, size_t length, size_t * count) {
+  const GPDF_Allocator * a = gpdf_doc_allocator(p->ua->doc);
+  GPDF_Content * content = NULL;
+  *count = 0;
+  if (gpdf_ua_failed(p->ua,
+          gpdf_content_create(a, NULL, NULL, data, length, &content))) {
+    return NULL;
+  }
+  bool * closed = NULL;
+  size_t * open = NULL;
+  size_t room = 0, depth = 0;
+  GPDF_Operation op;
+  while (p->ua->result == GPDF_OK &&
+      !gpdf_ua_failed(p->ua, gpdf_content_next(content, &op)) && op.name) {
+    if (opens(op.name)) {
+      if (*count == room) {
+        const size_t more = room ? room * 2 : 32;
+        bool * flags = a->realloc_fn(a->ctx, closed, more * sizeof *flags);
+        closed = flags ? flags : closed;
+        size_t * held =
+            flags ? a->realloc_fn(a->ctx, open, more * sizeof *held) : NULL;
+        open = held ? held : open;
+        if (!held) {
+          p->ua->result = GPDF_ERR_OOM;
+          break;
+        }
+        room = more;
+      }
+      closed[*count] = false;
+      open[depth++] = (*count)++;
+    }
+    else if (!strcmp(op.name, "EMC") && depth) {
+      closed[open[--depth]] = true;
+    }
+  }
+  a->free_fn(a->ctx, open);
+  gpdf_content_destroy(content);
+  return closed;
+}
+
 static void read_content(Pages * p, const Stream * s, const void * data,
     size_t length, Mark outer) {
   GPDF_Content * content = NULL;
@@ -234,10 +281,16 @@ static void read_content(Pages * p, const Stream * s, const void * data,
   Mark open[MOST_OPEN];
   size_t depth = 0, past = 0;
   open[0] = outer;
+  size_t sequences = 0, next = 0;
+  bool * closed = closed_sequences(p, data, length, &sequences);
   GPDF_Operation op;
   while (p->ua->result == GPDF_OK &&
       !gpdf_ua_failed(p->ua, gpdf_content_next(content, &op)) && op.name) {
-    if (!strcmp(op.name, "BMC") || !strcmp(op.name, "BDC")) {
+    if (opens(op.name)) {
+      /* A sequence with no EMC is not one: what follows is not in it. */
+      if (next >= sequences || !closed[next++]) {
+        continue;
+      }
       const Mark mark = open_sequence(p, s, &op, open[depth]);
       if (depth + 1 < MOST_OPEN) {
         open[++depth] = mark;
@@ -277,6 +330,8 @@ static void read_content(Pages * p, const Stream * s, const void * data,
       }
     }
   }
+  gpdf_doc_allocator(p->ua->doc)->free_fn(
+      gpdf_doc_allocator(p->ua->doc)->ctx, closed);
   gpdf_content_destroy(content);
 }
 

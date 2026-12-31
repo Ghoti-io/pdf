@@ -974,6 +974,10 @@ What it takes for content to be tagged, or to have a language:
   the stream's own `StructParents` entry, to an element of the parent tree. A
   form XObject is read where it is painted and takes from there whether it is
   tagged or an artifact, but no language.
+- A sequence is what `BMC` or `BDC` and its `EMC` bracket, within one page's
+  content or one form. One that is never closed marks nothing, as veraPDF
+  reads it. veraPDF also passes over the closed sequences written after it;
+  they are whole, and are counted here.
 - Text has a language when the catalog states one, or a marked-content sequence
   around it, or the element it belongs to or one above. The text of an
   annotation's `Contents` or a field's `TU` needs the language of the catalog or
@@ -1008,7 +1012,6 @@ Where this reads a file differently from veraPDF, or looks at less:
   the cell has no `Headers` (7.5-1) when it has one.
 - An annotation's rectangle is read with its corners in either order, as ISO
   32000-1 asks. veraPDF takes a reversed one to be off the page.
-- A marked-content sequence that is never closed still has its effect.
 - 7.21.6-2 also asks that the names in a TrueType font's `Differences` be in
   the Adobe Glyph List, which is not carried here.
 - A structure element or annotation written inside another object, with no

@@ -3041,6 +3041,7 @@
   {"id": "pdfa-cid-map-hidden", "file": "doc/pdfa.c", "find": "      if (c->part != 1 || paint->render != 3) {", "replace": "      if (c->part || paint->render) {", "tests": ["testPdfa"]},
   {"id": "pdfa-glyph-unshown-sheer", "file": "doc/pdfa.c", "find": "      if (paint->render != 3 && shows_sheer(c, paint->font, last)) {", "replace": "      if (paint->render != 3 && (shows_sheer(c, paint->font, last) || 1)) {", "tests": ["testPdfa"]},
   {"id": "pdfa-d1-colors", "file": "doc/pdfa.c", "find": "      colorless = true;\n", "replace": "      colorless = false;\n", "tests": ["testPdfa"]},
+  {"id": "ua-unclosed-sequence", "file": "doc/check_ua_content.c", "find": "      if (next >= sequences || !closed[next++]) {", "replace": "      if (next >= sequences) {", "tests": ["testPdfua"]},
   {"id": "pdfa-masked-colors", "file": "doc/pdfa.c", "find": "  if (c->masking || get(c, spaces, key)) {", "replace": "  if (get(c, spaces, key)) {", "tests": ["testPdfa"]},
   {"id": "pdfa-gray-any-intent", "file": "doc/pdfa.c", "find": "which == GRAY ? !c->has_intent\n", "replace": "which == GRAY ? !c->intent\n", "tests": ["testPdfa"]},
   {"id": "pdfa-separation-unlike", "file": "doc/pdfa.c", "find": "      if (memcmp(first, second, 32)) {", "replace": "      if (0) {", "tests": ["testPdfa"]},
