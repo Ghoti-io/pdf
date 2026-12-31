@@ -840,8 +840,13 @@ A, B or U, or of ISO 19005-4 and its levels e and f. It does not say that a docu
 rules say which requirements it looks at, which need a library that reads font
 programs (`gpdf_check_report_add()` is how one adds what it finds), and which
 nothing here looks at. Under parts 2 and 4 an embedded file that claims part 1
-is taken at its word, and one that claims part 2, or under part 4 plain part 4,
-is checked at the level it claims, two documents deep.
+or 2, or under part 4 plain part 4, is checked at the level it claims, two
+documents deep.
+
+From part 2 the names of fonts, colorants, structure types and the role map
+are UTF-8. The fonts and colorants are those of the resource dictionaries of
+the streams that are read, painted with or not, and those painted with; a
+composite font answers by its descendant's name and not its own.
 
 The text of the standard is not at hand, so each rule was established by
 behavior: veraPDF's verdicts on its own test files, and the description it

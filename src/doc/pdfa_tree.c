@@ -209,3 +209,42 @@ GPDF_Result gpdf_pdfa_check_tree(GPDF_Doc * doc, GPDF_CheckReport * report,
   }
   return ua.result;
 }
+
+typedef struct {
+  void (*each)(void * context, const GPDF_Object * name, GPDF_Ref at);
+  void * context;
+} Names;
+
+static void element_type(gpdf_Ua * ua, const GPDF_Object * dictionary,
+    GPDF_Ref at, size_t page, void * context) {
+  const Names * n = context;
+  (void)page;
+  n->each(n->context, gpdf_ua_get(ua, dictionary, "S"), at);
+}
+
+GPDF_Result gpdf_pdfa_tree_names(GPDF_Doc * doc,
+    void (*each)(void * context, const GPDF_Object * name, GPDF_Ref at),
+    void * context) {
+  gpdf_Ua ua;
+  memset(&ua, 0, sizeof ua);
+  ua.doc = doc;
+  ua.result = GPDF_OK;
+  const GPDF_Object * catalog = gpdf_ua_resolve(
+      &ua, gpdf_dictionary_find(gpdf_doc_trailer(doc), "Root"));
+  const GPDF_Object * root = gpdf_ua_get(&ua, catalog, "StructTreeRoot");
+  if (gpdf_object_type(root) != GPDF_OBJECT_DICTIONARY) {
+    return ua.result;
+  }
+  ua.root = root;
+  GPDF_Ref at = {0, 0};
+  (void)gpdf_object_reference(
+      gpdf_dictionary_find(catalog, "StructTreeRoot"), &at);
+  const GPDF_Object * roles = gpdf_ua_get(&ua, root, "RoleMap");
+  for (size_t i = 0; i < gpdf_dictionary_count(roles); i++) {
+    each(context, gpdf_dictionary_key(roles, i), at);
+    each(context, gpdf_ua_resolve(&ua, gpdf_dictionary_value(roles, i)), at);
+  }
+  Names n = {each, context};
+  gpdf_ua_each_element(&ua, element_type, &n);
+  return ua.result;
+}

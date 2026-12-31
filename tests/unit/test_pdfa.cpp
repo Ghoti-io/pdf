@@ -67,6 +67,24 @@ string page_of(const string & content, const string & resources,
   return file(objects, " /ID [<01> <02>]");
 }
 
+/** The same file with that comment after its header, its offsets still true. */
+string with_binary(string bytes) {
+  bytes.insert(9, BINARY);
+  for (size_t at = bytes.find(" 00000 n "); at != string::npos;
+      at = bytes.find(" 00000 n ", at + 1)) {
+    char moved[16];
+    snprintf(moved, sizeof moved, "%010zu",
+        std::stoul(bytes.substr(at - 10, 10)) + BINARY.size());
+    bytes.replace(at - 10, 10, moved);
+  }
+  const size_t start = bytes.rfind("startxref\n") + 10;
+  const size_t end = bytes.find('\n', start);
+  bytes.replace(start, end - start,
+      std::to_string(
+          std::stoul(bytes.substr(start, end - start)) + BINARY.size()));
+  return bytes;
+}
+
 bool has(const std::set<string> & rules, const string & rule) {
   return rules.count(rule) != 0;
 }
@@ -392,6 +410,11 @@ TEST(Pdfa, Fonts) {
       "6.2.11.3.3-2");
   BREAKS(with(composite + "6 0 R", {stream("/UseCMap /Other", "")}),
       "6.2.11.3.3-3");
+  /* A CMap used by a name not predefined is not embedded either. */
+  BREAKS(with(composite + "6 0 R", {stream("/UseCMap /Other", "")}),
+      "6.2.11.3.3-1");
+  KEEPS(with(composite + "6 0 R", {stream("/UseCMap /90ms-RKSJ-H", "")}),
+      "6.2.11.3.3-1");
   BREAKS(with(composite + "6 0 R",
              {stream("", "1 begincidrange <0000> <00ff> 65300 endcidrange")}),
       "6.1.13-10");
@@ -926,10 +949,28 @@ TEST(Pdfa, EmbeddedFiles) {
         "", "/Metadata 5 0 R");
   };
   const string both = "/F (a) /UF (a)";
+  /* A document of part 1 that meets its claim, checked like any other. */
+  const string part_1 = with_binary(page_of("", "",
+      {stream("/Type /Metadata /Subtype /XML",
+          "<?xpacket begin=\"\xEF\xBB\xBF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>"
+          "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf="
+          "\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+          "<rdf:Description rdf:about=\"\" xmlns:pdfaid="
+          "\"http://www.aiim.org/pdfa/ns/id/\" pdfaid:part=\"1\" "
+          "pdfaid:conformance=\"B\"/></rdf:RDF></x:xmpmeta>"
+          "<?xpacket end=\"w\"?>")},
+      "", "/Metadata 5 0 R"));
+  EXPECT_EQ(broken(part_1, GPDF_CHECK_PDFA_1B), std::set<string>());
+  KEEPS(with(both, part_1), "6.8-5");
+  BREAKS(with(both, claiming("1")), "6.8-5");
+  EXPECT_FALSE(has(broken(with(both, claiming("1")), GPDF_CHECK_PDFA_3B),
+      "6.8-5"));
+  EXPECT_TRUE(has(broken(with(both, claiming("1")), GPDF_CHECK_PDFA_4),
+      "6.9-3"));
+  EXPECT_FALSE(has(broken(with(both, part_1), GPDF_CHECK_PDFA_4), "6.9-3"));
   BREAKS(with("/F (a)", claiming("1")), "6.8-2");
   BREAKS(with("/UF (a)", claiming("1")), "6.8-2");
   KEEPS(with(both, claiming("1")), "6.8-2");
-  KEEPS(with(both, claiming("1")), "6.8-5");
   BREAKS(with(both, claiming("3")), "6.8-5");
   BREAKS(with(both, "not a document"), "6.8-5");
   /* A claim of part 2 is checked, and this one is not met. */
@@ -1104,6 +1145,41 @@ string tagged(const string & type, const string & role_map,
       "", "/MarkInfo <</Marked true>> /StructTreeRoot 5 0 R " + catalog);
 }
 
+TEST(Pdfa, NamesAreUtf8) {
+  const string tint = "<</FunctionType 2 /Domain [0 1] /N 1>>";
+  const string bad = "<</Type /Font /Subtype /Type1 /BaseFont /#ff>>";
+  const auto held = [](const string & resources) {
+    return page_of("", resources);
+  };
+  const string rule = "6.1.8-1";
+  /* What the resources hold answers, painted with or not. */
+  BREAKS(held("/Font <</F " + bad + ">>"), rule);
+  BREAKS(held("/ColorSpace <</C [/Separation /#ff /DeviceGray " + tint +
+             "]>>"),
+      rule);
+  BREAKS(held("/ColorSpace <</C [/DeviceN [/#ff] /DeviceGray " + tint +
+             "]>>"),
+      rule);
+  /* A composite font answers by its descendant's name and not its own. */
+  const auto composite = [&](const string & outer, const string & inner) {
+    return held("/Font <</F <</Type /Font /Subtype /Type0 /BaseFont /" +
+        outer +
+        " /Encoding /Identity-H /DescendantFonts [<</Type /Font /Subtype "
+        "/CIDFontType2 /BaseFont /" +
+        inner + ">>]>>>>");
+  };
+  BREAKS(composite("A", "#ff"), rule);
+  KEEPS(composite("#ff", "A"), rule);
+  /* The keys of the resource dictionaries are not read as text. */
+  KEEPS(held("/ExtGState <</#ff <</LW 1>>>>"), rule);
+  /* The structure tree answers at every level. */
+  KEEPS(tagged("P", ""), rule);
+  BREAKS(tagged("#ff", ""), rule);
+  BREAKS(tagged("P", "/#ff /P"), rule);
+  BREAKS(tagged("P", "/Y /#ff"), rule);
+  EXPECT_FALSE(has(broken(tagged("#ff", ""), GPDF_CHECK_PDFA_1B), rule));
+}
+
 TEST(Pdfa, LevelAWantsATaggedDocument) {
   const auto of = [](const string & document) {
     return broken(document, GPDF_CHECK_PDFA_3A);
@@ -1250,6 +1326,18 @@ TEST(Pdfa4, NamesAreDefinedByTheStreamsOwnResources) {
           "/F1 Do")});
   EXPECT_TRUE(has(around, "6.2.2-2"));
   EXPECT_FALSE(has(around, "6.2.2-3"));
+}
+
+TEST(Pdfa4, APropertyListNamedIsDefined) {
+  const string rule = "6.2.2-3";
+  const auto of = [](const string & content, const string & resources) {
+    return broken(page_of(content, resources), GPDF_CHECK_PDFA_4);
+  };
+  const string listed = "/Properties <</P <</MCID 0>>>>";
+  EXPECT_TRUE(has(of("/Span /Nope BDC EMC", ""), rule));
+  EXPECT_TRUE(has(of("/Span /Nope DP", listed), rule));
+  EXPECT_FALSE(has(of("/Span /P BDC EMC", listed), rule));
+  EXPECT_FALSE(has(of("/Span <</MCID 0>> BDC EMC", ""), rule));
 }
 
 TEST(Pdfa4, TheGraphicsState) {

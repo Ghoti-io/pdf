@@ -926,19 +926,6 @@ static const struct {
     {"6.2.11.6", 3, {"7.21.6", "8.4.5.7"}, {3, 3}},
 };
 
-/* A CMap used by another and only named is not embedded either: the second
- * thing to say of it. */
-static void named_cmap(gpdf_Ua * ua, GPDF_Ref at, size_t page) {
-  const GPDF_Object * font = NULL;
-  if (at.number &&
-      !gpdf_ua_failed(ua, gpdf_doc_resolve(ua->doc, at, &font)) &&
-      gpdf_object_type(gpdf_ua_get(
-          ua, gpdf_ua_get(ua, font, "Encoding"), "UseCMap")) ==
-          GPDF_OBJECT_NAME) {
-    gpdf_ua_found(ua, ua->two ? "8.4.5.4" : "7.21.3.3", 1, at, page);
-  }
-}
-
 static void shared_rules(gpdf_Ua * ua) {
   GPDF_CheckReport * report = NULL;
   /* Nested as deep as can be, so embedded documents are not read again. */
@@ -957,9 +944,6 @@ static void shared_rules(gpdf_Ua * ua) {
           !strcmp(f.rule->clause, SHARED[k].from)) {
         gpdf_ua_found(ua, SHARED[k].to[which], SHARED[k].to_test[which],
             f.object, f.page);
-        if (!strcmp(f.rule->clause, "6.2.11.3.3") && f.rule->test == 3) {
-          named_cmap(ua, f.object, f.page);
-        }
       }
     }
   }

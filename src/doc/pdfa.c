@@ -200,6 +200,34 @@ static void check_utf8_name(Check * c, const GPDF_Object * name) {
   }
 }
 
+/* The names of fonts and colorants a resource dictionary holds answer whether
+ * or not they are painted with.  A composite font answers by its descendant's
+ * name. */
+static void resource_names(Check * c, const GPDF_Object * resources) {
+  const GPDF_Object * fonts = get(c, resources, "Font");
+  for (size_t i = 0; i < gpdf_dictionary_count(fonts); i++) {
+    const GPDF_Object * font = resolve(c, gpdf_dictionary_value(fonts, i));
+    if (is_name(get(c, font, "Subtype"), "Type0")) {
+      font = resolve(c, gpdf_array_get(get(c, font, "DescendantFonts"), 0));
+    }
+    check_utf8_name(c, get(c, font, "BaseFont"));
+  }
+  const GPDF_Object * spaces = get(c, resources, "ColorSpace");
+  for (size_t i = 0; i < gpdf_dictionary_count(spaces); i++) {
+    const GPDF_Object * space = resolve(c, gpdf_dictionary_value(spaces, i));
+    const GPDF_Object * family = resolve(c, gpdf_array_get(space, 0));
+    const GPDF_Object * names = resolve(c, gpdf_array_get(space, 1));
+    if (is_name(family, "Separation")) {
+      check_utf8_name(c, names);
+    }
+    else if (is_name(family, "DeviceN")) {
+      for (size_t n = 0; n < gpdf_array_count(names); n++) {
+        check_utf8_name(c, resolve(c, gpdf_array_get(names, n)));
+      }
+    }
+  }
+}
+
 /* ---- Associated files --------------------------------------------------- */
 
 static void associate(Check * c, const GPDF_Object * object) {
@@ -216,16 +244,15 @@ static void associate_resources(Check * c, const GPDF_Object * resources) {
 
 /* What the property list of a marked-content sequence says: the files of an
  * `/AF` one, and a language to be a tag. */
+static const GPDF_Object * resource(Check * c, const GPDF_Object * resources,
+    const char * category, const GPDF_Object * name);
+
 static void property_list(Check * c, const GPDF_Operation * op,
     const GPDF_Object * resources) {
   const GPDF_Object * properties = op->operands[op->count - 1];
   if (gpdf_object_type(properties) == GPDF_OBJECT_NAME) {
-    const uint8_t * bytes = NULL;
-    size_t length = 0;
-    (void)gpdf_object_name(properties, &bytes, &length);
-    properties = resolve(c,
-        gpdf_dictionary_find_bytes(
-            get(c, resources, "Properties"), bytes, length));
+    properties =
+        resolve(c, resource(c, resources, "Properties", properties));
   }
   if (c->part == 4 &&
       gpdf_pdfa_private_use(get(c, properties, "ActualText"))) {
@@ -984,6 +1011,10 @@ static void walk_cmap(Check * c, const GPDF_Object * font) {
               : !one_of(use, predefined))) {
     /* Part 1 has one rule for a CMap not embedded, used or using. */
     found(c, "6.2.11.3.3", c->part == 1 ? 1 : 3);
+    /* Named and not carried, it is not embedded either. */
+    if (c->part != 1 && !carried) {
+      found(c, "6.2.11.3.3", 1);
+    }
   }
   int64_t mode = 0;
   (void)gpdf_object_integer(get(c, encoding, "WMode"), &mode);
@@ -1157,7 +1188,6 @@ static void walk_font(
   }
   const GPDF_Object * font = resolve(c, object);
   const GPDF_Object * subtype = get(c, font, "Subtype");
-  check_utf8_name(c, get(c, font, "BaseFont"));
   font_dictionary(c, font, subtype);
   if (is_name(subtype, "Type0")) {
     walk_cmap(c, font);
@@ -1289,6 +1319,7 @@ typedef struct {
 static void walk_content(Check * c, const void * data, size_t length,
     const GPDF_Object * resources, bool own, bool initial) {
   GPDF_Content * content = NULL;
+  resource_names(c, resources);
   if (c->result != GPDF_OK ||
       failed(c, gpdf_content_create(gpdf_doc_allocator(c->doc), NULL, NULL,
                     data, length, &content))) {
@@ -2077,6 +2108,14 @@ static void first_document(Check * c, const GPDF_Object * catalog) {
   }
 }
 
+static void tree_name(void * context, const GPDF_Object * name, GPDF_Ref at) {
+  Check * c = context;
+  const GPDF_Ref before = c->at;
+  c->at = at;
+  check_utf8_name(c, name);
+  c->at = before;
+}
+
 static void walk_document(Check * c, GPDF_CheckLevel level) {
   const GPDF_Object * trailer = gpdf_doc_trailer(c->doc);
   const GPDF_Object * root = gpdf_dictionary_find(trailer, "Root");
@@ -2089,6 +2128,9 @@ static void walk_document(Check * c, GPDF_CheckLevel level) {
   if (c->flavor == 'A' || c->part >= 3) {
     (void)failed(c,
         gpdf_pdfa_check_tree(c->doc, c->report, c->associated, c->limit));
+  }
+  if (c->part != 1) {
+    (void)failed(c, gpdf_pdfa_tree_names(c->doc, tree_name, c));
   }
   output_intents(c, catalog);
   if (c->part == 1) {

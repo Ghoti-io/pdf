@@ -3098,7 +3098,6 @@
   {"id": "ua-own-lang", "file": "doc/check_ua.c", "find": "element.own_lang) {\n    return;", "replace": "element.lang) {\n    return;", "tests": ["testPdfua"]},
   {"id": "ua-field-name", "file": "doc/check_ua.c", "find": "if (!depth || gpdf_ua_entry(field, \"T\")) {", "replace": "if (1) {", "tests": ["testPdfua"]},
   {"id": "ua-header-line", "file": "doc/check_ua.c", "find": "good = (!i || p[i - 1] == '\\n' || p[i - 1] == '\\r') &&", "replace": "good = !i &&", "tests": ["testPdfua"]},
-  {"id": "ua-named-cmap", "file": "doc/check_ua.c", "find": "named_cmap(ua, f.object, f.page);", "replace": "(void)named_cmap;", "tests": ["testPdfua"]},
   {"id": "ua-remap-chain", "file": "doc/check_ua.c", "find": "role.remapped = true;", "replace": "role.remapped = !i;", "tests": ["testPdfua"]},
   {"id": "ua-hidden", "file": "doc/check_ua.c", "find": "const bool seen = !(flags & 2) &&", "replace": "const bool seen =", "tests": ["testPdfua"]},
   {"id": "ua-outside", "file": "doc/check_ua.c", "find": "return right <= crop.left ||", "replace": "return right < crop.left ||", "tests": ["testPdfua"]},
@@ -3199,5 +3198,12 @@
  {"id": "ua2-row-group", "file": "doc/check_ua_tree.c", "find": "c->row + c->rows > table->groups[group].end)) {", "replace": "false)) {", "tests": ["testPdfua"]},
  {"id": "ua-row-longer", "file": "doc/check_ua_tree.c", "find": "if (c->column + c->columns > width) {", "replace": "if (false) {", "tests": ["testPdfua"]},
  {"id": "ua-empty-row", "file": "doc/check_ua_tree.c", "find": "if (!table->filled[passed]) {", "replace": "if (false) {", "tests": ["testPdfua"]},
- {"id": "ua2-claim-rev", "file": "doc/metadata.c", "find": "part == 2 ? \"2024\" : NULL};", "replace": "NULL};", "tests": ["testMetadata"]}
+ {"id": "ua2-claim-rev", "file": "doc/metadata.c", "find": "part == 2 ? \"2024\" : NULL};", "replace": "NULL};", "tests": ["testMetadata"]},
+ {"id": "pdfa-utf8-resources", "file": "doc/pdfa.c", "find": "  resource_names(c, resources);\n", "replace": "  (void)resource_names;\n", "tests": ["testPdfa"]},
+ {"id": "pdfa-utf8-composite", "file": "doc/pdfa.c", "find": "font = resolve(c, gpdf_array_get(get(c, font, \"DescendantFonts\"), 0));\n    }\n    check_utf8_name", "replace": "font = font;\n    }\n    check_utf8_name", "tests": ["testPdfa"]},
+ {"id": "pdfa-utf8-roles", "file": "doc/pdfa_tree.c", "find": "each(context, gpdf_dictionary_key(roles, i), at);", "replace": "(void)i;", "tests": ["testPdfa"]},
+ {"id": "pdfa-utf8-types", "file": "doc/pdfa_tree.c", "find": "n->each(n->context, gpdf_ua_get(ua, dictionary, \"S\"), at);", "replace": "(void)n;\n  (void)at;", "tests": ["testPdfa"]},
+ {"id": "pdfa-embedded-first", "file": "doc/pdfa_objects.c", "find": "if (claimed && !strcmp(claimed, \"1\")) {", "replace": "if (claimed && !strcmp(claimed, \"0\")) {", "tests": ["testPdfa"]},
+ {"id": "pdfa-used-cmap", "file": "doc/pdfa.c", "find": "if (c->part != 1 && !carried) {", "replace": "if (false) {", "tests": ["testPdfa"]},
+ {"id": "pdfa-named-properties", "file": "doc/pdfa.c", "find": "resolve(c, resource(c, resources, \"Properties\", properties));", "replace": "resolve(c, gpdf_dictionary_find(get(c, resources, \"Properties\"), \"\"));\n    (void)resource;", "tests": ["testPdfa"]}
 ]

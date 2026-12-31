@@ -160,6 +160,11 @@ static const char * identified(GPDF_Doc * doc, const char * name) {
 static bool claimed_level(GPDF_Doc * doc, int part, GPDF_CheckLevel * level) {
   const char * claimed = identified(doc, "part");
   const char * conformance = identified(doc, "conformance");
+  if (claimed && !strcmp(claimed, "1")) {
+    *level = conformance && !strcmp(conformance, "A") ? GPDF_CHECK_PDFA_1A
+                                                      : GPDF_CHECK_PDFA_1B;
+    return true;
+  }
   if (claimed && !strcmp(claimed, "2")) {
     *level = conformance && !strcmp(conformance, "A") ? GPDF_CHECK_PDFA_2A
         : conformance && !strcmp(conformance, "U") ? GPDF_CHECK_PDFA_2U
@@ -173,8 +178,8 @@ static bool claimed_level(GPDF_Doc * doc, int part, GPDF_CheckLevel * level) {
   return false;
 }
 
-/* 6.8 of part 2 and 6.9 of part 4: an embedded file is PDF/A-1, taken at its
- * word, or of a later part allowed there, which is checked. */
+/* 6.8 of part 2 and 6.9 of part 4: an embedded file claims a part allowed
+ * there and is checked at it. */
 static bool conforming(Walk * w, const void * data, size_t length) {
   const GPDF_Allocator * a = gpdf_doc_allocator(w->doc);
   GPDF_Source * source = NULL;
@@ -186,12 +191,8 @@ static bool conforming(Walk * w, const void * data, size_t length) {
     result = gpdf_doc_load(a, source, NULL, &inner);
   }
   if (result == GPDF_OK) {
-    const char * part = identified(inner, "part");
     GPDF_CheckLevel level;
-    if (part && !strcmp(part, "1")) {
-      good = true;
-    }
-    else if (claimed_level(inner, w->part, &level)) {
+    if (claimed_level(inner, w->part, &level)) {
       /* Past the depth looked into, the claim is taken. */
       good = true;
       if (w->nesting < GPDF_PDFA_MOST_NESTING) {

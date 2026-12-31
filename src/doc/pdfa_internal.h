@@ -80,6 +80,12 @@ GPDF_Result gpdf_pdfa_check_tree(GPDF_Doc * doc, GPDF_CheckReport * report,
     uint8_t * associated, uint32_t limit);
 
 /* The rules about how the file is written (6.1). */
+/* Every name part 2 and later read as text in the structure tree: the role
+ * map's and the types of the elements. */
+GPDF_Result gpdf_pdfa_tree_names(GPDF_Doc * doc,
+    void (*each)(void * context, const GPDF_Object * name, GPDF_Ref at),
+    void * context);
+
 GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report);
 
 /* The limits on the tokens of a content stream. */
