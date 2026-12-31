@@ -774,10 +774,10 @@ recipients of one set of permissions. CMS itself is `certificate`'s
 
 Checked both ways against pyHanko 0.38 and PDFBox 3.0 (`make pubsec-peers`,
 `make pubsec`, `make pubsec-check`). Each reads every RSA file written here,
-OAEP ones included. Neither opens the elliptic-curve one: PDFBox does RSA key
-transport only, and pyHanko needs the ephemeral key's curve stated, which RFC
-5753 lets a sender leave out and `certificate` does. OpenSSL opens that
-message, and files pyHanko writes with key agreement open here.
+OAEP ones included, and pyHanko reads the elliptic-curve one, which needs
+`certificate` to name the ephemeral key's curve (RFC 5753 lets a sender leave
+it out). PDFBox does RSA key transport only. Files pyHanko writes with key
+agreement open here.
 
 ## Filters
 
