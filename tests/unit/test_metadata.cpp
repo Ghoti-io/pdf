@@ -307,6 +307,28 @@ TEST(Metadata, ThePdfuaClaimIsStated) {
   EXPECT_TRUE(holds(out, "mine"));
 }
 
+TEST(Metadata, APdfuaClaimBesidePdfaIsDescribed) {
+  const string named = "http://www.aiim.org/pdfua/ns/id/</pdfaSchema:";
+  /* In either order, once, and not beside part 4, which asks none. */
+  for (int part = 1; part <= 4; part++) {
+    for (bool first : {false, true}) {
+      Loaded l(document("/Title (Kept)", packet("", "")));
+      if (first) {
+        ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 1), GPDF_OK);
+      }
+      ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, part, part < 4 ? 'B' : 0), GPDF_OK);
+      if (!first) {
+        ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 1), GPDF_OK);
+      }
+      ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 1), GPDF_OK);
+      const string out = saved(l);
+      EXPECT_EQ(holds(out, named), part < 4) << part;
+      EXPECT_EQ(out.find(named), out.rfind(named));
+      EXPECT_EQ(holds(out, ">Integer</pdfaProperty:valueType>"), part < 4);
+    }
+  }
+}
+
 TEST(Metadata, WhatIsNotSetStays) {
   Loaded l(document("/Custom (kept) /Title (Old) /Author (Stays)",
       packet("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Old</rdf:li>"

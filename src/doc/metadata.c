@@ -931,6 +931,9 @@ GPDF_Result gpdf_doc_set_metadata(
 
 #define PDFAID "http://www.aiim.org/pdfa/ns/id/"
 #define PDFUAID "http://www.aiim.org/pdfua/ns/id/"
+#define PDFAEXTENSION "http://www.aiim.org/pdfa/ns/extension/"
+#define PDFASCHEMA "http://www.aiim.org/pdfa/ns/schema#"
+#define PDFAPROPERTY "http://www.aiim.org/pdfa/ns/property#"
 
 /* State one plain property of the identification, in place of any. */
 static GPDF_Result identify(GMARK_Tree_Document * xml, GMARK_Tree_Node * root,
@@ -967,6 +970,157 @@ static GPDF_Result identify(GMARK_Tree_Document * xml, GMARK_Tree_Node * root,
       : result;
 }
 
+/* The start of an element's text, at most `size - 1` bytes of it. */
+static GPDF_Result says(const GPDF_Allocator * allocator,
+    const GMARK_Tree_Node * node, char * out, size_t size) {
+  char * text = NULL;
+  size_t length = 0;
+  const GPDF_Result result = from_tree(
+      gmark_tree_node_text_content(node, allocator, &text, &length));
+  out[0] = 0;
+  if (result == GPDF_OK) {
+    snprintf(out, size, "%s", text);
+    gmark_tree_string_free(allocator, text);
+  }
+  return result;
+}
+
+/* What a plain property says, as an element or an attribute; "" if none. */
+static GPDF_Result plain(const GPDF_Allocator * allocator,
+    const GMARK_Tree_Node * root, const char * ns, const char * local,
+    char * out, size_t size) {
+  GMARK_Tree_Node * at = NULL;
+  out[0] = 0;
+  while ((at = description(root, at)) != NULL) {
+    GMARK_Tree_Attribute attribute;
+    if (gmark_tree_element_get_attribute(at, ns, local, &attribute)) {
+      snprintf(out, size, "%s", attribute.value);
+      return GPDF_OK;
+    }
+    for (GMARK_Tree_Node * child = element_after(at, NULL); child;
+        child = element_after(at, child)) {
+      if (!is_element(child, ns, local)) {
+        continue;
+      }
+      return says(allocator, child, out, size);
+    }
+  }
+  return GPDF_OK;
+}
+
+/* A field of a structure, in text. */
+static GPDF_Result field_of(GMARK_Tree_Document * xml, GMARK_Tree_Node * in,
+    const char * ns, const char * prefix, const char * local,
+    const char * value) {
+  GMARK_Tree_Node * holder = NULL;
+  GMARK_Tree_Node * text = NULL;
+  GPDF_Result result = append(xml, in, ns, prefix, local, &holder);
+  if (result == GPDF_OK) {
+    result = from_tree(
+        gmark_tree_create_text(xml, value, strlen(value), &text));
+  }
+  return result == GPDF_OK
+      ? from_tree(gmark_tree_append_child(holder, text))
+      : result;
+}
+
+/* A structure as an item of a list. */
+static GPDF_Result item_of(GMARK_Tree_Document * xml, GMARK_Tree_Node * list,
+    GMARK_Tree_Node ** out) {
+  GPDF_Result result = append(xml, list, RDF, "rdf", "li", out);
+  return result == GPDF_OK
+      ? from_tree(gmark_tree_element_set_attribute(
+            *out, RDF, "rdf", "parseType", "Resource", 8))
+      : result;
+}
+
+/* PDF/A-1 to -3 take a property of a schema they do not know only if the
+ * metadata describes it, and they do not know PDF/UA's: describe it where the
+ * packet claims both. */
+static GPDF_Result describe_pdfua(const GPDF_Allocator * allocator,
+    GMARK_Tree_Document * xml, GMARK_Tree_Node * root) {
+  char archive[4];
+  char universal[4];
+  GPDF_Result result =
+      plain(allocator, root, PDFAID, "part", archive, sizeof archive);
+  if (result == GPDF_OK) {
+    result =
+        plain(allocator, root, PDFUAID, "part", universal, sizeof universal);
+  }
+  if (result != GPDF_OK || !universal[0] ||
+      (strcmp(archive, "1") && strcmp(archive, "2") &&
+          strcmp(archive, "3"))) {
+    return result;
+  }
+  GMARK_Tree_Node * bag = NULL;
+  GMARK_Tree_Node * at = NULL;
+  while (!bag && (at = description(root, at)) != NULL) {
+    for (GMARK_Tree_Node * child = element_after(at, NULL); !bag && child;
+        child = element_after(at, child)) {
+      if (is_element(child, PDFAEXTENSION, "schemas")) {
+        bag = element_after(child, NULL);
+      }
+    }
+  }
+  for (GMARK_Tree_Node * li = bag ? element_after(bag, NULL) : NULL; li;
+      li = element_after(bag, li)) {
+    for (GMARK_Tree_Node * f = element_after(li, NULL); f;
+        f = element_after(li, f)) {
+      if (is_element(f, PDFASCHEMA, "namespaceURI")) {
+        char space[sizeof PDFUAID + 1];
+        result = says(allocator, f, space, sizeof space);
+        if (result != GPDF_OK || !strcmp(space, PDFUAID)) {
+          return result;
+        }
+      }
+    }
+  }
+  if (!bag) {
+    GMARK_Tree_Node * holder = NULL;
+    result = append(xml, description(root, NULL), PDFAEXTENSION,
+        "pdfaExtension", "schemas", &holder);
+    if (result == GPDF_OK) {
+      result = append(xml, holder, RDF, "rdf", "Bag", &bag);
+    }
+  }
+  GMARK_Tree_Node * schema = NULL;
+  GMARK_Tree_Node * properties = NULL;
+  GMARK_Tree_Node * property = NULL;
+  if (result == GPDF_OK) {
+    result = item_of(xml, bag, &schema);
+  }
+  if (result == GPDF_OK) {
+    result = field_of(xml, schema, PDFASCHEMA, "pdfaSchema", "schema",
+        "PDF/UA identification schema");
+  }
+  if (result == GPDF_OK) {
+    result = field_of(
+        xml, schema, PDFASCHEMA, "pdfaSchema", "namespaceURI", PDFUAID);
+  }
+  if (result == GPDF_OK) {
+    result = field_of(
+        xml, schema, PDFASCHEMA, "pdfaSchema", "prefix", "pdfuaid");
+  }
+  if (result == GPDF_OK) {
+    result = append(
+        xml, schema, PDFASCHEMA, "pdfaSchema", "property", &properties);
+  }
+  if (result == GPDF_OK) {
+    result = append(xml, properties, RDF, "rdf", "Seq", &properties);
+  }
+  if (result == GPDF_OK) {
+    result = item_of(xml, properties, &property);
+  }
+  static const char * const fields[4][2] = {{"name", "part"},
+      {"valueType", "Integer"}, {"category", "internal"},
+      {"description", "The part of ISO 14289 the document follows"}};
+  for (int i = 0; result == GPDF_OK && i < 4; i++) {
+    result = field_of(xml, property, PDFAPROPERTY, "pdfaProperty",
+        fields[i][0], fields[i][1]);
+  }
+  return result;
+}
+
 /* Put each of `count` properties of one schema into the metadata. */
 static GPDF_Result claim(GPDF_Doc * doc, const char * ns, const char * prefix,
     const char * const * locals, const char * const * values, size_t count) {
@@ -993,6 +1147,9 @@ static GPDF_Result claim(GPDF_Doc * doc, const char * ns, const char * prefix,
     GMARK_Tree_Node * root = gmark_tree_document_root(xml);
     for (size_t i = 0; result == GPDF_OK && i < count; i++) {
       result = identify(xml, root, ns, prefix, locals[i], values[i]);
+    }
+    if (result == GPDF_OK) {
+      result = describe_pdfua(doc->allocator, xml, root);
     }
   }
   GMARK_XML_Write_Options options = gmark_xml_write_options_default();

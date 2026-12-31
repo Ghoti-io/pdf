@@ -3317,5 +3317,7 @@
      "testPubsec"
    ]
  },
-  {"id": "header-version-not-set", "file": "doc/edit.c", "find": "  doc->minor = minor;\n", "replace": "", "tests": ["testAssemble"]}
+  {"id": "header-version-not-set", "file": "doc/edit.c", "find": "  doc->minor = minor;\n", "replace": "", "tests": ["testAssemble"]},
+  {"id": "metadata-pdfua-not-described", "file": "doc/metadata.c", "find": "      result = describe_pdfua(doc->allocator, xml, root);\n", "replace": "", "tests": ["testMetadata"]},
+  {"id": "metadata-pdfua-described-twice", "file": "doc/metadata.c", "find": "!strcmp(space, PDFUAID)) {", "replace": "!strcmp(space, PDFAID)) {", "tests": ["testMetadata"]}
 ]
