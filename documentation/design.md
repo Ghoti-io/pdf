@@ -877,6 +877,19 @@ text's. Part 1 asks the CIDToGIDMap rule only of text that is rendered.
 
 Each of these was settled on generated files that vary one thing.
 
+A file specification with an embedded file is a dictionary with `EF` whose
+`Type` says so, or whose `EF` holds a stream under `F` or `UF`. veraPDF instead
+takes those of type `Filespec` and those the name tree of embedded files lists:
+it passes an attachment that an annotation or an `AF` entry names and that
+states no `Type`, which is reported here.
+
+A 3D annotation's stream, given directly or by a 3D reference dictionary, has
+its `ColorSpace` held to the output intent. Part 1 asks a linearized file, one
+whose `/L` is still its length, for the same `ID` in the first page's trailer
+as in the main one, where the main one has it. Its XMP value types are those of
+2004: `Font`, `Colorant`, `Marker`, `Media`, `ProjectLink`, `Time`, `Timecode`
+and the three stretch parameters came later.
+
 ### Levels and parts
 
 Each level has its own list of rules: level B's is without what U and A ask,
@@ -999,6 +1012,10 @@ annotation's element is.
 
 Where this reads a file differently from veraPDF, or looks at less:
 
+- A `RowSpan` or `ColSpan` of 0 or less covers no place, so such a table is
+  found irregular where that leaves a gap. veraPDF stops with an internal error
+  on many such tables, giving no report at all, and passes some that are left
+  with a gap, such as a column whose first cell spans no row.
 - A table whose cells do not make a rectangle gets one finding, that of the
   first cell or row found wrong, taken in the order written; which it is was
   settled on 3,000 generated tables, two of which veraPDF judges otherwise. A

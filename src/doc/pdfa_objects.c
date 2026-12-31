@@ -258,13 +258,31 @@ static void specified(Walk * w, const GPDF_Object * specification,
 }
 
 /* A dictionary that says it is a file specification. */
+static bool is_specification(Walk * w, const GPDF_Object * object) {
+  return gpdf_object_type(object) == GPDF_OBJECT_DICTIONARY &&
+      is_name(get(w, object, "Type"), "Filespec");
+}
+
+/* A dictionary that embeds a file: one that says it is a file specification,
+ * or whose EF holds a stream.  A name `EF` alone is not enough, as a resource
+ * may be called that. */
+static bool embeds(Walk * w, const GPDF_Object * object) {
+  if (!entry(object, "EF")) {
+    return false;
+  }
+  const GPDF_Object * files = get(w, object, "EF");
+  return is_specification(w, object) ||
+      gpdf_object_type(get(w, files, "F")) == GPDF_OBJECT_STREAM ||
+      gpdf_object_type(get(w, files, "UF")) == GPDF_OBJECT_STREAM;
+}
+
 /* 6.8: a file specification with an embedded file. */
 static void embedded(Walk * w, const GPDF_Object * specification,
     GPDF_Ref at) {
-  const GPDF_Object * files = get(w, specification, "EF");
-  if (!files) {
+  if (!embeds(w, specification)) {
     return;
   }
+  const GPDF_Object * files = get(w, specification, "EF");
   if (!entry(specification, "F") || !entry(specification, "UF")) {
     found(w, "6.8", 2, at);
   }
@@ -296,11 +314,6 @@ static void embedded(Walk * w, const GPDF_Object * specification,
   gpdf_decoded_clear(&data, gpdf_doc_allocator(w->doc));
 }
 
-static bool is_specification(Walk * w, const GPDF_Object * object) {
-  return gpdf_object_type(object) == GPDF_OBJECT_DICTIONARY &&
-      is_name(get(w, object, "Type"), "Filespec");
-}
-
 /* Part 1's limits on arrays and dictionaries, and its ban on embedding. */
 static void first_part(Walk * w, const GPDF_Object * object, GPDF_Ref at) {
   bool fine = true;
@@ -318,7 +331,7 @@ static void first_part(Walk * w, const GPDF_Object * object, GPDF_Ref at) {
     if (entries > 4095) {
       fine = gpdf_pdfa_own(w->report, "6.1.12", 6, at, GPDF_NO_PAGE);
     }
-    if (entry(object, "EF") && is_specification(w, object)) {
+    if (embeds(w, object)) {
       fine = gpdf_pdfa_own(w->report, "6.1.11", 1, at, GPDF_NO_PAGE) && fine;
     }
   }

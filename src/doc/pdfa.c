@@ -560,7 +560,10 @@ static void walk_space(Check * c, const GPDF_Object * object,
     return;
   }
   const GPDF_Object * family = resolve(c, gpdf_array_get(space, 0));
-  if (is_name(family, "Indexed") || is_name(family, "I")) {
+  if (device_of(family)) {
+    use_device(c, device_of(family), resources);
+  }
+  else if (is_name(family, "Indexed") || is_name(family, "I")) {
     walk_space(c, gpdf_array_get(space, 1), resources, depth + 1);
   }
   else if (is_name(family, "Pattern")) {
@@ -1750,9 +1753,13 @@ static void restricted_actions(Check * c, const GPDF_Object * object) {
   }
 }
 
-/* Part 4: the stream of a 3D annotation. */
+/* The stream of a 3D annotation, given as it is or by a reference dictionary:
+ * its color space, and level e's rule about its format. */
 static void artwork(Check * c, const GPDF_Object * stream,
     const GPDF_Object * resources) {
+  if (gpdf_object_type(stream) == GPDF_OBJECT_DICTIONARY) {
+    stream = get(c, stream, "3DD");
+  }
   if (gpdf_object_type(stream) != GPDF_OBJECT_STREAM) {
     return;
   }
@@ -1896,9 +1903,9 @@ static void walk_annotation(
         c->transparent = true;
       }
     }
-    if (is_name(subtype, "3D")) {
-      artwork(c, get(c, a, "3DD"), resources);
-    }
+  }
+  if (is_name(subtype, "3D")) {
+    artwork(c, get(c, a, "3DD"), resources);
   }
   walk_action(c, entry(a, "A"), 0);
   const GPDF_Object * additional = get(c, a, "AA");

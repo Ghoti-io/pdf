@@ -410,12 +410,16 @@ static void object(File * f, const gpdf_Slot * slot, uint64_t offset,
   const uint8_t * p = view.data;
   const size_t n = view.length;
   size_t at = (size_t)(offset - from);
+  /* An entry may point at the space before its object. */
+  while (at < n && is_space(p[at])) {
+    at++;
+  }
   const size_t first = digits(p, n, at);
   if (!first) {
     gpdf_view_release(&view, a);
     return;
   }
-  bool spaced = !offset || is_eol(p[0]);
+  bool spaced = !at || is_eol(p[at - 1]);
   at += first;
   spaced = spaced && at < n && is_space(p[at]) && digits(p, n, at + 1);
   while (at < n && is_space(p[at])) {
@@ -502,6 +506,43 @@ static int by_offset(const void * a, const void * b) {
   return (x > y) - (x < y);
 }
 
+/* Part 1: a linearized file whose main trailer has an ID gives the same one
+ * in the first page's trailer. */
+static void linearized_id(File * f, const gpdf_Slot * first) {
+  const GPDF_Object * object = NULL;
+  const GPDF_Ref ref = {first->number, first->generation};
+  int64_t length = 0;
+  /* One appended to since is no longer linearized: /L says so. */
+  if (gpdf_doc_resolve(f->doc, ref, &object) != GPDF_OK ||
+      !gpdf_dictionary_find(object, "Linearized") ||
+      gpdf_object_integer(gpdf_dictionary_find(object, "L"), &length) !=
+          GPDF_OK ||
+      (uint64_t)length != f->doc->source->size) {
+    return;
+  }
+  const GPDF_Object * main_id =
+      gpdf_dictionary_find(f->doc->oldest_trailer, "ID");
+  const GPDF_Object * id =
+      gpdf_dictionary_find(gpdf_doc_trailer(f->doc), "ID");
+  if (!main_id) {
+    return;
+  }
+  bool same = gpdf_array_count(id) == gpdf_array_count(main_id);
+  for (size_t i = 0; same && i < gpdf_array_count(main_id); i++) {
+    const uint8_t * a = NULL;
+    const uint8_t * b = NULL;
+    size_t one = 0;
+    size_t other = 0;
+    same = gpdf_object_string(gpdf_array_get(id, i), &a, &one) == GPDF_OK &&
+        gpdf_object_string(gpdf_array_get(main_id, i), &b, &other) ==
+            GPDF_OK &&
+        one == other && (!one || !memcmp(a, b, one));
+  }
+  if (!same) {
+    own_found(f, "6.1.3", 4);
+  }
+}
+
 /* Nothing follows the last end-of-file marker but one end of line. */
 static void tail(File * f) {
   const uint64_t size = f->doc->source->size;
@@ -579,6 +620,9 @@ GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report) {
     }
   }
   qsort(placed, count, sizeof *placed, by_offset);
+  if (part_of(&f) == 1 && count && doc->oldest_trailer) {
+    linearized_id(&f, placed[0].slot);
+  }
   for (size_t i = 0; i < count && f.result == GPDF_OK; i++) {
     f.at.number = placed[i].slot->number;
     f.at.generation = placed[i].slot->generation;

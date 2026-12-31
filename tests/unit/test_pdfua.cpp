@@ -585,6 +585,10 @@ TEST(Pdfua, TableShape) {
   EXPECT_EQ(tree({table({row({d, tall}), row({wide})})}), Rules{"7.2-15"});
   EXPECT_EQ(tree({table({row({d, tall})})}), Rules{"7.2-41"});
   EXPECT_EQ(tree({table({row({d}), row({})})}), Rules{"7.2-43"});
+  // A cell that spans no row leaves its place empty.
+  EXPECT_EQ(
+      tree({table({row({cell("TD", "/RowSpan 0")}), row({d})})}),
+      Rules{"7.2-43"});
   // A span that is not an integer is not one.
   EXPECT_EQ(tree({table({row({cell("TD", "/ColSpan (2)")}), row({d, d})})}),
       Rules{"7.2-42"});

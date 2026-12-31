@@ -471,6 +471,93 @@ TEST(Pdfa, TypeThreeGlyphs) {
   BREAKS(with(shown, "1 0 0 0 1 1 d1 1 2 nonsense"), "6.2.2-1");
 }
 
+/** A linearized file, its two trailers holding the IDs given. */
+string linearized(const string & first, const string & main) {
+  const auto written = [](const string & id) {
+    return id.empty() ? string() : " /ID [<" + id + "> <02>]";
+  };
+  string out = file({"<</Linearized 1 /L 0000000000>>",
+                        "<</Type /Catalog /Pages 3 0 R>>",
+                        "<</Type /Pages /Kids [] /Count 0>>"},
+      written(main) + " /Root 2 0 R");
+  const size_t previous = out.rfind("xref\n0 ");
+  const size_t at = out.size();
+  out += "xref\n0 1\n0000000000 65535 f \ntrailer\n<</Size 4 /Root 2 0 R "
+         "/Prev " +
+      std::to_string(previous) + written(first) + ">>\nstartxref\n" +
+      std::to_string(at) + "\n%%EOF\n";
+  char length[24];
+  snprintf(length, sizeof length, "%010zu", out.size());
+  out.replace(out.find("/L 0000000000") + 3, 10, length);
+  return out;
+}
+
+TEST(Pdfa, ALinearizedFileHasOneId) {
+  const auto at1b = [](const string & bytes) {
+    return has(broken(bytes, GPDF_CHECK_PDFA_1B), "6.1.3-4");
+  };
+  EXPECT_FALSE(at1b(linearized("01", "01")));
+  EXPECT_TRUE(at1b(linearized("01", "03")));
+  EXPECT_TRUE(at1b(linearized("", "03")));
+  EXPECT_FALSE(at1b(linearized("01", "")));
+  /* Appended to, it is no longer linearized. */
+  EXPECT_FALSE(at1b(linearized("01", "03") + "\n"));
+}
+
+TEST(Pdfa, ThreeDArtwork) {
+  const auto with = [](const string & entry, const string & space) {
+    return page_of("", "",
+        {stream("/Type /3D /Subtype /U3D /ColorSpace " + space, "x")},
+        "/Annots [<</Subtype /3D /F 4 /Rect [0 0 0 0] " + entry + ">>]");
+  };
+  BREAKS(with("/3DD 5 0 R", "/DeviceRGB"), "6.2.4.3-2");
+  BREAKS(with("/3DD <</Type /3DRef /3DD 5 0 R>>", "/DeviceRGB"), "6.2.4.3-2");
+  BREAKS(with("/3DD 5 0 R", "[/DeviceCMYK]"), "6.2.4.3-3");
+}
+
+TEST(Pdfa, WhatEmbedsAFile) {
+  const auto at1b = [](const string & bytes) {
+    return has(broken(bytes, GPDF_CHECK_PDFA_1B), "6.1.11-1");
+  };
+  const string content = stream("/Type /EmbeddedFile", "x");
+  const auto with = [&](const string & specification) {
+    return page_of("", "", {"<<" + specification + ">>", content}, "",
+        "/X 5 0 R");
+  };
+  EXPECT_TRUE(at1b(with("/Type /FileSpec /EF <</F 6 0 R>>")));
+  EXPECT_TRUE(at1b(with("/EF <</UF 6 0 R>>")));
+  EXPECT_TRUE(at1b(with("/Type /Filespec /EF <<>>")));
+  /* A resource called `EF` embeds nothing. */
+  const string resource = page_of("", "/Font <</EF 5 0 R>>",
+      {"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>"});
+  EXPECT_FALSE(at1b(resource));
+  KEEPS(resource, "6.8-2");
+  BREAKS(with("/EF <</F 6 0 R>>"), "6.8-2");
+}
+
+TEST(Pdfa, SpaceBeforeAnObject) {
+  /* A space goes in before the second object, whose entry then points at it;
+   * the offsets after it move on by one. */
+  string out = page_of("", "");
+  const size_t at = out.find("2 0 obj");
+  out.insert(at, " ");
+  for (size_t entry = out.find(" 00000 n "); entry != string::npos;
+      entry = out.find(" 00000 n ", entry + 1)) {
+    const size_t offset = std::stoul(out.substr(entry - 10, 10));
+    if (offset > at) {
+      char moved[24];
+      snprintf(moved, sizeof moved, "%010zu", offset + 1);
+      out.replace(entry - 10, 10, moved);
+    }
+  }
+  const size_t start = out.rfind("startxref\n") + 10;
+  const size_t end = out.find('\n', start);
+  out.replace(start, end - start,
+      std::to_string(std::stoul(out.substr(start, end - start)) + 1));
+  BREAKS(out, "6.1.9-1");
+  KEEPS(page_of("", ""), "6.1.9-1");
+}
+
 TEST(Pdfa, Annotations) {
   const auto with = [](const string & annotation) {
     return page_of("", "",
@@ -1897,6 +1984,9 @@ TEST(Pdfa1, XmpIsThatOf2004) {
   NOT1(with("<exif:GPSMeasureMode>2</exif:GPSMeasureMode>"), "6.7.9-3");
   AT1(with("<exif:GPSMeasureMode>t</exif:GPSMeasureMode>"), "6.7.9-3");
   NOT1(with("<exif:MakerNote>t</exif:MakerNote>"), "6.7.9-3");
+  AT1(with("<exif:MakerNote><rdf:Seq><rdf:li>a</rdf:li></rdf:Seq>"
+           "</exif:MakerNote>"),
+      "6.7.9-3");
   AT1(with("<exif:MakerNote><rdf:Bag><rdf:li>a</rdf:li></rdf:Bag>"
            "</exif:MakerNote>"),
       "6.7.9-3");
@@ -1904,6 +1994,40 @@ TEST(Pdfa1, XmpIsThatOf2004) {
   NOT1(with("<exif:GPSLatitude>10,20.50E</exif:GPSLatitude>"), "6.7.9-3");
   AT1(with("<exif:GPSLatitude>10,20.5N</exif:GPSLatitude>"), "6.7.9-3");
   AT1(with("<exif:GPSLatitude>10,20.5xN</exif:GPSLatitude>"), "6.7.9-3");
+}
+
+TEST(Pdfa1, TheValueTypesAreThoseOf2004) {
+  const auto of = [](const string & type, GPDF_CheckLevel level) {
+    return informed("",
+        "</rdf:Description><rdf:Description rdf:about=\"\" "
+        "xmlns:e=\"http://www.aiim.org/pdfa/ns/extension/\" "
+        "xmlns:s=\"http://www.aiim.org/pdfa/ns/schema#\" "
+        "xmlns:p=\"http://www.aiim.org/pdfa/ns/property#\">"
+        "<pdfaExtension:schemas xmlns:pdfaExtension="
+        "\"http://www.aiim.org/pdfa/ns/extension/\"><rdf:Bag>"
+        "<rdf:li rdf:parseType=\"Resource\" xmlns:pdfaSchema="
+        "\"http://www.aiim.org/pdfa/ns/schema#\" xmlns:pdfaProperty="
+        "\"http://www.aiim.org/pdfa/ns/property#\">"
+        "<pdfaSchema:schema>S</pdfaSchema:schema>"
+        "<pdfaSchema:namespaceURI>urn:x</pdfaSchema:namespaceURI>"
+        "<pdfaSchema:prefix>x</pdfaSchema:prefix>"
+        "<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType=\"Resource\">"
+        "<pdfaProperty:name>p</pdfaProperty:name>"
+        "<pdfaProperty:valueType>" +
+            type +
+            "</pdfaProperty:valueType>"
+            "<pdfaProperty:category>internal</pdfaProperty:category>"
+            "<pdfaProperty:description>d</pdfaProperty:description>"
+            "</rdf:li></rdf:Seq></pdfaSchema:property></rdf:li></rdf:Bag>"
+            "</pdfaExtension:schemas>",
+        level);
+  };
+  for (const char * later : {"Colorant", "bag Font", "Timecode"}) {
+    AT1(of(later, GPDF_CHECK_PDFA_1B), "6.7.8-9");
+    NOT1(of(later, GPDF_CHECK_PDFA_2B), "6.6.2.3.3-8");
+  }
+  NOT1(of("Dimensions", GPDF_CHECK_PDFA_1B), "6.7.8-9");
+  NOT1(of("Text", GPDF_CHECK_PDFA_1B), "6.7.8-9");
 }
 
 TEST(Pdfa1, LevelAHasTheTypesOfPdf14) {

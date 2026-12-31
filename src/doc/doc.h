@@ -115,6 +115,8 @@ struct GPDF_Doc {
   uint64_t startxref; /* Where the newest section is, as written. */
   uint64_t * sections; /* Where each section read starts, the newest first. */
   size_t section_count;
+  /* The trailer of the oldest section read; NULL for a repaired file. */
+  const GPDF_Object * oldest_trailer;
   GPDF_Arena * edits; /* The change set's objects; or NULL. */
   bool changed;
   bool sanitized; /* What was taken out is in the loaded bytes still. */

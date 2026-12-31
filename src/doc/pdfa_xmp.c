@@ -937,6 +937,7 @@ typedef struct {
   Definition * definitions; /* The first that fits a name holds. */
   Schema * schemas;
   const Schema * main; /* The catalog's, for the other packets. */
+  bool first;          /* The part is 1. */
 } Packet;
 
 static void found(Packet * p, const char * clause, int test) {
@@ -990,8 +991,26 @@ static void only(Packet * p, const Value * of, const char * ns,
   }
 }
 
-static bool defined(const char * type, const Custom * custom) {
-  return type && strcmp(type, "*") && type_of(type, custom).base != T_NONE;
+/* Whether a type is one the 2004 specification does not have. */
+static bool later_type(const Type * type) {
+  static const char * const later[] = {"font", "colorant", "marker", "media",
+      "projectlink", "beatsplicestretch", "resamplestretch",
+      "timescalestretch", "time", "timecode"};
+  for (size_t i = 0; type->base == T_STRUCT &&
+      i < sizeof later / sizeof later[0]; i++) {
+    if (!strcmp(STRUCTS[type->structure].name, later[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool defined(const char * type, const Custom * custom, bool first) {
+  if (!type || !strcmp(type, "*")) {
+    return false;
+  }
+  const Type meant = type_of(type, custom);
+  return meant.base != T_NONE && !(first && later_type(&meant));
 }
 
 /* The value types a schema description declares, ahead of `inherited`. */
@@ -1051,7 +1070,7 @@ static void check_value_types(
         found(p, "6.6.2.3.3", 16);
       }
       if (!defined(stated(d->value, FIELD, "valueType", "pdfaField"),
-              custom)) {
+              custom, p->first)) {
         found(p, "6.6.2.3.3", 17);
       }
       if (!stated(d->value, FIELD, "description", "pdfaField")) {
@@ -1142,7 +1161,7 @@ static void extensions(Packet * p, const Value * all) {
       if (!stated(d, PROPERTY, "name", "pdfaProperty")) {
         found(p, "6.6.2.3.3", 7);
       }
-      if (!defined(type, custom)) {
+      if (!defined(type, custom, p->first)) {
         found(p, "6.6.2.3.3", 8);
       }
       if (!category ||
@@ -1157,7 +1176,7 @@ static void extensions(Packet * p, const Value * all) {
       /* A later description of a schema replaces an earlier one. */
       if (!types || types->of != v || !name || !written ||
           (written->value->kind == SIMPLE &&
-              !defined(written->value->text, custom))) {
+              !defined(written->value->text, custom, p->first))) {
         continue;
       }
       if (count++ == MOST_NAMES) {
@@ -1257,7 +1276,7 @@ static bool differs_2004(Packet * p, const Named * property) {
     right = v->kind == SIMPLE && is_integer(v->text);
   }
   else if (!strcmp(property->local, "MakerNote")) {
-    right = v->kind == SIMPLE || v->kind == SEQ;
+    right = v->kind == SIMPLE;
   }
   else if (!strcmp(property->local, "GPSLatitude") ||
       !strcmp(property->local, "GPSLongitude") ||
@@ -1618,7 +1637,8 @@ static void information(Packet * p, const Value * all, GPDF_Doc * doc) {
 static void check_stream(Metadata * m, const GPDF_Object * stream,
     GPDF_Ref at, bool catalog) {
   Reader * r = &m->reader;
-  Packet p = {m->report, at, r, NULL, NULL, m->main_schemas};
+  Packet p = {m->report, at, r, NULL, NULL, m->main_schemas,
+      gpdf_pdfa_part(m->level) == 1};
   GPDF_Decoded decoded;
   memset(&decoded, 0, sizeof decoded);
   const GPDF_Result read = gpdf_doc_stream_decode(m->doc, stream, &decoded);
@@ -1831,7 +1851,7 @@ GPDF_Result gpdf_pdfa_check_metadata(
         !is_name_of(
             resolved(&m, gpdf_dictionary_find(d, "Subtype")), "XML")) {
       /* Without a metadata stream there is nothing to identify. */
-      Packet p = {report, at, &m.reader, NULL, NULL, NULL};
+      Packet p = {report, at, &m.reader, NULL, NULL, NULL, false};
       found(&p, "6.6.2.1", 1);
     }
     else {

@@ -709,6 +709,7 @@ GPDF_Result gpdf_doc_read_xref(GPDF_Doc * doc) {
         break;
       }
     }
+    doc->oldest_trailer = trailer;
     previous = gpdf_dictionary_find(trailer, "Prev");
     if (!previous) {
       break;
