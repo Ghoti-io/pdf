@@ -927,22 +927,24 @@ GPDF_Result gpdf_doc_set_metadata(
   return result;
 }
 
-/* ---- The PDF/A identification ----------------------------------------- */
+/* ---- The PDF/A and PDF/UA identifications ------------------------------ */
 
 #define PDFAID "http://www.aiim.org/pdfa/ns/id/"
+#define PDFUAID "http://www.aiim.org/pdfua/ns/id/"
 
 /* State one plain property of the identification, in place of any. */
 static GPDF_Result identify(GMARK_Tree_Document * xml, GMARK_Tree_Node * root,
-    const char * local, const char * value) {
+    const char * ns, const char * prefix, const char * local,
+    const char * value) {
   GMARK_Tree_Node * at = NULL;
   GMARK_Tree_Node * holder = NULL;
   GMARK_Tree_Node * text = NULL;
   while ((at = description(root, at)) != NULL) {
     GMARK_Tree_Node * child = element_after(at, NULL);
-    (void)gmark_tree_element_remove_attribute(at, PDFAID, local);
+    (void)gmark_tree_element_remove_attribute(at, ns, local);
     while (child) {
       GMARK_Tree_Node * next = element_after(at, child);
-      if (is_element(child, PDFAID, local)) {
+      if (is_element(child, ns, local)) {
         GPDF_Result result = from_tree(gmark_tree_remove(child));
         if (result != GPDF_OK) {
           return result;
@@ -955,7 +957,7 @@ static GPDF_Result identify(GMARK_Tree_Document * xml, GMARK_Tree_Node * root,
     return GPDF_OK;
   }
   GPDF_Result result =
-      append(xml, description(root, NULL), PDFAID, "pdfaid", local, &holder);
+      append(xml, description(root, NULL), ns, prefix, local, &holder);
   if (result == GPDF_OK) {
     result = from_tree(
         gmark_tree_create_text(xml, value, strlen(value), &text));
@@ -965,14 +967,9 @@ static GPDF_Result identify(GMARK_Tree_Document * xml, GMARK_Tree_Node * root,
       : result;
 }
 
-GPDF_Result gpdf_doc_set_pdfa(GPDF_Doc * doc, int part, char conformance) {
-  if (!doc || part < 1 || part > 3 ||
-      (conformance != 'A' && conformance != 'B' &&
-          !(conformance == 'U' && part > 1))) {
-    return GPDF_ERR_INVALID;
-  }
-  const char number[2] = {(char)('0' + part), 0};
-  const char level[2] = {conformance, 0};
+/* Put each of `count` properties of one schema into the metadata. */
+static GPDF_Result claim(GPDF_Doc * doc, const char * ns, const char * prefix,
+    const char * const * locals, const char * const * values, size_t count) {
   GPDF_Metadata none = {{0}};
   GPDF_Arena * arena = NULL;
   GMARK_Tree_Document * xml = NULL;
@@ -994,9 +991,8 @@ GPDF_Result gpdf_doc_set_pdfa(GPDF_Doc * doc, int part, char conformance) {
   }
   if (result == GPDF_OK) {
     GMARK_Tree_Node * root = gmark_tree_document_root(xml);
-    result = identify(xml, root, "part", number);
-    if (result == GPDF_OK) {
-      result = identify(xml, root, "conformance", level);
+    for (size_t i = 0; result == GPDF_OK && i < count; i++) {
+      result = identify(xml, root, ns, prefix, locals[i], values[i]);
     }
   }
   GMARK_XML_Write_Options options = gmark_xml_write_options_default();
@@ -1016,6 +1012,28 @@ GPDF_Result gpdf_doc_set_pdfa(GPDF_Doc * doc, int part, char conformance) {
   gmark_tree_document_free(xml);
   gpdf_arena_destroy(arena);
   return result;
+}
+
+GPDF_Result gpdf_doc_set_pdfa(GPDF_Doc * doc, int part, char conformance) {
+  if (!doc || part < 1 || part > 3 ||
+      (conformance != 'A' && conformance != 'B' &&
+          !(conformance == 'U' && part > 1))) {
+    return GPDF_ERR_INVALID;
+  }
+  const char number[2] = {(char)('0' + part), 0};
+  const char level[2] = {conformance, 0};
+  const char * const locals[] = {"part", "conformance"};
+  const char * const values[] = {number, level};
+  return claim(doc, PDFAID, "pdfaid", locals, values, 2);
+}
+
+GPDF_Result gpdf_doc_set_pdfua(GPDF_Doc * doc, int part) {
+  if (!doc || part != 1) {
+    return GPDF_ERR_INVALID;
+  }
+  const char * const locals[] = {"part"};
+  const char * const values[] = {"1"};
+  return claim(doc, PDFUAID, "pdfuaid", locals, values, 1);
 }
 
 /* ---- Viewer preferences ------------------------------------------------ */

@@ -273,6 +273,20 @@ TEST(Metadata, ThePdfaClaimIsStated) {
   EXPECT_TRUE(holds(saved(bare), ">1</pdfaid:part>"));
 }
 
+TEST(Metadata, ThePdfuaClaimIsStated) {
+  Loaded l(document("/Title (Kept)", packet("<dc:rights>mine</dc:rights>", "")));
+  EXPECT_EQ(gpdf_doc_set_pdfua(nullptr, 1), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfua(l.doc, 2), GPDF_ERR_INVALID);
+  ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 1), GPDF_OK);
+  ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 2, 'B'), GPDF_OK);
+  ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 1), GPDF_OK);
+  const string out = saved(l);
+  EXPECT_TRUE(holds(out, ">1</pdfuaid:part>"));
+  EXPECT_EQ(out.find(">1</pdfuaid:part>"), out.rfind(">1</pdfuaid:part>"));
+  EXPECT_TRUE(holds(out, ">2</pdfaid:part>"));
+  EXPECT_TRUE(holds(out, "mine"));
+}
+
 TEST(Metadata, WhatIsNotSetStays) {
   Loaded l(document("/Custom (kept) /Title (Old) /Author (Stays)",
       packet("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Old</rdf:li>"

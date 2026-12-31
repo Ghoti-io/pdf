@@ -128,6 +128,17 @@ GPDF_API GPDF_Result gpdf_doc_set_metadata(GPDF_Doc * doc,
 GPDF_API GPDF_Result gpdf_doc_set_pdfa(
     GPDF_Doc * doc, int part, char conformance);
 
+/**
+ * State in the XMP metadata that the document follows PDF/UA-1 (ISO 14289-1),
+ * as `pdfuaid:part`, keeping everything else there.  As
+ * gpdf_doc_set_pdfa(), the claim only.
+ *
+ * @param doc The document.
+ * @param part The part of the standard: 1.
+ * @return As gpdf_doc_set_pdfa().
+ */
+GPDF_API GPDF_Result gpdf_doc_set_pdfua(GPDF_Doc * doc, int part);
+
 /** How an XMP property is written. */
 typedef enum {
   GPDF_XMP_TEXT = 0, ///< A text or URI: one item.

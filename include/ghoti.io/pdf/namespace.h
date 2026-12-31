@@ -278,6 +278,7 @@
 #define gpdf_pdfa_check_metadata GHOTIIO_PDF(gpdf_pdfa_check_metadata)
 #define gpdf_doc_set_metadata GHOTIIO_PDF(gpdf_doc_set_metadata)
 #define gpdf_doc_set_pdfa GHOTIIO_PDF(gpdf_doc_set_pdfa)
+#define gpdf_doc_set_pdfua GHOTIIO_PDF(gpdf_doc_set_pdfua)
 #define gpdf_doc_viewer_preferences GHOTIIO_PDF(gpdf_doc_viewer_preferences)
 #define gpdf_date_from_pdf GHOTIIO_PDF(gpdf_date_from_pdf)
 #define gpdf_date_from_xmp GHOTIIO_PDF(gpdf_date_from_xmp)
