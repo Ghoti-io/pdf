@@ -3182,5 +3182,6 @@
  {"id": "lta-weak-stamp-accepted", "file": "doc/trust.c", "find": "!report.weaknesses &&\n        report.stamped && !report.stamp_problems &&\n        !report.stamp_weaknesses &&", "replace": "report.stamped && !report.stamp_problems &&", "tests": ["testSignature"]},
  {"id": "lta-order-not-checked", "file": "doc/trust.c", "find": "return proof && time > proof && time - proof > skew;", "replace": "return false && proof && time > proof && time - proof > skew;", "tests": ["testSignature"]},
  {"id": "lta-signature-stamp-judged-at-present", "file": "doc/trust.c", "find": "signer.stamp_certificate_len, at, &stamp);", "replace": "signer.stamp_certificate_len, 0, &stamp);", "tests": ["testSignature"]},
- {"id": "lta-future-stamp-used", "file": "doc/trust.c", "find": "report.stamp_time > 0 && report.stamp_time <= options->time;", "replace": "report.stamp_time > 0;", "tests": ["testSignature"]}
+ {"id": "lta-future-stamp-used", "file": "doc/trust.c", "find": "report.stamp_time > 0 && report.stamp_time <= options->time;", "replace": "report.stamp_time > 0;", "tests": ["testSignature"]},
+ {"id": "trust-file-certificate-signs-lists", "file": "doc/trust.c", "find": "check.pool_count = g->chosen;", "replace": "check.pool_count = g->pool_count;\n  check.pool = g->pool;\n  check.pool_lens = g->pool_lens;", "tests": ["testSignature"]}
 ]

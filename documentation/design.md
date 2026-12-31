@@ -548,7 +548,11 @@ of the caller's anchors and has the certificate library check it for
 revocation, at the caller's time. Certificates, CRLs and OCSP responses come
 from the caller, the signature's own message (its certificates and revocation
 fields, and Adobe's revocation attribute) and the `/DSS`'s `/Certs`, `/CRLs`
-and `/OCSPs`; `/VRI` is not read. The file does not say which certificate a
+and `/OCSPs`; `/VRI` is not read. A certificate from the file may be on the
+path; a revocation list signed by some certificate other than the issuer (an
+indirect CRL, or a CA's separate key for lists) counts only where the caller
+gave that certificate as evidence, since a file that could name the signer of
+its own lists could call a revoked certificate good. The file does not say which certificate a
 list or response is for, so each is offered for every certificate checked, and
 believed only as far as its own signature goes. What is missing is in the
 result's targets: the certificate, its issuer, the request and the URLs. A

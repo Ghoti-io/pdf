@@ -32,6 +32,11 @@
  * and believed no further than their own signatures.  The report lists what
  * would have to be fetched.
  *
+ * A certificate the file carries may be on the path, and never stands as the
+ * signer of a revocation list: a CRL issuer other than the certificate's own
+ * issuer (an indirect CRL, or a CA's separate key for lists) is found only
+ * among the certificates the caller gives as evidence.
+ *
  * Anchors are certification authorities.  A signer's own certificate among
  * them does not make it trusted, as gcert_chain_build() has it.
  *

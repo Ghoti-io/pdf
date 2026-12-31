@@ -50,6 +50,8 @@ typedef struct {
   const void * pool[MOST_CERTIFICATES];
   size_t pool_lens[MOST_CERTIFICATES];
   size_t pool_count;
+  /* How many of them, the first, the caller gave. */
+  size_t chosen;
   struct {
     unsigned kind;
     unsigned char * der;
@@ -338,9 +340,11 @@ static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
     check.evidence_count = g->proof_count;
   }
   check.policy = options->policy;
-  check.pool = g->pool_count ? g->pool : NULL;
-  check.pool_lens = g->pool_count ? g->pool_lens : NULL;
-  check.pool_count = g->pool_count;
+  /* A list's signer is looked for only among what the caller chose: what a
+   * file carries must not decide who may say its certificates are good. */
+  check.pool = g->chosen ? g->pool : NULL;
+  check.pool_lens = g->chosen ? g->pool_lens : NULL;
+  check.pool_count = g->chosen;
   check.limits = &limits;
   check.alloc = allocator;
   made = gcert_revocation_check_path(&check, options->time, &out->revocation);
@@ -608,6 +612,7 @@ GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
       const GPDF_Evidence * e = &options->evidence[i];
       result = add(g, e->kind, e->der, e->length);
     }
+    g->chosen = g->pool_count;
     if (result == GPDF_OK) {
       result = from_dss(g);
     }

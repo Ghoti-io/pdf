@@ -958,3 +958,55 @@ TEST(Lta, AnUntrustedChainSaysNothing) {
   EXPECT_EQ(early.r.document_stamps_refused, 1u);
   EXPECT_EQ(early.r.trust, GPDF_TRUST_TRUSTED);
 }
+
+TEST(Trust, ACertificateOfTheFileDoesNotSignItsLists) {
+  auto held = [](const string & name) {
+    std::ifstream in(
+        "tests/data/signatures/lists/" + name, std::ios::binary);
+    std::ostringstream out;
+    out << in.rdbuf();
+    EXPECT_FALSE(out.str().empty()) << name;
+    return out.str();
+  };
+  const string root = held("root.der");
+  const string other = held("other.der");
+  const string root_list = held("root.crl");
+  const string other_list = held("other.crl");
+  const string leaf = held("signer.der");
+  GCERT_X509 signer;
+  ASSERT_EQ(gcert_x509_parse(leaf.data(), leaf.size(), &signer), GCERT_OK);
+  GCERT_TrustStore * anchors = nullptr;
+  ASSERT_EQ(gcert_trust_new(nullptr, nullptr, &anchors), GCERT_OK);
+  ASSERT_EQ(gcert_trust_add_der(anchors, root.data(), root.size()), GCERT_OK);
+  std::vector<GPDF_Evidence> evidence = {
+      {GPDF_EVIDENCE_CRL, root_list.data(), root_list.size()},
+      {GPDF_EVIDENCE_CRL, other_list.data(), other_list.size()},
+      {GPDF_EVIDENCE_CERTIFICATE, other.data(), other.size()}};
+  auto judged = [&](const string & file, size_t count) {
+    SignedFile loaded(file);
+    GPDF_TrustOptions options = {anchors, signer.not_before + 3600,
+        evidence.data(), count, nullptr, false, nullptr, 0};
+    GPDF_TrustReport r = {};
+    EXPECT_EQ(
+        gpdf_doc_signature_trust(loaded.doc, 0, &options, &r), GPDF_OK);
+    const GPDF_Trust trust = r.trust;
+    gpdf_trust_report_clear(&r);
+    return trust;
+  };
+  /* The same file with the certificate in its /DSS. */
+  SignedFile loaded(held("signed.pdf"));
+  ASSERT_EQ(
+      gpdf_doc_add_evidence(loaded.doc, &evidence[2], 1), GPDF_OK);
+  GPDF_SaveOptions save = {};
+  save.mode = GPDF_SAVE_APPEND;
+  uint8_t * out = nullptr;
+  size_t length = 0;
+  ASSERT_EQ(
+      gpdf_doc_save_to_memory(loaded.doc, &save, &out, &length), GPDF_OK);
+  const string carried(reinterpret_cast<char *>(out), length);
+  free(out);
+  EXPECT_EQ(judged(carried, 2), GPDF_TRUST_UNKNOWN_REVOCATION);
+  EXPECT_EQ(judged(carried, 3), GPDF_TRUST_TRUSTED);
+  EXPECT_EQ(judged(held("signed.pdf"), 3), GPDF_TRUST_TRUSTED);
+  gcert_trust_free(anchors);
+}

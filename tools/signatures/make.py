@@ -14,6 +14,7 @@ thrown away: only the signed files are kept.  Run in the oracle image:
     python3 -I tools/signatures/make.py tests/data/signatures trust
     python3 -I tools/signatures/make.py tests/data/signatures stamped
     python3 -I tools/signatures/make.py tests/data/signatures lta
+    python3 -I tools/signatures/make.py tests/data/signatures lists
 """
 import datetime
 import hashlib
@@ -262,6 +263,59 @@ def stamped(out, work):
            "ca-revoked-after.crl")
 
 
+def lists(out, work):
+    """A signed file, and a second certificate under the CA's name, issued by
+    the root, whose key signs the only list about the signer."""
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+    lists_only = ("basicConstraints=critical,CA:TRUE\n"
+                  "keyUsage=critical,keyCertSign,cRLSign\n")
+    run("openssl", "req", "-x509", *ec, "-days", "36500", "-subj",
+        "/CN=Ghoti test lists root", "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign", "-keyout",
+        work / "root.key", "-out", work / "root.pem")
+    for name, subject, issuer, serial, extensions in (
+            ("ca", "ca", "root", "01", lists_only),
+            ("other", "ca", "root", "02", lists_only),
+            ("signer", "signer", "ca", "03",
+             "keyUsage=critical,digitalSignature,nonRepudiation\n")):
+        (work / "ext").write_text(extensions)
+        run("openssl", "req", *ec, "-new", "-subj",
+            "/CN=Ghoti test lists " + subject, "-keyout",
+            work / (name + ".key"), "-out", work / (name + ".req"))
+        run("openssl", "x509", "-req", "-days", "36500", "-set_serial",
+            "0x" + serial, "-in", work / (name + ".req"), "-CA",
+            work / (issuer + ".pem"), "-CAkey", work / (issuer + ".key"),
+            "-extfile", work / "ext", "-out", work / (name + ".pem"))
+    for name in ("root", "other", "signer"):
+        run("openssl", "x509", "-in", work / (name + ".pem"), "-outform",
+            "DER", "-out", out / (name + ".der"))
+    (work / "conf").write_text(
+        "[ca]\ndefault_ca=d\n[d]\ndatabase=%s\ndefault_md=sha256\n"
+        % (work / "index"))
+    for issuer, name, serial, about in (
+            ("root", "root.crl", "01", "ca"),
+            ("other", "other.crl", "03", "signer")):
+        (work / "index").write_text(
+            "V\t21260101000000Z\t\t%s\tunknown\t/CN=Ghoti test lists %s\n"
+            % (serial, about))
+        run("openssl", "ca", "-gencrl", "-config", work / "conf", "-cert",
+            work / (issuer + ".pem"), "-keyfile", work / (issuer + ".key"),
+            "-crldays", "36000", "-out", work / "list.pem")
+        run("openssl", "crl", "-in", work / "list.pem", "-outform", "DER",
+            "-out", out / name)
+    signer = signers.SimpleSigner.load(
+        str(work / "signer.key"), str(work / "signer.pem"),
+        ca_chain_files=(str(work / "ca.pem"),))
+    signed = io.BytesIO()
+    signers.sign_pdf(
+        IncrementalPdfFileWriter(io.BytesIO(pdf(BLANK)), strict=False),
+        signers.PdfSignatureMetadata(field_name="Signed",
+                                     md_algorithm="sha256",
+                                     subfilter=SigSeedSubFilter.PADES),
+        signer=signer, output=signed)
+    (out / "signed.pdf").write_bytes(signed.getvalue())
+
+
 def lta(out, work):
     """A signature kept by document time-stamps, at fixed dates: the signer
     lapses in 2020, its CA and the first two authorities after it, and each
@@ -441,6 +495,11 @@ def main():
         with tempfile.TemporaryDirectory() as scratch:
             (out / "stamped").mkdir(exist_ok=True)
             stamped(out / "stamped", pathlib.Path(scratch))
+        return
+    if sys.argv[2:] == ["lists"]:
+        with tempfile.TemporaryDirectory() as scratch:
+            (out / "lists").mkdir(exist_ok=True)
+            lists(out / "lists", pathlib.Path(scratch))
         return
     if sys.argv[2:] == ["lta"]:
         with tempfile.TemporaryDirectory() as scratch:
