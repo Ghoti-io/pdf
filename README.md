@@ -88,6 +88,12 @@ The library has not had its first release, so any of this can still change.
   ([`changes.h`](include/ghoti.io/pdf/changes.h)): permitted by the
   certification, forbidden, or not recognized, which is never counted as
   permitted.
+- Checking a document against PDF/A (parts 1 to 4) or PDF/UA (parts 1 and 2)
+  ([`check.h`](include/ghoti.io/pdf/check.h)). The report names the clause of
+  each thing found wrong; it never says that a document conforms. The rules
+  about glyphs need fonts read, which
+  [PDF Scene](https://github.com/Ghoti-io/pdf-scene) does, and what only a
+  person can judge is listed and not reported.
 - Reading a page's content one operator at a time, inline images included
   ([`content.h`](include/ghoti.io/pdf/content.h)), for a program that
   interprets it.
