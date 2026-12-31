@@ -82,7 +82,10 @@ static void header(File * f) {
   }
   const uint8_t * p = view.data;
   size_t n = view.length;
-  if (!(n > 8 && !memcmp(p, "%PDF-1.", 7) && p[7] >= '0' && p[7] <= '7' &&
+  const bool four =
+      gpdf_pdfa_part(gpdf_check_report_level(f->report)) == 4;
+  if (!(n > 8 && !memcmp(p, four ? "%PDF-2." : "%PDF-1.", 7) && p[7] >= '0' &&
+          p[7] <= (four ? '9' : '7') &&
           is_eol(p[8]))) {
     found(f, "6.1.2", 1);
   }

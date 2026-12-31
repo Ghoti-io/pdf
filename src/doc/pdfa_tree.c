@@ -21,6 +21,48 @@
 /* How far a role map is followed. */
 #define MOST_MAPPED 32
 
+/* Private use areas: U+E000 to U+F8FF and planes 15 and 16. */
+static bool private_use(uint32_t code) {
+  return (code >= 0xE000 && code <= 0xF8FF) ||
+      (code >= 0xF0000 && (code & 0xFFFF) < 0xFFFE);
+}
+
+bool gpdf_pdfa_private_use(const GPDF_Object * text) {
+  const uint8_t * p = NULL;
+  size_t n = 0;
+  if (gpdf_object_string(text, &p, &n) != GPDF_OK) {
+    return false;
+  }
+  if (n >= 2 && p[0] == 0xFE && p[1] == 0xFF) {
+    for (size_t i = 2; i + 1 < n; i += 2) {
+      uint32_t code = (uint32_t)p[i] << 8 | p[i + 1];
+      if (code >= 0xD800 && code <= 0xDBFF && i + 3 < n &&
+          p[i + 2] >= 0xDC && p[i + 2] <= 0xDF) {
+        code = 0x10000 + ((code - 0xD800) << 10) +
+            (((uint32_t)p[i + 2] << 8 | p[i + 3]) - 0xDC00);
+        i += 2;
+      }
+      if (private_use(code)) {
+        return true;
+      }
+    }
+  }
+  else if (n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF) {
+    for (size_t i = 3; i < n; i++) {
+      /* The lead bytes of U+E000 to U+F8FF, and of planes 15 and 16. */
+      if (((p[i] == 0xEE ||
+               (p[i] == 0xEF && i + 1 < n && p[i + 1] <= 0xA3)) &&
+              i + 2 < n) ||
+          (p[i] == 0xF3 && i + 3 < n && p[i + 1] >= 0xB0) ||
+          (p[i] == 0xF4 && i + 3 < n)) {
+        return true;
+      }
+    }
+  }
+  /* PDFDocEncoding has no private use. */
+  return false;
+}
+
 void gpdf_pdfa_associate(
     const GPDF_Object * files, uint8_t * associated, uint32_t limit) {
   if (gpdf_object_type(files) != GPDF_OBJECT_ARRAY) {
@@ -105,6 +147,11 @@ static void element(gpdf_Ua * ua, const GPDF_Object * dictionary, GPDF_Ref at,
   const Elements * e = context;
   role(ua, gpdf_ua_get(ua, dictionary, "S"), at, page);
   language(ua, dictionary, at, page);
+  if (gpdf_pdfa_part(gpdf_check_report_level(ua->report)) == 4 &&
+      gpdf_pdfa_private_use(gpdf_ua_get(ua, dictionary, "ActualText")) &&
+      !gpdf_pdfa_own(ua->report, "6.2.10.8", 1, at, page)) {
+    ua->result = GPDF_ERR_OOM;
+  }
   gpdf_pdfa_associate(
       gpdf_ua_get(ua, dictionary, "AF"), e->associated, e->limit);
 }

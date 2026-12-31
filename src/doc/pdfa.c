@@ -19,9 +19,10 @@
  */
 
 /*
- * PDF/A-2's and PDF/A-3's rules about what a document holds.  The walk goes where the
- * standard's subject matter is reached from: the catalog, the pages, their
- * annotations and resources, and the content streams, each object once.
+ * PDF/A's rules about what a document holds, in PDF/A-2's numbering where a
+ * rule is shared (see pdfa_parts.c).  The walk goes where the standard's
+ * subject matter is reached from: the catalog, the pages, their annotations
+ * and resources, and the content streams, each object once.
  */
 
 #include "pdfa_internal.h"
@@ -58,6 +59,17 @@ typedef struct {
   const GPDF_Object * spot[64][3]; /* Name, alternate, transform. */
   size_t spot_count;
   uint8_t * associated; /* By object number: named by an AF entry. */
+  int part;             /* Of PDF/A, 1 to 4. */
+  char flavor;          /* The level's conformance letter, or 0. */
+  /* Part 4 only. */
+  const GPDF_Object * outer; /* The resources around the stream's own. */
+  bool unresolved;           /* A name of the operator is defined nowhere. */
+  unsigned blend;            /* The blending space: a device bit, or 0. */
+  const GPDF_Object * blend_profile;
+  const GPDF_Object * intent_profile;
+  const GPDF_Object * compared[2]; /* The last two profiles compared, */
+  bool same;                       /* and whether they are alike. */
+  bool grouping; /* Walking a group's own color space. */
 } Check;
 
 /* What an object was walked as, one bit each, so that it is looked at once in
@@ -78,6 +90,13 @@ enum {
 
 static void found(Check * c, const char * clause, int test) {
   if (!gpdf_pdfa_found(c->report, clause, test, c->at, c->page)) {
+    c->result = GPDF_ERR_OOM;
+  }
+}
+
+/* A finding under the part's own numbers. */
+static void own_found(Check * c, const char * clause, int test) {
+  if (!gpdf_pdfa_own(c->report, clause, test, c->at, c->page)) {
     c->result = GPDF_ERR_OOM;
   }
 }
@@ -208,6 +227,13 @@ static void property_list(Check * c, const GPDF_Operation * op,
         gpdf_dictionary_find_bytes(
             get(c, resources, "Properties"), bytes, length));
   }
+  if (c->part == 4 &&
+      gpdf_pdfa_private_use(get(c, properties, "ActualText"))) {
+    own_found(c, "6.2.10.8", 1);
+  }
+  if (op->name[0] != 'B') {
+    return;
+  }
   if (is_name(op->operands[0], "AF")) {
     gpdf_pdfa_associate(properties, c->associated, c->limit);
   }
@@ -232,13 +258,19 @@ static void walk_action(Check * c, const GPDF_Object * object, int depth) {
     }
   }
   else if (dictionary_of(action)) {
-    static const char * const forbidden[] = {"Launch", "Sound", "Movie",
-        "ResetForm", "ImportData", "Hide", "SetOCGState", "Rendition", "Trans",
-        "GoTo3DView", "JavaScript", "SetState", "NoOp", "NOP", "set-state", "no-op", NULL};
+    /* The types each part allows; any other, or none, is forbidden. */
+    static const char * const allowed[] = {
+        "GoTo", "GoToR", "URI", "SubmitForm", "Thread", "Named", NULL};
+    static const char * const fourth[] = {
+        "GoToDp", "JavaScript", "RichMediaExecute", NULL};
+    static const char * const engineering[] = {
+        "SetOCGState", "GoTo3DView", NULL};
     static const char * const turns[] = {
         "NextPage", "PrevPage", "FirstPage", "LastPage", NULL};
     const GPDF_Object * type = get(c, action, "S");
-    if (one_of(type, forbidden)) {
+    if (!one_of(type, allowed) && !(c->part > 1 && is_name(type, "GoToE")) &&
+        !(c->part == 4 && one_of(type, fourth)) &&
+        !(c->flavor == 'E' && c->part == 4 && one_of(type, engineering))) {
       found(c, "6.5.1", 1);
     }
     else if (is_name(type, "Named") && !one_of(get(c, action, "N"), turns)) {
@@ -264,7 +296,9 @@ static void use_device(
   if (c->masking || get(c, spaces, key)) {
     return;
   }
-  if (which == GRAY ? !c->has_intent : c->intent != which) {
+  /* Part 4 lets a blending space say what RGB and CMYK mean. */
+  if (which == GRAY ? !c->has_intent
+                    : c->intent != which && c->blend != which) {
     found(c, "6.2.4.3", which == GRAY ? 4 : which == RGB ? 2 : 3);
   }
 }
@@ -351,6 +385,109 @@ static void icc_based(Check * c, const GPDF_Object * object) {
   c->at = before;
 }
 
+/* Whether two profiles are one: the same bytes, but for the identifier a
+ * profile's header may hold of itself (bytes 84 to 99) where one of them
+ * gives none. */
+static bool alike(
+    const uint8_t * a, size_t n, const uint8_t * b, size_t m) {
+  if (n != m || n < 100 || memcmp(a, b, 84) ||
+      memcmp(a + 100, b + 100, n - 100)) {
+    return false;
+  }
+  /* Two identifiers that are both given and differ tell them apart. */
+  static const uint8_t none[16] = {0};
+  return !memcmp(a + 84, b + 84, 16) || !memcmp(a + 84, none, 16) ||
+      !memcmp(b + 84, none, 16);
+}
+
+/* Whether two streams decode to one profile. */
+static bool same_data(
+    Check * c, const GPDF_Object * first, const GPDF_Object * second) {
+  if (c->compared[0] == first && c->compared[1] == second) {
+    return c->same;
+  }
+  GPDF_Decoded a, b;
+  memset(&a, 0, sizeof a);
+  memset(&b, 0, sizeof b);
+  const bool same = first == second ||
+      (!failed(c, gpdf_doc_stream_decode(c->doc, first, &a)) &&
+          !failed(c, gpdf_doc_stream_decode(c->doc, second, &b)) &&
+          alike(a.data, a.length, b.data, b.length));
+  gpdf_decoded_clear(&a, gpdf_doc_allocator(c->doc));
+  gpdf_decoded_clear(&b, gpdf_doc_allocator(c->doc));
+  c->compared[0] = first;
+  c->compared[1] = second;
+  c->same = same;
+  return same;
+}
+
+/* Whether a stream is an ICC profile of CMYK data. */
+static bool cmyk_profile(Check * c, const GPDF_Object * stream) {
+  GPDF_Decoded decoded;
+  memset(&decoded, 0, sizeof decoded);
+  const bool is = gpdf_object_type(stream) == GPDF_OBJECT_STREAM &&
+      !failed(c, gpdf_doc_stream_decode(c->doc, stream, &decoded)) &&
+      decoded.length >= 20 &&
+      !memcmp((const uint8_t *)decoded.data + 16, "CMYK", 4);
+  gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+  return is;
+}
+
+/* Part 4: an ICCBased CMYK space repeats no profile that is already in force
+ * as the output intent's or the blending space's. */
+static void repeated_profile(Check * c, const GPDF_Object * object) {
+  const GPDF_Object * stream = resolve(c, object);
+  if (c->part != 4 || c->grouping || !cmyk_profile(c, stream)) {
+    return;
+  }
+  if ((c->intent_profile && same_data(c, stream, c->intent_profile)) ||
+      (c->blend_profile && same_data(c, stream, c->blend_profile))) {
+    own_found(c, "6.2.4.2", 3);
+  }
+}
+
+/* The color space of a transparency group, walked, and in part 4 taken as
+ * the blending space. */
+static void blending_space(Check * c, const GPDF_Object * group,
+    const GPDF_Object * resources, bool page) {
+  const GPDF_Object * written = entry(group, "CS");
+  c->grouping = true;
+  walk_space(c, written, resources, 0);
+  c->grouping = false;
+  /* A form's group that is not isolated blends in what is around it. */
+  bool isolated = page;
+  if (!page) {
+    (void)gpdf_object_boolean(get(c, group, "I"), &isolated);
+  }
+  if (c->part != 4 || !written || !isolated ||
+      !is_name(get(c, group, "S"), "Transparency")) {
+    return;
+  }
+  const GPDF_Object * space = resolve(c, written);
+  if (gpdf_object_type(space) == GPDF_OBJECT_NAME) {
+    /* A device space names no space to blend in. */
+    const uint8_t * bytes = NULL;
+    size_t length = 0;
+    (void)gpdf_object_name(space, &bytes, &length);
+    space = resolve(c,
+        gpdf_dictionary_find_bytes(
+            get(c, resources, "ColorSpace"), bytes, length));
+  }
+  const GPDF_Object * family = resolve(c, gpdf_array_get(space, 0));
+  c->blend = 0;
+  c->blend_profile = NULL;
+  if (is_name(family, "CalRGB")) {
+    c->blend = RGB;
+  }
+  else if (is_name(family, "ICCBased")) {
+    const GPDF_Object * stream = resolve(c, gpdf_array_get(space, 1));
+    int64_t n = 0;
+    (void)gpdf_object_integer(get(c, stream, "N"), &n);
+    c->blend = n == 3 ? RGB : n == 4 ? CMYK : 0;
+    c->blend_profile = stream;
+  }
+}
+
 static void walk_space(Check * c, const GPDF_Object * object,
     const GPDF_Object * resources, int depth) {
   if (!object || depth > MOST_DEPTH) {
@@ -381,6 +518,7 @@ static void walk_space(Check * c, const GPDF_Object * object,
   }
   else if (is_name(family, "ICCBased")) {
     icc_based(c, gpdf_array_get(space, 1));
+    repeated_profile(c, gpdf_array_get(space, 1));
   }
   else if (is_name(family, "Separation")) {
     check_utf8_name(c, resolve(c, gpdf_array_get(space, 1)));
@@ -407,6 +545,14 @@ static void walk_space(Check * c, const GPDF_Object * object,
       }
       if (!gpdf_dictionary_find_bytes(colorants, bytes, length)) {
         found(c, "6.2.4.4", 1);
+      }
+    }
+    if (c->part == 4) {
+      /* The process space of an NChannel one is used too. */
+      const GPDF_Object * process =
+          get(c, get(c, attributes, "Process"), "ColorSpace");
+      if (is_name(resolve(c, gpdf_array_get(process, 0)), "ICCBased")) {
+        repeated_profile(c, gpdf_array_get(process, 1));
       }
     }
     for (size_t i = 0; i < gpdf_dictionary_count(colorants); i++) {
@@ -512,8 +658,8 @@ static void walk_state(
     c->transparent = true;
   }
   if (dictionary_of(soft) ||
-      (gpdf_object_type(blend) == GPDF_OBJECT_NAME &&
-          !is_name(blend, "Normal") && !is_name(blend, "Compatible"))) {
+      (one_of(blend, BLENDS) && !is_name(blend, "Normal") &&
+          !is_name(blend, "Compatible"))) {
     c->transparent = true;
   }
   GPDF_Ref before;
@@ -527,7 +673,7 @@ static void walk_state(
   if (second && !is_name(second, "Default")) {
     found(c, "6.2.5", 2);
   }
-  if (entry(state, "HTP")) {
+  if (entry(state, c->part == 4 ? "HTO" : "HTP")) {
     found(c, "6.2.5", 3);
   }
   halftone(c, entry(state, "HT"), false, 0);
@@ -535,7 +681,7 @@ static void walk_state(
   if (gpdf_object_type(blend) == GPDF_OBJECT_NAME && !one_of(blend, BLENDS)) {
     found(c, "6.2.10", 1);
   }
-  if (gpdf_object_type(blend) == GPDF_OBJECT_ARRAY) {
+  if (gpdf_object_type(blend) == GPDF_OBJECT_ARRAY && c->part != 4) {
     for (size_t i = 0; i < gpdf_array_count(blend); i++) {
       if (!one_of(resolve(c, gpdf_array_get(blend, i)), BLENDS)) {
         found(c, "6.2.10", 1);
@@ -1004,8 +1150,13 @@ static void walk_font(
       memset(&decoded, 0, sizeof decoded);
       if (gpdf_object_type(glyph) == GPDF_OBJECT_STREAM &&
           !failed(c, gpdf_doc_stream_decode(c->doc, glyph, &decoded))) {
-        walk_content(c, decoded.data, decoded.length, own ? own : resources,
-            own != NULL, false);
+        /* A glyph's stream may hold resources of its own. */
+        const GPDF_Object * closer = get(c, glyph, "Resources");
+        const GPDF_Object * around = c->outer;
+        c->outer = closer && own ? own : resources;
+        walk_content(c, decoded.data, decoded.length,
+            closer ? closer : own ? own : resources, closer || own, false);
+        c->outer = around;
       }
       gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
     }
@@ -1032,7 +1183,17 @@ static const GPDF_Object * resource(Check * c, const GPDF_Object * resources,
   const GPDF_Object * named = gpdf_dictionary_find_bytes(
       get(c, resources, category), bytes, length);
   if (!named) {
-    found(c, "6.2.2", 2);
+    /* A name only inherited is one thing; one defined nowhere is part 4's
+     * other. */
+    named = gpdf_dictionary_find_bytes(
+        get(c, c->outer, category), bytes, length);
+    if (named) {
+      found(c, "6.2.2", 2);
+    }
+    else {
+      own_found(c, "6.2.2", 3);
+      c->unresolved = true;
+    }
   }
   return named;
 }
@@ -1093,6 +1254,7 @@ static void walk_content(Check * c, const void * data, size_t length,
   while (c->result == GPDF_OK &&
       !failed(c, gpdf_content_next(content, &op)) && op.name) {
     Paint * paint = &stack[deep < 28 ? deep : 28];
+    c->unresolved = false;
     const GPDF_Object * first = op.count ? op.operands[0] : NULL;
     const GPDF_Object * last = op.count ? op.operands[op.count - 1] : NULL;
     size_t i = 0;
@@ -1132,6 +1294,10 @@ static void walk_content(Check * c, const void * data, size_t length,
     }
     else if (!strcmp(name, "cs") || !strcmp(name, "CS")) {
       uses = !device_of(first) && !is_name(first, "Pattern");
+      /* A space defined nowhere leaves DeviceGray. */
+      if (uses && !resource(c, resources, "ColorSpace", first)) {
+        use_device(c, GRAY, resources);
+      }
       walk_space(c, first, resources, 0);
       *(name[0] == 'C' ? &paint->stroke_set : &paint->fill_set) = true;
       const bool icc = is_icc_cmyk(c, first, resources);
@@ -1143,11 +1309,21 @@ static void walk_content(Check * c, const void * data, size_t length,
       }
     }
     else if (!strcmp(name, "scn") || !strcmp(name, "SCN")) {
+      /* A color set before any space is one of DeviceGray. */
+      if (!(name[0] == 'S' ? paint->stroke_set : paint->fill_set)) {
+        use_device(c, GRAY, resources);
+        *(name[0] == 'S' ? &paint->stroke_set : &paint->fill_set) = true;
+      }
       if (gpdf_object_type(last) == GPDF_OBJECT_NAME) {
         uses = true;
         walk_pattern(
             c, resource(c, resources, "Pattern", last), resources);
       }
+    }
+    else if ((!strcmp(name, "sc") && !paint->fill_set) ||
+        (!strcmp(name, "SC") && !paint->stroke_set)) {
+      use_device(c, GRAY, resources);
+      *(name[0] == 'S' ? &paint->stroke_set : &paint->fill_set) = true;
     }
     else if (!strcmp(name, "ri")) {
       rendering_intent(c, first);
@@ -1186,7 +1362,7 @@ static void walk_content(Check * c, const void * data, size_t length,
     }
     else if (!strcmp(name, "BDC") || !strcmp(name, "DP")) {
       uses = gpdf_object_type(last) == GPDF_OBJECT_NAME;
-      if (name[0] == 'B' && op.count > 1) {
+      if (op.count > 1) {
         property_list(c, &op, resources);
       }
     }
@@ -1225,6 +1401,9 @@ static void walk_content(Check * c, const void * data, size_t length,
         space = gpdf_dictionary_find(d, "ColorSpace");
       }
       uses = gpdf_object_type(space) == GPDF_OBJECT_NAME && !device_of(space);
+      if (uses && !resource(c, resources, "ColorSpace", space)) {
+        use_device(c, GRAY, resources);
+      }
       walk_space(c, space, resources, 0);
     }
     const bool strokes = !strcmp(name, "S") || !strcmp(name, "s") ||
@@ -1249,7 +1428,7 @@ static void walk_content(Check * c, const void * data, size_t length,
       paint->stroke_set = paint->stroke_set || strokes;
       paint->fill_set = paint->fill_set || fills;
     }
-    if (uses && !own) {
+    if (uses && !own && !c->unresolved) {
       found(c, "6.2.2", 2);
     }
     if (paint->mode == 1 &&
@@ -1276,14 +1455,18 @@ static void walk_form(
   if (!enter(c, object, AS_FORM, &before)) {
     return;
   }
-  if (entry(form, "OPI") || entry(form, "PS") ||
-      is_name(get(c, form, "Subtype2"), "PS")) {
+  if (entry(form, "OPI") ||
+      (c->part != 4 &&
+          (entry(form, "PS") || is_name(get(c, form, "Subtype2"), "PS")))) {
     found(c, "6.2.9", 1);
   }
   if (entry(form, "Ref")) {
     found(c, "6.2.9", 2);
   }
-  walk_space(c, entry(get(c, form, "Group"), "CS"), outer, 0);
+  const unsigned blend = c->blend;
+  const GPDF_Object * blend_profile = c->blend_profile;
+  const GPDF_Object * around = c->outer;
+  blending_space(c, get(c, form, "Group"), outer, false);
   associate(c, form);
   const GPDF_Object * own = get(c, form, "Resources");
   associate_resources(c, own);
@@ -1291,10 +1474,14 @@ static void walk_form(
   memset(&decoded, 0, sizeof decoded);
   if (gpdf_object_type(form) == GPDF_OBJECT_STREAM &&
       !failed(c, gpdf_doc_stream_decode(c->doc, form, &decoded))) {
+    c->outer = outer;
     walk_content(c, decoded.data, decoded.length, own ? own : outer,
         own != NULL, fresh);
   }
   gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+  c->outer = around;
+  c->blend = blend;
+  c->blend_profile = blend_profile;
   c->at = before;
 }
 
@@ -1312,6 +1499,33 @@ static void appearances(
   }
 }
 
+/* Part 4: a catalog's, page's or annotation's additional actions are those of
+ * the pointer and the focus only. */
+static void restricted_actions(Check * c, const GPDF_Object * object) {
+  static const char * const allowed[] = {"E", "X", "D", "U", "Fo", "Bl", NULL};
+  const GPDF_Object * actions = get(c, object, "AA");
+  for (size_t i = 0; i < gpdf_dictionary_count(actions); i++) {
+    if (!one_of(gpdf_dictionary_key(actions, i), allowed)) {
+      own_found(c, "6.6.3", 1);
+      return;
+    }
+  }
+}
+
+/* Part 4: the stream of a 3D annotation. */
+static void artwork(Check * c, const GPDF_Object * stream,
+    const GPDF_Object * resources) {
+  if (gpdf_object_type(stream) != GPDF_OBJECT_STREAM) {
+    return;
+  }
+  const GPDF_Object * subtype = get(c, stream, "Subtype");
+  if (c->flavor == 'E' && !is_name(subtype, "U3D") &&
+      !is_name(subtype, "PRC")) {
+    own_found(c, "6.1.6.1", 3);
+  }
+  walk_space(c, entry(stream, "ColorSpace"), resources, 0);
+}
+
 static void walk_annotation(
     Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
   GPDF_Ref before;
@@ -1323,14 +1537,19 @@ static void walk_annotation(
   static const char * const types[] = {"Text", "Link", "FreeText", "Line",
       "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline",
       "Squiggly", "StrikeOut", "Stamp", "Caret", "Ink", "Popup",
-      "FileAttachment", "Widget", "PrinterMark", "TrapNet", "Watermark",
-      "Redact", NULL};
+      "Widget", "PrinterMark", "TrapNet", "Watermark", "Redact", NULL};
   if (!dictionary_of(a)) {
     c->at = before;
     return;
   }
   associate(c, a);
-  if (!one_of(subtype, types)) {
+  const bool attached = is_name(subtype, "FileAttachment") &&
+      (c->part == 2 || c->part == 3 || c->flavor == 'F');
+  const bool later = c->part == 4 &&
+      (is_name(subtype, "Projection") ||
+          (c->flavor == 'E' &&
+              (is_name(subtype, "3D") || is_name(subtype, "RichMedia"))));
+  if (!attached && !later && !one_of(subtype, types)) {
     found(c, "6.3.1", 1);
   }
   const bool popup = is_name(subtype, "Popup");
@@ -1352,6 +1571,7 @@ static void walk_annotation(
   const GPDF_Object * ap = get(c, a, "AP");
   if (!ap) {
     if (!popup && !is_name(subtype, "Link") &&
+        !(c->part == 4 && is_name(subtype, "Projection")) &&
         !(r[0] == r[2] && r[1] == r[3])) {
       found(c, "6.3.3", 1);
     }
@@ -1381,8 +1601,26 @@ static void walk_annotation(
     }
   }
   if (is_name(subtype, "Widget")) {
-    if (entry(a, "A") || entry(a, "AA")) {
+    /* Part 4 lets a widget have additional actions. */
+    if (entry(a, "A") || (c->part != 4 && entry(a, "AA"))) {
       found(c, "6.4.1", 1);
+    }
+  }
+  if (c->part == 4) {
+    if (!is_name(subtype, "Widget")) {
+      restricted_actions(c, a);
+    }
+    const GPDF_Object * blend = get(c, a, "BM");
+    if (gpdf_object_type(blend) == GPDF_OBJECT_NAME) {
+      if (!one_of(blend, BLENDS)) {
+        found(c, "6.2.10", 1);
+      }
+      if (!is_name(blend, "Normal") && !is_name(blend, "Compatible")) {
+        c->transparent = true;
+      }
+    }
+    if (is_name(subtype, "3D")) {
+      artwork(c, get(c, a, "3DD"), resources);
     }
   }
   walk_action(c, entry(a, "A"), 0);
@@ -1419,8 +1657,8 @@ static void walk_field(Check * c, const GPDF_Object * object, int depth) {
 
 /* ---- The document ------------------------------------------------------ */
 
-static void output_intents(Check * c, const GPDF_Object * catalog) {
-  const GPDF_Object * intents = get(c, catalog, "OutputIntents");
+static void output_intents(Check * c, const GPDF_Object * of) {
+  const GPDF_Object * intents = get(c, of, "OutputIntents");
   GPDF_Ref profile = {0, 0};
   bool have = false;
   for (size_t i = 0; i < gpdf_array_count(intents); i++) {
@@ -1456,12 +1694,14 @@ static void output_intents(Check * c, const GPDF_Object * catalog) {
           : !memcmp(p + 16, "CMYK", 4)                  ? CMYK
                                                         : 0;
       if ((memcmp(p + 12, "prtr", 4) && memcmp(p + 12, "mntr", 4)) ||
-          (!color && memcmp(p + 16, "Lab ", 4)) || p[8] > 4) {
+          (!color && (c->part == 4 || memcmp(p + 16, "Lab ", 4))) ||
+          p[8] > 4) {
         found(c, "6.2.3", 1);
       }
       if (pdfa) {
         c->has_intent = true;
         c->intent = color;
+        c->intent_profile = stream;
       }
     }
     gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
@@ -1531,7 +1771,8 @@ static void optional_content(Check * c, const GPDF_Object * catalog) {
     if (!dictionary_of(configuration)) {
       continue;
     }
-    if (gpdf_object_string(name, &bytes, &length) != GPDF_OK || !length) {
+    if (gpdf_object_string(name, &bytes, &length) != GPDF_OK ||
+        (!length && c->part != 4)) {
       found(c, "6.9", 1);
     }
     for (size_t j = 0; j < i; j++) {
@@ -1588,8 +1829,21 @@ static void walk_page(Check * c, size_t index) {
   }
   if (entry(d, "AA")) {
     found(c, "6.5.2", 2);
+    if (c->part == 4) {
+      restricted_actions(c, d);
+    }
     additional_actions(c, d);
   }
+  /* Part 4 lets a page have an output intent of its own. */
+  const bool has_intent = c->has_intent;
+  const unsigned intent = c->intent;
+  const GPDF_Object * intent_profile = c->intent_profile;
+  if (c->part == 4) {
+    output_intents(c, d);
+  }
+  c->outer = NULL;
+  c->blend = 0;
+  c->blend_profile = NULL;
   static const char * const boxes[] = {
       "MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"};
   for (size_t b = 0; b < 5; b++) {
@@ -1612,7 +1866,7 @@ static void walk_page(Check * c, size_t index) {
   const GPDF_Object * group = get(c, d, "Group");
   const bool grouped = is_name(get(c, group, "S"), "Transparency");
   if (grouped) {
-    walk_space(c, entry(group, "CS"), resources, 0);
+    blending_space(c, group, resources, true);
   }
   GPDF_Decoded decoded;
   memset(&decoded, 0, sizeof decoded);
@@ -1631,6 +1885,42 @@ static void walk_page(Check * c, size_t index) {
       !(grouped && entry(group, "CS"))) {
     found(c, "6.2.10", 2);
   }
+  c->has_intent = has_intent;
+  c->intent = intent;
+  c->intent_profile = intent_profile;
+}
+
+/* Part 4's rules about the trailer's Info and the catalog's Version, and level
+ * f's about the name dictionary. */
+static void fourth_document(Check * c, const GPDF_Object * trailer,
+    const GPDF_Object * catalog) {
+  if (entry(trailer, "Info")) {
+    if (!entry(catalog, "PieceInfo")) {
+      own_found(c, "6.1.3", 4);
+    }
+    const GPDF_Object * info = dictionary_of(get(c, trailer, "Info"));
+    if (info &&
+        (gpdf_dictionary_count(info) != 1 || !entry(info, "ModDate"))) {
+      own_found(c, "6.1.3", 5);
+    }
+  }
+  const GPDF_Object * version = get(c, catalog, "Version");
+  if (version) {
+    const uint8_t * bytes = NULL;
+    size_t length = 0;
+    if (gpdf_object_name(version, &bytes, &length) != GPDF_OK &&
+        gpdf_object_string(version, &bytes, &length) != GPDF_OK) {
+      length = 0;
+    }
+    if (length != 3 || bytes[0] != '2' || bytes[1] != '.' || bytes[2] < '0' ||
+        bytes[2] > '9') {
+      own_found(c, "6.1.12", 1);
+    }
+  }
+  if (c->flavor == 'F' &&
+      !entry(get(c, catalog, "Names"), "EmbeddedFiles")) {
+    own_found(c, "6.9", 5);
+  }
 }
 
 static void walk_document(Check * c, GPDF_CheckLevel level) {
@@ -1640,13 +1930,17 @@ static void walk_document(Check * c, GPDF_CheckLevel level) {
   (void)gpdf_object_reference(root, &c->at);
   (void)failed(c, gpdf_pdfa_check_metadata(c->doc, c->report, level));
   associate(c, catalog);
-  /* The structure tree answers to level A, and to the associated files of
-   * PDF/A-3. */
-  if (gpdf_pdfa_conformance(level) == 'A' || gpdf_pdfa_part(level) == 3) {
+  /* The structure tree answers to level A, to the associated files of PDF/A-3
+   * and to part 4's ActualText. */
+  if (c->flavor == 'A' || c->part >= 3) {
     (void)failed(c,
         gpdf_pdfa_check_tree(c->doc, c->report, c->associated, c->limit));
   }
   output_intents(c, catalog);
+  if (c->part == 4) {
+    fourth_document(c, trailer, catalog);
+    restricted_actions(c, catalog);
+  }
   if (entry(catalog, "AA")) {
     found(c, "6.5.2", 1);
     additional_actions(c, catalog);
@@ -1762,6 +2056,8 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
     c->seen = seen;
     c->associated = associated;
     c->limit = limit;
+    c->part = gpdf_pdfa_part(level);
+    c->flavor = gpdf_pdfa_conformance(level);
     c->page = GPDF_NO_PAGE;
     result = gpdf_pdfa_check_file(doc, report);
     if (result == GPDF_OK) {

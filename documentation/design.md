@@ -785,12 +785,13 @@ to state it.
 ## Checking against PDF/A
 
 `gpdf_check()` (check.h) reads a document and lists what breaks which
-clause of ISO 19005-2 or ISO 19005-3, at level A, B or U. It does not say that
-a document conforms: the report's rules say which requirements it looks at,
-which need a library that reads font programs (`gpdf_check_report_add()` is
-how one adds what it finds), and which nothing here looks at. Under part 2 an
-embedded file that claims part 1 is taken at its word, and one that claims
-part 2 is checked in turn, two documents deep.
+clause of ISO 19005-2 or ISO 19005-3, at level A, B or U, or of ISO 19005-4
+and its levels e and f. It does not say that a document conforms: the report's
+rules say which requirements it looks at, which need a library that reads font
+programs (`gpdf_check_report_add()` is how one adds what it finds), and which
+nothing here looks at. Under parts 2 and 4 an embedded file that claims part 1
+is taken at its word, and one that claims part 2, or under part 4 plain part 4,
+is checked at the level it claims, two documents deep.
 
 The text of the standard is not at hand, so each rule was established by
 behavior: veraPDF's verdicts on its own test files, and the description it
@@ -825,6 +826,24 @@ its structure types are standard or role mapped to standard ones, and that its
 tree; whether the content is tagged as it should be is not asked. The role map
 is read as veraPDF reads it, which differs from PDF/UA's reading: a type that
 is not standard stops at the first standard type reached.
+
+Part 4 is numbered differently and is built on PDF 2.0. Its rules have their
+own table (`pdfa4_rules.inc`); where one is a rule of part 2 under another
+number, the check finds it under part 2's and `pdfa_parts.c` renames it, so a
+caller adding a finding uses the numbers of the report's own level. Part 4
+drops the limits on sizes, the rules about schemas in XMP, about signatures and
+rendering intents. It adds that there is no `Info` without a `PieceInfo`, that
+`ActualText` holds no private use code point, and that a name a content stream
+uses is defined by that stream's own resources. A page may have an output
+intent of its own, and a page's or isolated group's blending space says what
+DeviceRGB and DeviceCMYK mean. Level e allows 3D artwork, level f wants
+embedded files and allows them to be of any kind. `gpdf_doc_set_pdfa()` writes
+the identification of part 4, with its `pdfaid:rev`; a producer also has to
+leave out the information dictionary.
+
+A name that no resource dictionary defines, not even one around the stream, is
+no finding under parts 2 and 3: veraPDF reports only what the missing name
+leaves in use.
 
 ### Metadata
 

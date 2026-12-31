@@ -175,7 +175,13 @@ TEST(Pdfa, TokensAreWithinTheirLimits) {
 TEST(Pdfa, OperatorsAndResources) {
   BREAKS(page_of("BX 1 zz EX", ""), "6.2.2-1");
   KEEPS(page_of("BX EX", ""), "6.2.2-1");
-  BREAKS(page_of("/G gs", ""), "6.2.2-2");
+  /* A name defined around the stream but not by it; one defined nowhere is
+   * no rule of part 2. */
+  BREAKS(page_of("/F1 Do", "/XObject <</F1 5 0 R>>",
+             {stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]",
+                 "/F1 Do")}),
+      "6.2.2-2");
+  KEEPS(page_of("/G gs", ""), "6.2.2-2");
   KEEPS(page_of("/G gs", "/ExtGState <</G <<>>>>"), "6.2.2-2");
   BREAKS(page_of("/Perceptually ri", ""), "6.2.6-1");
   KEEPS(page_of("/Perceptual ri", ""), "6.2.6-1");
@@ -1154,6 +1160,229 @@ TEST(Pdfa, LevelAWantsLanguageTags) {
   EXPECT_TRUE(bad(tagged("P", "", "/Lang (en_US)")));
   EXPECT_TRUE(bad(tagged("P", "", "", "", "/P <</Lang (en_US)>> BDC EMC")));
   EXPECT_FALSE(bad(tagged("P", "", "", "", "/P <</Lang (en_US)>> DP")));
+}
+
+/** A part 4 identification: the year of the revision and, for levels e and f,
+ * the letter. */
+string fourth(const string & level = "", const string & rev = "2020") {
+  return claimed("4", level, "pdfaid:rev=\"" + rev + "\"");
+}
+
+/** What a one-page document breaks at a level of part 4. */
+std::set<string> at4(const string & content, const string & resources,
+    std::vector<string> more = {}, const string & page = "",
+    const string & catalog = "", GPDF_CheckLevel level = GPDF_CHECK_PDFA_4) {
+  return broken(page_of(content, resources, more, page, catalog), level);
+}
+
+TEST(Pdfa4, TheRulesAreItsOwn) {
+  for (GPDF_CheckLevel level : {GPDF_CHECK_PDFA_4, GPDF_CHECK_PDFA_4E,
+           GPDF_CHECK_PDFA_4F}) {
+    EXPECT_GT(gpdf_check_rule_count(level), 90u);
+  }
+  Loaded l(page_of("", ""));
+  GPDF_CheckReport * report = nullptr;
+  ASSERT_EQ(gpdf_check(l.doc, GPDF_CHECK_PDFA_4, &report), GPDF_OK);
+  EXPECT_EQ(gpdf_check_report_add(
+                report, "6.2.10.9", 1, GPDF_Ref{1, 0}, 0),
+      GPDF_OK);
+  EXPECT_EQ(gpdf_check_report_add(
+                report, "6.2.11.8", 1, GPDF_Ref{1, 0}, 0),
+      GPDF_ERR_INVALID);
+  gpdf_check_report_destroy(report);
+}
+
+TEST(Pdfa4, TheHeaderTheTrailerAndTheCatalog) {
+  const string good = page_of("", "");
+  EXPECT_TRUE(has(broken(good, GPDF_CHECK_PDFA_4), "6.1.2-1"));
+  string two = good;
+  two.replace(two.find("%PDF-1."), 8, "%PDF-2.0");
+  EXPECT_FALSE(has(broken(two, GPDF_CHECK_PDFA_4), "6.1.2-1"));
+  const auto info = [](const string & dictionary, const string & catalog) {
+    return broken(file({"<</Type /Catalog /Pages 2 0 R " + catalog + ">>",
+                           PAGES, PAGE, dictionary},
+                      " /ID [<01> <02>] /Info 4 0 R"),
+        GPDF_CHECK_PDFA_4);
+  };
+  EXPECT_TRUE(has(info("<</ModDate (D:2020)>>", ""), "6.1.3-4"));
+  EXPECT_FALSE(has(info("<</ModDate (D:2020)>>", "/PieceInfo <<>>"),
+      "6.1.3-4"));
+  EXPECT_FALSE(has(info("<</ModDate (D:2020)>>", ""), "6.1.3-5"));
+  EXPECT_TRUE(has(info("<</Title (x)>>", ""), "6.1.3-5"));
+  EXPECT_FALSE(has(at4("", "", {}, "", "/Version /2.1"), "6.1.12-1"));
+  EXPECT_TRUE(has(at4("", "", {}, "", "/Version /1.7"), "6.1.12-1"));
+  EXPECT_TRUE(has(at4("", "", {}, "", "/Version /2.00"), "6.1.12-1"));
+}
+
+TEST(Pdfa4, TheIdentification) {
+  const auto of = [](const string & metadata, GPDF_CheckLevel level) {
+    return at4("", "", {metadata}, "", "/Metadata 5 0 R", level);
+  };
+  for (const char * rule : {"6.7.3-2", "6.7.3-3", "6.7.3-5"}) {
+    EXPECT_FALSE(has(of(fourth(), GPDF_CHECK_PDFA_4), rule)) << rule;
+  }
+  EXPECT_TRUE(has(of(claimed("2", ""), GPDF_CHECK_PDFA_4), "6.7.3-2"));
+  EXPECT_TRUE(has(of(claimed("4", ""), GPDF_CHECK_PDFA_4), "6.7.3-5"));
+  EXPECT_TRUE(has(of(fourth("", "2021"), GPDF_CHECK_PDFA_4), "6.7.3-5"));
+  EXPECT_TRUE(has(of(fourth("E"), GPDF_CHECK_PDFA_4), "6.7.3-3"));
+  EXPECT_FALSE(has(of(fourth("E"), GPDF_CHECK_PDFA_4E), "6.7.3-3"));
+  EXPECT_TRUE(has(of(fourth("e"), GPDF_CHECK_PDFA_4E), "6.7.3-3"));
+  EXPECT_TRUE(has(of(fourth(), GPDF_CHECK_PDFA_4F), "6.7.3-3"));
+  EXPECT_FALSE(has(of(fourth("F"), GPDF_CHECK_PDFA_4F), "6.7.3-3"));
+  /* What part 2 asks of a packet, under part 4's numbers. */
+  EXPECT_TRUE(
+      has(of(stream("/Type /Metadata /Subtype /XML", "<no"),
+              GPDF_CHECK_PDFA_4),
+          "6.7.2.1-4"));
+}
+
+TEST(Pdfa4, NamesAreDefinedByTheStreamsOwnResources) {
+  const std::set<string> nowhere = at4("/G gs", "");
+  EXPECT_TRUE(has(nowhere, "6.2.2-3"));
+  EXPECT_FALSE(has(nowhere, "6.2.2-2"));
+  const std::set<string> inherited = at4("/F1 Do", "/XObject <</F1 5 0 R>>",
+      {stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "/F1 Do")});
+  EXPECT_TRUE(has(inherited, "6.2.2-2"));
+  EXPECT_FALSE(has(inherited, "6.2.2-3"));
+  /* A form with resources of its own that lack the name. */
+  const std::set<string> around = at4("/F1 Do", "/XObject <</F1 5 0 R>>",
+      {stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources <<>>",
+          "/F1 Do")});
+  EXPECT_TRUE(has(around, "6.2.2-2"));
+  EXPECT_FALSE(has(around, "6.2.2-3"));
+}
+
+TEST(Pdfa4, TheGraphicsState) {
+  const auto state = [](const string & entries) {
+    return at4("/G gs", "/ExtGState <</G <<" + entries + ">>>>");
+  };
+  EXPECT_TRUE(has(state("/HTO [0 0]"), "6.2.5-3"));
+  EXPECT_FALSE(has(state("/HTP [0 0]"), "6.2.5-3"));
+  EXPECT_TRUE(has(state("/BM /Foo"), "6.2.9-1"));
+}
+
+TEST(Pdfa4, APageHasItsOwnOutputIntentAndBlendingSpace) {
+  const string content = "0 0 0 rg 0 0 1 1 re f";
+  const string rgb = "/Group <</S /Transparency /CS [/CalRGB <</WhitePoint "
+                     "[1 1 1]>>]>>";
+  EXPECT_TRUE(has(at4(content, ""), "6.2.4.3-2"));
+  EXPECT_FALSE(has(at4(content, "", {}, rgb), "6.2.4.3-2"));
+  /* A group's device space names none to blend in. */
+  EXPECT_TRUE(has(at4(content, "", {},
+                      "/Group <</S /Transparency /CS /DeviceRGB>>"),
+      "6.2.4.3-2"));
+  /* A form's group blends in its own space only when isolated. */
+  const auto form = [&content](const string & isolated) {
+    return at4("/F1 Do", "/XObject <</F1 5 0 R>>",
+        {stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group <</S "
+                "/Transparency /CS [/CalRGB <</WhitePoint [1 1 1]>>] " +
+                     isolated + ">>",
+            content)});
+  };
+  EXPECT_FALSE(has(form("/I true"), "6.2.4.3-2"));
+  EXPECT_TRUE(has(form(""), "6.2.4.3-2"));
+  string profile(128, '\0');
+  profile.replace(8, 1, "\x02");
+  profile.replace(12, 4, "mntr");
+  profile.replace(16, 4, "RGB ");
+  profile.replace(36, 4, "acsp");
+  const string intent = "/OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 "
+                        "/DestOutputProfile 5 0 R>>]";
+  EXPECT_FALSE(has(at4(content, "", {stream("/N 3", profile)}, intent),
+      "6.2.4.3-2"));
+}
+
+TEST(Pdfa4, AProfileInForceIsNotRepeatedAsACmykSpace) {
+  const auto profile = [](char id) {
+    string p(128, '\0');
+    p.replace(8, 1, "\x02");
+    p.replace(12, 4, "prtr");
+    p.replace(16, 4, "CMYK");
+    p.replace(36, 4, "acsp");
+    p[84] = id;
+    return stream("/N 4", p);
+  };
+  const auto of = [&profile](char used, char intended) {
+    return at4("/C cs 0 0 0 0 scn 0 0 1 1 re f",
+        "/ColorSpace <</C [/ICCBased 5 0 R]>>",
+        {profile(used), profile(intended)}, "",
+        "/OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 "
+        "/DestOutputProfile 6 0 R>>]");
+  };
+  EXPECT_TRUE(has(of(1, 1), "6.2.4.2-3"));
+  EXPECT_TRUE(has(of(0, 1), "6.2.4.2-3"));
+  EXPECT_FALSE(has(of(1, 2), "6.2.4.2-3"));
+}
+
+TEST(Pdfa4, AnnotationsAndActions) {
+  const auto annotation = [](const string & entries, GPDF_CheckLevel level) {
+    return at4("", "", {"<</Type /Annot " + entries + ">>"},
+        "/Annots [5 0 R]", "", level);
+  };
+  const string solid = " /Subtype /3D /F 4 /Rect [0 0 0 0]";
+  EXPECT_TRUE(has(annotation(solid, GPDF_CHECK_PDFA_4), "6.3.1-1"));
+  EXPECT_FALSE(has(annotation(solid, GPDF_CHECK_PDFA_4E), "6.3.1-1"));
+  EXPECT_FALSE(has(annotation("/Subtype /FileAttachment /F 4 /Rect [0 0 0 0]",
+                       GPDF_CHECK_PDFA_4F),
+      "6.3.1-1"));
+  EXPECT_FALSE(has(annotation("/Subtype /Projection /F 4 /Rect [0 0 9 9]",
+                       GPDF_CHECK_PDFA_4),
+      "6.3.3-1"));
+  const string moves = "/Subtype /Widget /F 4 /Rect [0 0 0 0] /AA <</O <<>>>>";
+  EXPECT_FALSE(has(annotation(moves, GPDF_CHECK_PDFA_4), "6.4.1-1"));
+  EXPECT_FALSE(has(annotation(moves, GPDF_CHECK_PDFA_4), "6.6.3-1"));
+  EXPECT_TRUE(has(at4("", "", {}, "/AA <</O <<>>>>"), "6.6.3-1"));
+  EXPECT_FALSE(has(at4("", "", {}, "/AA <</E <<>>>>"), "6.6.3-1"));
+  const auto act = [](const string & type, GPDF_CheckLevel level) {
+    return has(at4("", "", {}, "", "/OpenAction <</S /" + type + ">>", level),
+        "6.6.1-1");
+  };
+  EXPECT_FALSE(act("JavaScript", GPDF_CHECK_PDFA_4));
+  EXPECT_TRUE(act("Launch", GPDF_CHECK_PDFA_4));
+  EXPECT_TRUE(act("Nothing", GPDF_CHECK_PDFA_4));
+  EXPECT_TRUE(act("GoTo3DView", GPDF_CHECK_PDFA_4));
+  EXPECT_FALSE(act("GoTo3DView", GPDF_CHECK_PDFA_4E));
+}
+
+TEST(Pdfa4, ActualTextHasNoPrivateUse) {
+  const auto of = [](const string & text) {
+    return has(at4("/Span <</ActualText <" + text + ">>> BDC EMC", ""),
+        "6.2.10.8-1");
+  };
+  EXPECT_TRUE(of("FEFFE000"));
+  EXPECT_TRUE(of("FEFFDB80DC00"));
+  EXPECT_TRUE(of("EFBBBFEE8080"));
+  EXPECT_FALSE(of("FEFF0041"));
+  EXPECT_FALSE(of("FEFFF900"));
+  EXPECT_TRUE(has(at4("", "",
+                      {"<</Type /StructTreeRoot /K 6 0 R>>",
+                          "<</Type /StructElem /S /P /P 5 0 R /ActualText "
+                          "<FEFFE000>>>"},
+                      "", "/StructTreeRoot 5 0 R"),
+      "6.2.10.8-1"));
+}
+
+TEST(Pdfa4, EmbeddedFiles) {
+  const string named = "/Type /Filespec /F (a) /UF (a) /EF <</F 6 0 R>> ";
+  const auto of = [](const string & specification, GPDF_CheckLevel level) {
+    return broken(attached(specification, "/AF [5 0 R]"), level);
+  };
+  EXPECT_TRUE(has(of(named, GPDF_CHECK_PDFA_4), "6.9-4"));
+  EXPECT_FALSE(has(of(named + "/AFRelationship /Data", GPDF_CHECK_PDFA_4),
+      "6.9-4"));
+  /* A specification with no file says nothing of how it is related. */
+  EXPECT_FALSE(has(of("/Type /Filespec /F (a)", GPDF_CHECK_PDFA_4), "6.9-4"));
+  EXPECT_TRUE(has(of(named, GPDF_CHECK_PDFA_4), "6.9-3"));
+  EXPECT_FALSE(has(of(named, GPDF_CHECK_PDFA_4F), "6.9-3"));
+  EXPECT_TRUE(has(of(named, GPDF_CHECK_PDFA_4F), "6.9-5"));
+  EXPECT_FALSE(has(at4("", "", {}, "", "/Names <</EmbeddedFiles <<>>>>",
+                       GPDF_CHECK_PDFA_4F),
+      "6.9-5"));
+  EXPECT_TRUE(has(at4("", "",
+                      {"<</Subtype /3D /F 4 /Rect [0 0 0 0] /3DD 6 0 R>>",
+                          stream("/Type /3D /Subtype /Foo", "x")},
+                      "/Annots [5 0 R]", "", GPDF_CHECK_PDFA_4E),
+      "6.1.6.1-3"));
 }
 
 } // namespace

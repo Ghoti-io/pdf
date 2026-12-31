@@ -1015,16 +1015,22 @@ static GPDF_Result claim(GPDF_Doc * doc, const char * ns, const char * prefix,
 }
 
 GPDF_Result gpdf_doc_set_pdfa(GPDF_Doc * doc, int part, char conformance) {
-  if (!doc || part < 1 || part > 3 ||
-      (conformance != 'A' && conformance != 'B' &&
-          !(conformance == 'U' && part > 1))) {
+  const bool early = part >= 1 && part <= 3 &&
+      (conformance == 'A' || conformance == 'B' ||
+          (conformance == 'U' && part > 1));
+  const bool fourth = part == 4 &&
+      (!conformance || conformance == 'E' || conformance == 'F');
+  if (!doc || (!early && !fourth)) {
     return GPDF_ERR_INVALID;
   }
   const char number[2] = {(char)('0' + part), 0};
   const char level[2] = {conformance, 0};
-  const char * const locals[] = {"part", "conformance"};
-  const char * const values[] = {number, level};
-  return claim(doc, PDFAID, "pdfaid", locals, values, 2);
+  /* Part 4 states the year of its revision, and a conformance only for its
+   * levels e and f; the other parts have no such year. */
+  const char * const locals[] = {"part", "conformance", "rev"};
+  const char * const values[] = {
+      number, conformance ? level : NULL, fourth ? "2020" : NULL};
+  return claim(doc, PDFAID, "pdfaid", locals, values, 3);
 }
 
 GPDF_Result gpdf_doc_set_pdfua(GPDF_Doc * doc, int part) {

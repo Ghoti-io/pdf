@@ -116,12 +116,14 @@ GPDF_API GPDF_Result gpdf_doc_set_metadata(GPDF_Doc * doc,
 
 /**
  * State in the XMP metadata that the document follows PDF/A (ISO 19005), as
- * `pdfaid:part` and `pdfaid:conformance`, keeping everything else there.  This
- * is the claim only: nothing about the document is checked or changed.
+ * `pdfaid:part` and `pdfaid:conformance` (for part 4, `pdfaid:rev` too),
+ * keeping everything else there.  This is the claim only: nothing about the
+ * document is checked or changed.
  *
  * @param doc The document.
- * @param part The part of the standard, 1 to 3.
- * @param conformance 'A', 'B', or for parts 2 and 3 'U'.
+ * @param part The part of the standard, 1 to 4.
+ * @param conformance 'A', 'B', or for parts 2 and 3 'U'; for part 4, 0, or 'E'
+ *   or 'F' for its levels e and f.
  * @return ::GPDF_OK; ::GPDF_ERR_INVALID for a part or level there is not;
  *   otherwise as gpdf_doc_set_metadata().
  */

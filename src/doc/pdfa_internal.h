@@ -31,8 +31,20 @@
 bool gpdf_pdfa_found(GPDF_CheckReport * report, const char * clause, int test,
     GPDF_Ref object, size_t page);
 
+/* Add a finding under the numbers of the report's own part, without
+ * translating them; false once memory has run out. */
+bool gpdf_pdfa_own(GPDF_CheckReport * report, const char * clause, int test,
+    GPDF_Ref object, size_t page);
+
+/* Turn a rule numbered as PDF/A-2's into the same rule of `part`; false where
+ * the part does not ask it. */
+bool gpdf_pdfa_translate(int part, const char ** clause, int * test);
+
 /* How deep documents embedded in documents are read. */
 #define GPDF_PDFA_MOST_NESTING 2
+
+/* Whether a text string holds a code point of a private use area. */
+bool gpdf_pdfa_private_use(const GPDF_Object * text);
 
 /* What a metadata stream says of PDF/UA. */
 typedef struct {

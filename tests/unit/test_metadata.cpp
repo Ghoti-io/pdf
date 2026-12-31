@@ -256,6 +256,8 @@ TEST(Metadata, ThePdfaClaimIsStated) {
   EXPECT_EQ(gpdf_doc_set_pdfa(nullptr, 2, 'B'), GPDF_ERR_INVALID);
   EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 0, 'B'), GPDF_ERR_INVALID);
   EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 4, 'B'), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 3, 0), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 5, 0), GPDF_ERR_INVALID);
   EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 1, 'U'), GPDF_ERR_INVALID);
   EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 2, 'C'), GPDF_ERR_INVALID);
   ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 2, 'U'), GPDF_OK);
@@ -267,6 +269,17 @@ TEST(Metadata, ThePdfaClaimIsStated) {
   EXPECT_FALSE(holds(out, ">2</pdfaid:part>"));
   EXPECT_FALSE(holds(out, ">U</pdfaid:conformance>"));
   EXPECT_TRUE(holds(out, "mine"));
+  /* Part 4 states the year of its revision, and a level only if it is e or
+   * f. */
+  ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 4, 'E'), GPDF_OK);
+  const string fourth = saved(l);
+  EXPECT_TRUE(holds(fourth, ">4</pdfaid:part>"));
+  EXPECT_TRUE(holds(fourth, ">2020</pdfaid:rev>"));
+  EXPECT_TRUE(holds(fourth, ">E</pdfaid:conformance>"));
+  ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 4, 0), GPDF_OK);
+  EXPECT_FALSE(holds(saved(l), "pdfaid:conformance>"));
+  ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 2, 'B'), GPDF_OK);
+  EXPECT_FALSE(holds(saved(l), "pdfaid:rev>"));
   /* A document with no metadata is given some. */
   Loaded bare(document("", ""));
   ASSERT_EQ(gpdf_doc_set_pdfa(bare.doc, 1, 'B'), GPDF_OK);

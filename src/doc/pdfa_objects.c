@@ -134,25 +134,43 @@ static void filters(Walk * w, const GPDF_Object * stream, GPDF_Ref at) {
   }
 }
 
-/* Whether a document claims to be PDF/A of part `part`. */
-static bool claims(GPDF_Doc * doc, const char * part) {
+/* A property of a document's PDF/A identification, or NULL. */
+static const char * identified(GPDF_Doc * doc, const char * name) {
   size_t count = 0;
   if (gpdf_doc_xmp_property_count(doc, &count) != GPDF_OK) {
-    return false;
+    return NULL;
   }
   for (size_t i = 0; i < count; i++) {
     GPDF_XmpProperty p;
     if (gpdf_doc_xmp_property(doc, i, &p) == GPDF_OK && p.name && p.ns &&
         !strcmp(p.ns, "http://www.aiim.org/pdfa/ns/id/") &&
-        !strcmp(p.name, "part") && p.item_count == 1 && p.items[0]) {
-      return !strcmp(p.items[0], part);
+        !strcmp(p.name, name) && p.item_count == 1) {
+      return p.items[0];
     }
+  }
+  return NULL;
+}
+
+/* The level a document embedded in one of `part` is checked at, by what it
+ * claims; false where it claims nothing that may be embedded there. */
+static bool claimed_level(GPDF_Doc * doc, int part, GPDF_CheckLevel * level) {
+  const char * claimed = identified(doc, "part");
+  const char * conformance = identified(doc, "conformance");
+  if (claimed && !strcmp(claimed, "2")) {
+    *level = conformance && !strcmp(conformance, "A") ? GPDF_CHECK_PDFA_2A
+        : conformance && !strcmp(conformance, "U") ? GPDF_CHECK_PDFA_2U
+                                                   : GPDF_CHECK_PDFA_2B;
+    return true;
+  }
+  if (claimed && part == 4 && !strcmp(claimed, "4") && !conformance) {
+    *level = GPDF_CHECK_PDFA_4;
+    return true;
   }
   return false;
 }
 
-/* 6.8: an embedded file is PDF/A-1, taken at its word, or PDF/A-2, which is
- * checked. */
+/* 6.8 of part 2 and 6.9 of part 4: an embedded file is PDF/A-1, taken at its
+ * word, or of a later part allowed there, which is checked. */
 static bool conforming(Walk * w, const void * data, size_t length) {
   const GPDF_Allocator * a = gpdf_doc_allocator(w->doc);
   GPDF_Source * source = NULL;
@@ -164,16 +182,18 @@ static bool conforming(Walk * w, const void * data, size_t length) {
     result = gpdf_doc_load(a, source, NULL, &inner);
   }
   if (result == GPDF_OK) {
-    if (claims(inner, "1")) {
+    const char * part = identified(inner, "part");
+    GPDF_CheckLevel level;
+    if (part && !strcmp(part, "1")) {
       good = true;
     }
-    else if (claims(inner, "2") && w->nesting < GPDF_PDFA_MOST_NESTING) {
-      result = gpdf_pdfa_check_nested(
-          inner, GPDF_CHECK_PDFA_2B, w->nesting + 1, &report);
-      good = result == GPDF_OK && !gpdf_check_finding_count(report);
-    }
-    else {
-      good = claims(inner, "2");
+    else if (claimed_level(inner, w->part, &level)) {
+      /* Past the depth looked into, the claim is taken. */
+      good = true;
+      if (w->nesting < GPDF_PDFA_MOST_NESTING) {
+        result = gpdf_pdfa_check_nested(inner, level, w->nesting + 1, &report);
+        good = result == GPDF_OK && !gpdf_check_finding_count(report);
+      }
     }
   }
   if (result == GPDF_ERR_OOM) {
@@ -249,8 +269,14 @@ static void embedded(Walk * w, const GPDF_Object * specification,
     found(w, "6.8", 2, at);
   }
   mime_types(w, files, at);
-  /* Only PDF/A-2 asks what an embedded file is. */
-  if (w->part != 2) {
+  /* Part 4 asks the relationship of the files that are embedded. */
+  if (w->part == 4 &&
+      gpdf_object_type(get(w, specification, "AFRelationship")) !=
+          GPDF_OBJECT_NAME) {
+    found(w, "6.8", 3, at);
+  }
+  /* Parts 2 and 4 ask what an embedded file is. */
+  if (w->part == 3) {
     return;
   }
   const GPDF_Object * stream = get(w, files, "UF");
@@ -455,7 +481,7 @@ GPDF_Result gpdf_pdfa_check_objects(GPDF_Doc * doc, GPDF_CheckReport * report,
   if (w.result == GPDF_OK) {
     signatures(&w);
   }
-  if (w.result == GPDF_OK && w.part >= 3) {
+  if (w.result == GPDF_OK && w.part == 3) {
     specifications(&w);
   }
   a->free_fn(a->ctx, w.items);

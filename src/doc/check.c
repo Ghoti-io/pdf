@@ -31,6 +31,11 @@ static const gpdf_LevelRule PDFA_RULES[] = {
 };
 #define PDFA_COUNT (sizeof PDFA_RULES / sizeof PDFA_RULES[0])
 
+static const gpdf_LevelRule PDFA4_RULES[] = {
+#include "pdfa4_rules.inc"
+};
+#define PDFA4_COUNT (sizeof PDFA4_RULES / sizeof PDFA4_RULES[0])
+
 static const GPDF_CheckRule UA_RULES[] = {
 #include "check_ua_rules.inc"
 };
@@ -56,6 +61,10 @@ int gpdf_pdfa_part(GPDF_CheckLevel level) {
   case GPDF_CHECK_PDFA_3B:
   case GPDF_CHECK_PDFA_3U:
     return 3;
+  case GPDF_CHECK_PDFA_4:
+  case GPDF_CHECK_PDFA_4E:
+  case GPDF_CHECK_PDFA_4F:
+    return 4;
   default:
     return 0;
   }
@@ -72,6 +81,10 @@ char gpdf_pdfa_conformance(GPDF_CheckLevel level) {
   case GPDF_CHECK_PDFA_2U:
   case GPDF_CHECK_PDFA_3U:
     return 'U';
+  case GPDF_CHECK_PDFA_4E:
+    return 'E';
+  case GPDF_CHECK_PDFA_4F:
+    return 'F';
   default:
     return 0;
   }
@@ -82,7 +95,8 @@ static size_t table_size(GPDF_CheckLevel level) {
   if (level == GPDF_CHECK_PDFUA_1) {
     return UA_COUNT;
   }
-  return gpdf_pdfa_part(level) ? PDFA_COUNT : 0;
+  const int part = gpdf_pdfa_part(level);
+  return !part ? 0 : part == 4 ? PDFA4_COUNT : PDFA_COUNT;
 }
 
 /* A rule of that table, or NULL where the level does not ask it. */
@@ -90,7 +104,9 @@ static const GPDF_CheckRule * table_rule(GPDF_CheckLevel level, size_t at) {
   if (level == GPDF_CHECK_PDFUA_1) {
     return &UA_RULES[at];
   }
-  return PDFA_RULES[at].levels & (1u << level) ? &PDFA_RULES[at].rule : NULL;
+  const gpdf_LevelRule * table =
+      gpdf_pdfa_part(level) == 4 ? PDFA4_RULES : PDFA_RULES;
+  return table[at].levels & (1u << level) ? &table[at].rule : NULL;
 }
 
 size_t gpdf_check_rule_count(GPDF_CheckLevel level) {
@@ -199,7 +215,13 @@ GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
 
 bool gpdf_pdfa_found(GPDF_CheckReport * report, const char * clause, int test,
     GPDF_Ref object, size_t page) {
-  /* A rule the level does not ask is dropped. */
+  /* A rule the part or the level does not ask is dropped. */
+  return !gpdf_pdfa_translate(gpdf_pdfa_part(report->level), &clause, &test) ||
+      gpdf_pdfa_own(report, clause, test, object, page);
+}
+
+bool gpdf_pdfa_own(GPDF_CheckReport * report, const char * clause, int test,
+    GPDF_Ref object, size_t page) {
   return gpdf_check_report_add(report, clause, test, object, page) !=
       GPDF_ERR_OOM;
 }

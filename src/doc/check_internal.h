@@ -37,6 +37,10 @@ typedef struct {
 #define LEVELS_2 (GPDF_AT(2A) | GPDF_AT(2B) | GPDF_AT(2U))
 #define LEVELS_3 (GPDF_AT(3A) | GPDF_AT(3B) | GPDF_AT(3U))
 #define LEVELS_23 (LEVELS_2 | LEVELS_3)
+#define LEVELS_4 (GPDF_AT(4))
+#define LEVELS_4E (GPDF_AT(4E))
+#define LEVELS_4F (GPDF_AT(4F))
+#define LEVELS_4ALL (LEVELS_4 | LEVELS_4E | LEVELS_4F)
 #define LEVELS_A (GPDF_AT(2A) | GPDF_AT(3A))
 #define LEVELS_U (LEVELS_A | GPDF_AT(2U) | GPDF_AT(3U))
 

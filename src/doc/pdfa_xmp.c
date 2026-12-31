@@ -1233,18 +1233,22 @@ static void check_properties(
   }
 }
 
+/* The identification's schema is there with any of its properties. */
+static bool identifies(const Value * all) {
+  const Named * any = all ? all->fields : NULL;
+  while (any && strcmp(any->ns, PDFAID)) {
+    any = any->next;
+  }
+  return any != NULL;
+}
+
 /* The identification of the catalog's metadata (6.6.4); `all` is NULL when
  * it could not be read. */
 static void identification(
     Packet * p, const Value * all, GPDF_CheckLevel level) {
   const Named * part = field(all, PDFAID, "part");
   const Named * conformance = field(all, PDFAID, "conformance");
-  /* The schema is there with any of its properties. */
-  const Named * any = all ? all->fields : NULL;
-  while (any && strcmp(any->ns, PDFAID)) {
-    any = any->next;
-  }
-  if (!any) {
+  if (!identifies(all)) {
     found(p, "6.6.4", 1);
     return;
   }
@@ -1284,6 +1288,44 @@ static void identification(
     if (named && strcmp(named->prefix, "pdfaid")) {
       found(p, "6.6.4", 6 + i);
     }
+  }
+}
+
+static void own(Packet * p, int test) {
+  if (!gpdf_pdfa_own(p->report, "6.7.3", test, p->at, GPDF_NO_PAGE)) {
+    p->reader->result = GPDF_ERR_OOM;
+  }
+}
+
+/* Part 4's identification (6.7.3): the part, the year of its revision, and a
+ * conformance only for levels e and f. */
+static void identification4(
+    Packet * p, const Value * all, GPDF_CheckLevel level) {
+  const Named * part = field(all, PDFAID, "part");
+  const Named * rev = field(all, PDFAID, "rev");
+  const Named * conformance = field(all, PDFAID, "conformance");
+  if (!identifies(all)) {
+    own(p, 1);
+    return;
+  }
+  if (!part || part->value->kind != SIMPLE ||
+      strcmp(part->value->text, "4")) {
+    own(p, 2);
+  }
+  const char asked[2] = {gpdf_pdfa_conformance(level), 0};
+  if (asked[0] ? !conformance || conformance->value->kind != SIMPLE ||
+              strcmp(conformance->value->text, asked)
+               : conformance != NULL) {
+    own(p, 3);
+  }
+  if (part && strcmp(part->prefix, "pdfaid")) {
+    own(p, 4);
+  }
+  if (!rev || rev->value->kind != SIMPLE || strcmp(rev->value->text, "2020")) {
+    own(p, 5);
+  }
+  if (rev && strcmp(rev->prefix, "pdfaid")) {
+    own(p, 6);
   }
 }
 
@@ -1427,12 +1469,14 @@ static void check_stream(Metadata * m, const GPDF_Object * stream,
       if (r->large) {
         all = NULL;
       }
-      if (all) {
+      const bool four = gpdf_pdfa_part(m->level) == 4;
+      /* Part 4 asks nothing of the schemas a packet uses. */
+      if (all && !four) {
         extensions(&p, all);
         check_properties(&p, all, m->main);
       }
       if (catalog && !r->large) {
-        identification(&p, all, m->level);
+        (four ? identification4 : identification)(&p, all, m->level);
         m->main = p.definitions;
         m->main_schemas = p.schemas;
       }
