@@ -25,6 +25,7 @@
  */
 
 #include "secure.h"
+#include "pubsec.h"
 
 #include "../doc/doc.h"
 #include "../doc/shared.h"
@@ -177,6 +178,130 @@ static bool fits(GPDF_CryptMethod method, unsigned version) {
                     : method != GPDF_CRYPT_AES_256);
 }
 
+/* Whether this is a string, or an array of one or more of them. */
+static bool recipient_list(const GPDF_Object * list) {
+  size_t i;
+  if (!list) {
+    return false;
+  }
+  if (list->type == GPDF_OBJECT_STRING) {
+    return true;
+  }
+  if (list->type != GPDF_OBJECT_ARRAY || !list->as.array.count) {
+    return false;
+  }
+  for (i = 0; i < list->as.array.count; i++) {
+    if (list->as.array.items[i]->type != GPDF_OBJECT_STRING) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* A crypt filter's key length in bytes: in bits as this handler states it, or
+ * in bytes as some writers do, and `otherwise` where it says nothing. */
+static bool key_bytes(
+    const GPDF_Object * holder, int64_t otherwise, size_t * out) {
+  int64_t bits = otherwise;
+  (void)take_integer(holder, "Length", &bits);
+  if (bits >= 5 && bits <= 16) {
+    bits *= 8;
+  }
+  if (bits < 40 || bits > 128 || bits % 8) {
+    return false;
+  }
+  *out = (size_t)bits / 8;
+  return true;
+}
+
+/*
+ * The public-key handler's dictionary (ISO 32000-1, 7.6.4).  One key opens the
+ * document, so the crypt filters that are not Identity have to be one.
+ */
+static bool understand_public_key(gpdf_Security * s) {
+  const GPDF_Object * d = s->dictionary;
+  const GPDF_Object * sub = gpdf_dictionary_find(d, "SubFilter");
+  const GPDF_Object * metadata = gpdf_dictionary_find(d, "EncryptMetadata");
+  static const char * const USES[3] = {"StmF", "StrF", "EFF"};
+  GPDF_CryptMethod * const methods[3] = {
+      &s->streams, &s->strings, &s->attachments};
+  const GPDF_Object * filters;
+  const GPDF_Object * used = NULL;
+  const GPDF_Object * filter = NULL;
+  int64_t v = 0;
+  size_t i;
+
+  s->public_key = true;
+  if (!take_integer(d, "V", &v)) {
+    return false;
+  }
+  s->secrets.version = (unsigned)v;
+  if (name_is(sub, "adbe.pkcs7.s3") || name_is(sub, "adbe.pkcs7.s4")) {
+    if (v != 1 && v != 2) {
+      return false;
+    }
+    s->recipients = gpdf_dictionary_find(d, "Recipients");
+    if (v == 1) {
+      s->secrets.key_length = 5;
+    } else if (!key_bytes(d, 40, &s->secrets.key_length)) {
+      return false;
+    }
+    s->streams = s->strings = s->attachments = GPDF_CRYPT_RC4;
+  } else if (name_is(sub, "adbe.pkcs7.s5")) {
+    if (v != 4 && v != 5) {
+      return false;
+    }
+    filters = gpdf_dictionary_find(d, "CF");
+    for (i = 0; i < 3; i++) {
+      const GPDF_Object * name = gpdf_dictionary_find(d, USES[i]);
+      if (i == 2 && !name) {
+        *methods[2] = s->streams;
+        break;
+      }
+      if (!filter_method(d, name, methods[i])) {
+        return false;
+      }
+      if (!name || name_is(name, "Identity")) {
+        continue;
+      }
+      if (used &&
+          (used->as.text.length != name->as.text.length ||
+              memcmp(used->as.text.bytes, name->as.text.bytes,
+                  name->as.text.length))) {
+        return false;
+      }
+      used = name;
+    }
+    if (!used || !filters) {
+      return false;
+    }
+    filter = gpdf_dictionary_find_bytes(
+        filters, used->as.text.bytes, used->as.text.length);
+    /* filter_method() has found it a dictionary. */
+    s->recipients = gpdf_dictionary_find(filter, "Recipients");
+    if (name_is(gpdf_dictionary_find(filter, "CFM"), "AESV3")) {
+      s->secrets.key_length = 32;
+    } else if (name_is(gpdf_dictionary_find(filter, "CFM"), "AESV2")) {
+      s->secrets.key_length = 16;
+    } else if (!key_bytes(filter, 128, &s->secrets.key_length)) {
+      return false;
+    }
+    if (gpdf_dictionary_find(filter, "EncryptMetadata")) {
+      metadata = gpdf_dictionary_find(filter, "EncryptMetadata");
+    }
+  } else {
+    return false;
+  }
+  s->secrets.encrypt_metadata = true;
+  if (v >= 4 && metadata && metadata->type == GPDF_OBJECT_BOOLEAN) {
+    s->secrets.encrypt_metadata = metadata->as.boolean;
+  }
+  return recipient_list(s->recipients) &&
+      fits(s->streams, s->secrets.version) &&
+      fits(s->strings, s->secrets.version) &&
+      fits(s->attachments, s->secrets.version);
+}
+
 /* Fill a handler from its dictionary; false for one not understood. */
 static bool understand(gpdf_Security * s) {
   const GPDF_Object * d = s->dictionary;
@@ -186,8 +311,13 @@ static bool understand(gpdf_Security * s) {
   int64_t bits = 40;
   const GPDF_Object * metadata;
 
-  if (!d || d->type != GPDF_OBJECT_DICTIONARY ||
-      !name_is(gpdf_dictionary_find(d, "Filter"), "Standard") ||
+  if (!d || d->type != GPDF_OBJECT_DICTIONARY) {
+    return false;
+  }
+  if (name_is(gpdf_dictionary_find(d, "Filter"), "Adobe.PubSec")) {
+    return understand_public_key(s);
+  }
+  if (!name_is(gpdf_dictionary_find(d, "Filter"), "Standard") ||
       !take_integer(d, "V", &v) || !take_integer(d, "R", &r) ||
       !take_integer(d, "P", &p)) {
     return false;
@@ -297,6 +427,7 @@ GPDF_Result gpdf_security_read(GPDF_Doc * doc, const GPDF_Object * value,
   if (!understand(s)) {
     s->usable = GPDF_ERR_UNSUPPORTED;
     s->dictionary = NULL;
+    s->recipients = NULL;
     s->streams = s->strings = s->attachments = GPDF_CRYPT_NONE;
     gpdf_diagnostics_add(doc->diagnostics, GPDF_DIAG_SECURITY_HANDLER, 0);
   }
@@ -366,6 +497,64 @@ GPDF_Result gpdf_security_try(
   return result;
 }
 
+/* ---- Recipients --------------------------------------------------------- */
+
+GPDF_Result gpdf_security_try_credential(
+    GPDF_Doc * doc, const GPDF_Credential * credential) {
+  gpdf_Security * s = doc->security;
+  const GPDF_Object * const * items = &s->recipients;
+  size_t count = 1;
+  uint8_t plain[GPDF_PUBSEC_PLAIN];
+  bool weak = false;
+  bool unsupported = false;
+  GPDF_Result result = GPDF_ERR_MISMATCH;
+  size_t i;
+
+  if (s->usable != GPDF_OK) {
+    return s->usable;
+  }
+  if (s->recipients->type == GPDF_OBJECT_ARRAY) {
+    items = s->recipients->as.array.items;
+    count = s->recipients->as.array.count;
+  }
+  /* The first message that opens, as ISO 32000-1 has it for a recipient named
+   * in several. */
+  for (i = 0; result != GPDF_OK && i < count; i++) {
+    result = gpdf_pubsec_open(doc->allocator, items[i]->as.text.bytes,
+        items[i]->as.text.length, credential, plain, &weak);
+    if (result == GPDF_ERR_UNSUPPORTED) {
+      unsupported = true;
+    } else if (result != GPDF_OK && result != GPDF_ERR_MISMATCH) {
+      break;
+    }
+  }
+  if (result == GPDF_ERR_UNSUPPORTED) {
+    result = GPDF_ERR_MISMATCH;
+  }
+  if (result == GPDF_ERR_MISMATCH && unsupported) {
+    result = GPDF_ERR_UNSUPPORTED;
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_pubsec_key(s->secrets.version, s->secrets.key_length,
+        s->secrets.encrypt_metadata, plain, items, count, s->key);
+  }
+  if (result == GPDF_OK) {
+    /* The permissions follow the seed, most significant byte first. */
+    s->secrets.p = (uint32_t)plain[20] << 24 | (uint32_t)plain[21] << 16 |
+        (uint32_t)plain[22] << 8 | (uint32_t)plain[23];
+    s->unlocked = true;
+    s->owner = (s->secrets.p & 2u) != 0;
+    s->weak_message = weak;
+  }
+  gsec_wipe(plain, sizeof plain);
+  return result;
+}
+
+bool gpdf_security_weak(const gpdf_Security * s) {
+  return s->public_key ? s->secrets.version < 5 || s->weak_message
+                       : s->secrets.revision < 6;
+}
+
 /* ---- A handler to write with -------------------------------------------- */
 
 GPDF_Result gpdf_security_random(void * context, void * out, size_t n) {
@@ -429,6 +618,151 @@ static GPDF_Result close_entries(Entries * e, const GPDF_Object ** out) {
             e->arena, e->keys, e->values, e->count, out);
 }
 
+/* The public-key handler's dictionary, `recipients` an array of strings. */
+static GPDF_Result public_key_dictionary(GPDF_Arena * arena,
+    gpdf_Security * s, const GPDF_Object * recipients, uint32_t permissions,
+    bool attachments_only) {
+  Entries filter = {.arena = arena};
+  Entries filters = {.arena = arena};
+  Entries d = {.arena = arena};
+  const GPDF_Object * made = NULL;
+
+  NAME(&filter, "Type", "CryptFilter");
+  NAME(&filter, "CFM", "AESV3");
+  NUMBER(&filter, "Length", 256);
+  NAME(&filter, "AuthEvent", attachments_only ? "EFOpen" : "DocOpen");
+  add(&filter, "Recipients", GPDF_OK, recipients);
+  if (!s->secrets.encrypt_metadata) {
+    ADD(&filter, "EncryptMetadata",
+        gpdf_object_new_boolean(arena, false, &value));
+  }
+  ADD(&filters, "DefaultCryptFilter", close_entries(&filter, &value));
+  NAME(&d, "Filter", "Adobe.PubSec");
+  NAME(&d, "SubFilter", "adbe.pkcs7.s5");
+  NUMBER(&d, "V", 5);
+  NUMBER(&d, "Length", 256);
+  NUMBER(&d, "P", (int64_t)permissions - 0x100000000);
+  if (!s->secrets.encrypt_metadata) {
+    ADD(&d, "EncryptMetadata",
+        gpdf_object_new_boolean(arena, false, &value));
+  }
+  ADD(&d, "CF", close_entries(&filters, &value));
+  NAME(&d, "StmF", attachments_only ? "Identity" : "DefaultCryptFilter");
+  NAME(&d, "StrF", attachments_only ? "Identity" : "DefaultCryptFilter");
+  if (attachments_only) {
+    NAME(&d, "EFF", "DefaultCryptFilter");
+  }
+  if (close_entries(&d, &made) == GPDF_OK) {
+    s->dictionary = made;
+  }
+  return d.result;
+}
+
+/* The most messages: as many as the reading of a dictionary takes. */
+#define GROUPS_MAX 64u
+
+/* Bits 1, 7, 8 and 13 to 32 are one; bit 2 is the owner's.  Bit 13 clear would
+ * ask a reader for ISO/TS 32004's message authentication code. */
+static uint32_t recipient_permissions(const GPDF_Recipient * r) {
+  return 0xFFFFF0C1u | (r->permissions & GPDF_PERMIT_ALL) |
+      (r->owner ? 2u : 0u);
+}
+
+static bool recipients_sound(const GPDF_EncryptOptions * options) {
+  const GPDF_Recipient * r = options->recipients;
+  size_t i;
+  size_t j;
+
+  if (!r || options->user_password_length || options->owner_password_length ||
+      options->permissions) {
+    return false;
+  }
+  for (i = 0; i < options->recipient_count; i++) {
+    if (!r[i].certificate || !r[i].certificate_length) {
+      return false;
+    }
+    for (j = 0; j < i; j++) {
+      if (r[j].certificate_length == r[i].certificate_length &&
+          !memcmp(r[j].certificate, r[i].certificate,
+              r[i].certificate_length)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static GPDF_Result make_public_key(const GPDF_Allocator * a,
+    GPDF_Arena * arena, const GPDF_EncryptOptions * options,
+    GPDF_Random random, void * context, gpdf_Security * s) {
+  const GPDF_Recipient * r = options->recipients;
+  const GPDF_Object * messages[GROUPS_MAX];
+  const GPDF_Object * list = NULL;
+  uint8_t plain[GPDF_PUBSEC_PLAIN];
+  uint32_t common = 0xFFFFFFFFu;
+  const GPDF_Recipient ** group;
+  size_t groups = 0;
+  size_t i;
+  size_t j;
+  GPDF_Result result;
+
+  if (!recipients_sound(options)) {
+    return GPDF_ERR_INVALID;
+  }
+  if (options->recipient_count > SIZE_MAX / sizeof *group) {
+    return GPDF_ERR_LIMIT;
+  }
+  group = a->malloc_fn(a->ctx, options->recipient_count * sizeof *group);
+  if (!group) {
+    return GPDF_ERR_OOM;
+  }
+  result = random(context, plain, 20);
+  /* One message for each set of permissions, in the order they appear. */
+  for (i = 0; result == GPDF_OK && i < options->recipient_count; i++) {
+    uint32_t p = recipient_permissions(&r[i]);
+    size_t count = 0;
+    for (j = 0; j < i && recipient_permissions(&r[j]) != p; j++) {
+    }
+    if (j < i) {
+      continue;
+    }
+    if (groups == GROUPS_MAX) {
+      result = GPDF_ERR_LIMIT;
+      break;
+    }
+    for (j = i; j < options->recipient_count; j++) {
+      if (recipient_permissions(&r[j]) == p) {
+        group[count++] = &r[j];
+      }
+    }
+    plain[20] = (uint8_t)(p >> 24);
+    plain[21] = (uint8_t)(p >> 16);
+    plain[22] = (uint8_t)(p >> 8);
+    plain[23] = (uint8_t)p;
+    common &= p;
+    result = gpdf_pubsec_seal(
+        a, group, count, options->oaep, plain, arena, &messages[groups]);
+    groups++;
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_array(arena, messages, groups, &list);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_pubsec_key(5, 32, s->secrets.encrypt_metadata, plain,
+        list->as.array.items, groups, s->key);
+  }
+  if (result == GPDF_OK) {
+    s->public_key = true;
+    s->recipients = list;
+    s->secrets.p = common;
+    result = public_key_dictionary(
+        arena, s, list, common, options->attachments_only);
+  }
+  gsec_wipe(plain, sizeof plain);
+  a->free_fn(a->ctx, group);
+  return result;
+}
+
 static GPDF_Result dictionary_of(GPDF_Arena * arena, gpdf_Security * s,
     bool attachments_only) {
   Entries filter = {.arena = arena};
@@ -481,7 +815,7 @@ GPDF_Result gpdf_security_make(const GPDF_Allocator * allocator,
 
   result = prepare(options->user_password, options->user_password_length,
       user, &user_length);
-  if (result == GPDF_OK) {
+  if (result == GPDF_OK && !options->recipient_count) {
     result = prepare(options->owner_password, options->owner_password_length,
         owner, &owner_length);
   }
@@ -493,7 +827,7 @@ GPDF_Result gpdf_security_make(const GPDF_Allocator * allocator,
     return GPDF_ERR_OOM;
   }
   s->secrets.version = 5;
-  s->secrets.revision = 6;
+  s->secrets.revision = options->recipient_count ? 0 : 6;
   s->secrets.key_length = 32;
   /* Bits 7, 8 and 13 to 32 are one, 1 and 2 zero (table 22). */
   s->secrets.p = 0xFFFFF0C0u | (options->permissions & GPDF_PERMIT_ALL);
@@ -503,11 +837,17 @@ GPDF_Result gpdf_security_make(const GPDF_Allocator * allocator,
   s->attachments = GPDF_CRYPT_AES_256;
   s->unlocked = true;
   s->owner = true;
-  result = gpdf_crypt_make(allocator, &s->secrets, user, user_length,
-      owner_length ? owner : user, owner_length ? owner_length : user_length,
-      random ? random : gpdf_security_random, context, s->key);
-  if (result == GPDF_OK) {
-    result = dictionary_of(arena, s, options->attachments_only);
+  if (options->recipient_count) {
+    result = make_public_key(allocator, arena, options,
+        random ? random : gpdf_security_random, context, s);
+  } else {
+    result = gpdf_crypt_make(allocator, &s->secrets, user, user_length,
+        owner_length ? owner : user,
+        owner_length ? owner_length : user_length,
+        random ? random : gpdf_security_random, context, s->key);
+    if (result == GPDF_OK) {
+      result = dictionary_of(arena, s, options->attachments_only);
+    }
   }
   gsec_wipe(user, sizeof user);
   gsec_wipe(owner, sizeof owner);
@@ -532,6 +872,7 @@ GPDF_Result gpdf_security_copy(const GPDF_Allocator * allocator,
   s->id = NULL;
   s->secrets.id = NULL;
   s->secrets.id_length = 0;
+  s->recipients = NULL; /* Writing opens nothing. */
   result = gpdf_object_copy(
       arena, security->dictionary, depth, &s->dictionary);
   if (result != GPDF_OK) {

@@ -293,6 +293,16 @@ GPDF_Result gpdf_doc_secure(
   if (result != GPDF_OK || doc->security->usable != GPDF_OK) {
     return result;
   }
+  if (doc->security->public_key) {
+    result = doc->credential
+        ? gpdf_security_try_credential(doc, doc->credential)
+        : GPDF_OK;
+    /* A CMS algorithm not done leaves it locked as a wrong key does;
+     * gpdf_doc_authenticate_credential() says which. */
+    return result == GPDF_ERR_MISMATCH || result == GPDF_ERR_UNSUPPORTED
+        ? GPDF_OK
+        : result;
+  }
   result = gpdf_security_try(doc, doc->password, doc->password_length);
   /* A wrong password leaves the document locked, which is not a failure. */
   return result == GPDF_ERR_MISMATCH ? GPDF_OK : result;
@@ -948,6 +958,12 @@ static GPDF_Result settle(GPDF_Doc * doc, GPDF_Result result) {
   return result;
 }
 
+static bool credential_usable(const GPDF_Credential * c) {
+  return c->certificate && c->certificate_length &&
+      (c->key != NULL) != (c->private_key != NULL) &&
+      (!c->private_key || c->private_key_length);
+}
+
 GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
     GPDF_Source * source, const GPDF_LoadOptions * options, GPDF_Doc ** out) {
   GPDF_Doc * doc;
@@ -970,6 +986,11 @@ GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
   doc->allocator = allocator;
   doc->source = source;
   if (options && !options->password && options->password_length) {
+    allocator->free_fn(allocator->ctx, doc);
+    return GPDF_ERR_INVALID;
+  }
+  if (options && options->credential &&
+      !credential_usable(options->credential)) {
     allocator->free_fn(allocator->ctx, doc);
     return GPDF_ERR_INVALID;
   }
@@ -1005,10 +1026,12 @@ GPDF_Result gpdf_doc_load(const GPDF_Allocator * allocator,
     if (options) {
       doc->password = options->password;
       doc->password_length = options->password_length;
+      doc->credential = options->credential;
     }
     result = settle(doc, gpdf_doc_read_xref(doc));
     doc->password = NULL;
     doc->password_length = 0;
+    doc->credential = NULL;
   }
   if (headerless) {
     if (result == GPDF_OK) {
@@ -1074,6 +1097,7 @@ GPDF_Result gpdf_doc_encryption(
   memset(out, 0, sizeof *out);
   out->version = s->secrets.version;
   out->revision = s->secrets.revision;
+  out->public_key = s->public_key;
   out->key_bits = (unsigned)s->secrets.key_length * 8;
   out->streams = s->streams;
   out->strings = s->strings;
@@ -1082,9 +1106,11 @@ GPDF_Result gpdf_doc_encryption(
   out->encrypt_metadata = s->secrets.encrypt_metadata;
   out->unlocked = s->unlocked;
   out->owner = s->owner;
-  out->weak = s->secrets.revision < 6;
+  out->weak = gpdf_security_weak(s);
   return GPDF_OK;
 }
+
+static GPDF_Result unlocked(GPDF_Doc * doc);
 
 GPDF_Result gpdf_doc_authenticate(
     GPDF_Doc * doc, const char * password, size_t length) {
@@ -1097,10 +1123,38 @@ GPDF_Result gpdf_doc_authenticate(
   if (!doc->security) {
     return GPDF_ERR_UNSUPPORTED;
   }
-  result = gpdf_security_try(doc, password, length);
-  if (result != GPDF_OK) {
-    return result;
+  if (doc->security->public_key) {
+    return doc->security->usable != GPDF_OK ? doc->security->usable
+                                            : GPDF_ERR_MISMATCH;
   }
+  result = gpdf_security_try(doc, password, length);
+  return result == GPDF_OK ? unlocked(doc) : result;
+}
+
+GPDF_Result gpdf_doc_authenticate_credential(
+    GPDF_Doc * doc, const GPDF_Credential * credential) {
+  GPDF_Result result;
+
+  if (!doc || !doc->encrypted || !credential ||
+      !credential_usable(credential) || doc->changed || doc->depth) {
+    return GPDF_ERR_INVALID;
+  }
+  if (!doc->security) {
+    return GPDF_ERR_UNSUPPORTED;
+  }
+  if (doc->security->usable != GPDF_OK) {
+    return doc->security->usable;
+  }
+  if (!doc->security->public_key) {
+    return GPDF_ERR_MISMATCH;
+  }
+  result = gpdf_security_try_credential(doc, credential);
+  return result == GPDF_OK ? unlocked(doc) : result;
+}
+
+/* Read again what was read without the key. */
+static GPDF_Result unlocked(GPDF_Doc * doc) {
+  GPDF_Result result;
   /* What was read before may be ciphertext, or have been found wanting. */
   result = gpdf_doc_trim(doc);
   if (result != GPDF_OK) {

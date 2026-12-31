@@ -730,7 +730,7 @@ static GPDF_Result out_xref_stream(Save * s, const Id * id) {
 void gpdf_save_choose_id(const Save * s, Id * id) {
   id->second = s->options.id ? s->options.id : id->made;
   id->second_length = s->options.id ? s->options.id_length : 16;
-  if (!id->first && s->secure && s->secure->secrets.revision < 5) {
+  if (!id->first && s->secure && s->secure->secrets.version < 5) {
     /* The key was made with a first string of nothing, which stays. */
     id->first = (const uint8_t *)"";
     id->first_length = 0;
@@ -1130,7 +1130,7 @@ static GPDF_Result choose_security(Save * s) {
 /* Whether keeping the document's encryption needs to be asked for. */
 static GPDF_Result check_weak(Save * s) {
   if (s->options.encryption == GPDF_ENCRYPTION_KEEP && s->doc->encrypted &&
-      s->doc->security->secrets.revision < 6 &&
+      gpdf_security_weak(s->doc->security) &&
       !s->options.keep_weak_encryption) {
     return gpdf_doc_refuse(
         s->doc, GPDF_ERR_UNSUPPORTED, GPDF_DIAG_SAVE_WEAK, 0);
@@ -1324,7 +1324,7 @@ static GPDF_Result check_locked(
   }
   can = !options ||
       (options->encryption == GPDF_ENCRYPTION_KEEP &&
-          (!options->linearize || doc->security->secrets.revision >= 5));
+          (!options->linearize || doc->security->secrets.version >= 5));
   for (size_t i = 0; can && i < doc->slot_count; i++) {
     const gpdf_Slot * slot = &doc->slots[i];
     can = slot->edited == GPDF_EDIT_NONE ||

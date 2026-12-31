@@ -1,0 +1,17 @@
+Recipients made for the tests of public-key encryption and used for nothing
+else; their certificates sign themselves.  `alice` and `bob` have RSA keys and
+`carol` a P-256 one.
+
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout alice.key.pem \
+        -days 36500 -subj "/CN=alice test recipient" \
+        -addext "keyUsage=keyEncipherment,dataEncipherment" -outform DER \
+        -out alice.cert.der
+
+`carol`'s is made the same way with `-newkey ec -pkeyopt
+ec_paramgen_curve:P-256` and `keyUsage=keyAgreement,keyEncipherment`: the
+second bit is one pyHanko asks of every recipient.
+
+`ph-*.pdf` are files pyHanko encrypted to `alice` (`ph-ecdh.pdf` to `carol`),
+from `tools/crypt/pubsec_peers.py write`, and `pb-rc2.pdf` is `crypt/plain.pdf`
+encrypted by PDFBox to `alice` and, without printing, to `bob`, whose messages'
+content is in RC2: with AES-256, and in `pb-rc2-aes128.pdf` with AES-128.

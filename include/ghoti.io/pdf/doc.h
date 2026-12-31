@@ -78,6 +78,9 @@ typedef struct GPDF_LoadOptions {
    * wrong one does not fail the load: the document is locked (crypt.h). */
   const char * password;
   size_t password_length; ///< Its length in bytes.
+  /** What opens a public-key encrypted file (crypt.h); NULL for nothing.  One
+   * that does not leaves the document locked. */
+  const GPDF_Credential * credential;
 } GPDF_LoadOptions;
 
 /** What the cross-reference sections say of an object number. */

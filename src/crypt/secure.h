@@ -46,6 +46,11 @@ typedef struct gpdf_Security {
   uint8_t key[32];
   bool unlocked;
   bool owner;
+  /* The public-key handler: its `/Recipients`, in `dictionary`, a string or
+   * an array of them.  `secrets.p` is what the message that opened it says. */
+  bool public_key;
+  const GPDF_Object * recipients;
+  bool weak_message; /* That message's cipher is a weak one. */
   uint8_t * id; /* What `secrets.id` points at. */
 } gpdf_Security;
 
@@ -71,9 +76,17 @@ GPDF_Result gpdf_security_read(GPDF_Doc * doc, const GPDF_Object * value,
 GPDF_Result gpdf_security_try(
     GPDF_Doc * doc, const char * password, size_t length);
 
+/* Try a recipient's credential: GPDF_ERR_MISMATCH where it opens nothing. */
+GPDF_Result gpdf_security_try_credential(
+    GPDF_Doc * doc, const GPDF_Credential * credential);
+
+/* Whether the method no longer holds (GPDF_Encryption `weak`). */
+bool gpdf_security_weak(const gpdf_Security * security);
+
 /*
- * A handler of revision 6 for a document about to be written, with a new key.
- * The dictionary is made in `arena`.
+ * A handler for a document about to be written, with a new key: of revision 6,
+ * or the public-key one where `options` names recipients.  The dictionary is
+ * made in `arena`.
  */
 GPDF_Result gpdf_security_make(const GPDF_Allocator * allocator,
     GPDF_Arena * arena, const GPDF_EncryptOptions * options,

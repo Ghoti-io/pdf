@@ -707,8 +707,8 @@ asks pdf.js to find a script, attachment, address or metadata in any of them.
 
 ## Encryption
 
-The standard password security handler, revisions 2 to 6 (`crypt.h`). Other
-handlers, public-key ones included, are reported and left locked.
+The standard password security handler, revisions 2 to 6, and the public-key
+handler (`crypt.h`). Other handlers are reported and left locked.
 
 - **An object is decrypted as it is parsed**, object streams before their
   members are read, so the rest of the library sees plaintext. Saving encrypts a
@@ -736,6 +736,48 @@ documents were not written from: its hash is implemented from published
 descriptions of the algorithm, and checked by opening files qpdf encrypts and
 by qpdf and MuPDF opening files encrypted here (`make crypt`,
 `make crypt-check`).
+
+### Public-key encryption
+
+`/Filter /Adobe.PubSec` (ISO 32000-1, 7.6.4). The key is a digest of a random
+20-byte seed and of the CMS messages that carry the seed, each message for the
+recipients of one set of permissions. CMS itself is `certificate`'s
+(`envelope.h`); the handler is in `src/crypt/pubsec.c` and `secure.c`.
+
+- **A recipient gives a certificate and a private key.** The certificate picks
+  the recipient entry by public information, so one private-key operation is
+  done for each message that names it. The first message that opens is used.
+- **Every failure that could depend on a secret is one result**,
+  `GPDF_ERR_MISMATCH`, with no diagnostic of its own: no recipient, a wrong
+  key, an altered message, or a content that is not exactly 24 bytes (which is
+  all a wrong key that passes the CBC padding check could give). A CMS
+  algorithm not done is `GPDF_ERR_UNSUPPORTED`, which is public information.
+  Nothing authenticates the messages or the document's ciphertext, so a program
+  that opens what others send must not show them the outcome (`crypt.h`).
+- **Written: `adbe.pkcs7.s5`, AES-256, `/DefaultCryptFilter`**, with AES-256-CBC
+  EnvelopedData. An RSA recipient gets PKCS #1 v1.5 key transport unless OAEP is
+  asked for, v1.5 being what readers in the field expect. Bit 13 of the permissions is
+  set: clear, it asks an ISO 32000-2 reader for ISO/TS 32004's integrity code.
+- **The permissions are read and written most significant byte first.** ISO
+  32000-1 says least significant first; pyHanko and PDFBox both do the
+  opposite, and read as the text says their permissions are nonsense.
+- **The AES-256 key is made with SHA-256**, where ISO 32000-1 has SHA-1 for the
+  methods it knows. This is ISO 32000-2's, which these documents were not
+  written from, as the other implementations do it.
+- **A crypt filter's `/Length` is in bits** (ISO 32000-1, Table 25, for this
+  handler); a value from 5 to 16 is taken as bytes.
+- **Refused as not understood:** another `/SubFilter` or `/Filter` name, and
+  crypt filters in use that differ from one another. A stream naming a crypt
+  filter of its own with its own recipients is not supported.
+- **Weak**, so kept on a save only when asked: versions before 5, and a message
+  whose content is RC4, RC2, DES or Triple DES, as PDFBox 3.0 writes.
+
+Checked both ways against pyHanko 0.38 and PDFBox 3.0 (`make pubsec-peers`,
+`make pubsec`, `make pubsec-check`). Each reads every RSA file written here,
+OAEP ones included. Neither opens the elliptic-curve one: PDFBox does RSA key
+transport only, and pyHanko needs the ephemeral key's curve stated, which RFC
+5753 lets a sender leave out and `certificate` does. OpenSSL opens that
+message, and files pyHanko writes with key agreement open here.
 
 ## Filters
 

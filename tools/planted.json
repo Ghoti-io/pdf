@@ -2065,8 +2065,8 @@
  {
   "id": "crypt-weak-kept-unasked",
   "file": "doc/save.c",
-  "find": "      s->doc->security->secrets.revision < 6 &&",
-  "replace": "      s->doc->security->secrets.revision < 2 &&",
+  "find": "      gpdf_security_weak(s->doc->security) &&",
+  "replace": "      !gpdf_security_weak(s->doc->security) &&",
   "tests": [
    "testCrypt"
   ]
@@ -3251,5 +3251,68 @@
  {"id": "pdfa-device-keeps-space", "file": "doc/pdfa.c", "find": "      *(name[0] == 'K' ? &paint->stroke_icc_cmyk : &paint->fill_icc_cmyk) =\n          false;\n", "replace": "", "tests": ["testPdfa"]},
  {"id": "pdfa-stencil-unpainted", "file": "doc/pdfa.c", "find": "const bool fills = filled_text || stencil ||", "replace": "const bool fills = filled_text ||", "tests": ["testPdfa"]},
  {"id": "pdfa-nesting-unbounded", "file": "doc/pdfa.c", "find": "#define MOST_NESTED 256\n", "replace": "#define MOST_NESTED 1000000\n", "tests": ["testPdfa"]},
- {"id": "ua-form-callers-resources", "file": "doc/check_ua_content.c", "find": "had->read[slot] && had->under[slot] != under", "replace": "had->read[slot] && !had->under[slot]", "tests": ["testPdfua"]}
+ {"id": "ua-form-callers-resources", "file": "doc/check_ua_content.c", "find": "had->read[slot] && had->under[slot] != under", "replace": "had->read[slot] && !had->under[slot]", "tests": ["testPdfua"]},
+ {
+   "id": "pubsec-owner-bit-wrong",
+   "file": "crypt/secure.c",
+   "find": "s->owner = (s->secrets.p & 2u) != 0;",
+   "replace": "s->owner = (s->secrets.p & 4u) != 0;",
+   "tests": [
+     "testPubsec"
+   ]
+ },
+ {
+   "id": "pubsec-owner-not-written",
+   "file": "crypt/secure.c",
+   "find": "(r->owner ? 2u : 0u);",
+   "replace": "(r->owner ? 0u : 0u);",
+   "tests": [
+     "testPubsec"
+   ]
+ },
+ {
+   "id": "pubsec-certificate-named-twice",
+   "file": "crypt/secure.c",
+   "find": "!memcmp(r[j].certificate, r[i].certificate,",
+   "replace": "memcmp(r[j].certificate, r[i].certificate,",
+   "tests": [
+     "testPubsec"
+   ]
+ },
+ {
+   "id": "pubsec-weak-message-forgotten",
+   "file": "crypt/secure.c",
+   "find": "s->secrets.version < 5 || s->weak_message",
+   "replace": "s->secrets.version < 5",
+   "tests": [
+     "testPubsec"
+   ]
+ },
+ {
+   "id": "pubsec-clear-metadata-not-hashed",
+   "file": "crypt/pubsec.c",
+   "find": "bool plain_metadata = version >= 4 && !encrypt_metadata;",
+   "replace": "bool plain_metadata = version >= 9 && !encrypt_metadata;",
+   "tests": [
+     "testPubsec"
+   ]
+ },
+ {
+   "id": "pubsec-one-message-hashed",
+   "file": "crypt/pubsec.c",
+   "find": "for (i = 0; result == GSEC_OK && i < count; i++) {\n      result = gsec_sha1_update",
+   "replace": "for (i = 0; result == GSEC_OK && i < 1; i++) {\n      result = gsec_sha1_update",
+   "tests": [
+     "testPubsec"
+   ]
+ },
+ {
+   "id": "pubsec-dictionary-not-a-filter",
+   "file": "crypt/secure.c",
+   "find": "} else if (name_is(sub, \"adbe.pkcs7.s5\")) {",
+   "replace": "} else if (name_is(sub, \"adbe.pkcs7.s6\")) {",
+   "tests": [
+     "testPubsec"
+   ]
+ }
 ]

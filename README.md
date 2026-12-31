@@ -27,6 +27,9 @@ The library has not had its first release, so any of this can still change.
   encrypted file, and saving with AES-256, without encryption or as it was
   ([`crypt.h`](include/ghoti.io/pdf/crypt.h)). Permissions are reported, not
   enforced.
+- Public-key encryption: opening a document with a recipient's certificate and
+  private key, and encrypting one to several certificates, each with its own
+  permissions.
 - The pages, with their boxes, rotation and labels, the outline, the named
   destinations, the optional content groups (layers), and the order a tagged
   file's structure tree puts each page's content in

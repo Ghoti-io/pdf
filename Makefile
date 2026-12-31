@@ -633,6 +633,33 @@ crypt: $(CRYPT_CHECK) ## Write the pinned corpora encrypted and decrypted, for c
 crypt-check: ## Show what `make crypt` wrote to qpdf and MuPDF
 	$(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/crypt/compare.py $(CRYPT_DIR) $(CRYPT_DIR)/list tools/crypt/expected.txt
 
+# The public-key handler against pyHanko and PDFBox, both ways, in three steps:
+# `pubsec-peers` has each write files, `pubsec` (where the library is built)
+# reads them and writes ours, and `pubsec-check` has each read ours.
+PUBSEC_DIR := build/pubsec
+PUBSEC_KEYS := tests/data/pubsec
+PUBSEC_CHECK := $(APP_DIR)/crypt/pubsec$(EXE_EXTENSION)
+PUBSEC_HANKO = $(PAGES_RUN) localhost/ghoti-pdf-oracle-peers:p0 python3 -I tools/crypt/pubsec_peers.py
+PUBSEC_BOX = $(PAGES_RUN) localhost/ghoti-pdf-oracle-dss:p0 sh tools/crypt/pubsec_box.sh
+
+$(PUBSEC_CHECK): tools/crypt/pubsec.c $(APP_DIR)/$(STATIC_TARGET) $(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ $< -Wl,--whole-archive $(APP_DIR)/$(STATIC_TARGET) -Wl,--no-whole-archive $(DEP_LIBS) $(LDFLAGS)
+
+pubsec-peers: ## Have pyHanko and PDFBox encrypt to the test recipients
+	@rm -rf $(PUBSEC_DIR) && mkdir -p $(PUBSEC_DIR)
+	$(PUBSEC_HANKO) write $(PUBSEC_DIR) $(PUBSEC_KEYS)
+	$(PUBSEC_BOX) $(PUBSEC_DIR)/java write tests/data/crypt/plain.pdf $(PUBSEC_DIR) $(PUBSEC_KEYS)
+
+pubsec: $(PUBSEC_CHECK) ## Read what `make pubsec-peers` wrote, and write ours
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PUBSEC_CHECK) write tests/data/crypt/plain.pdf $(PUBSEC_DIR) $(PUBSEC_KEYS)
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PUBSEC_CHECK) read $(PUBSEC_KEYS) 'the text the recipients read' $(PUBSEC_DIR)/ph-*.pdf
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(PUBSEC_CHECK) read $(PUBSEC_KEYS) 'Tj' $(PUBSEC_DIR)/pb-*.pdf
+
+pubsec-check: ## Have pyHanko and PDFBox read what `make pubsec` wrote
+	$(PUBSEC_HANKO) read $(PUBSEC_DIR) $(PUBSEC_KEYS)
+	$(PUBSEC_BOX) $(PUBSEC_DIR)/java read $(PUBSEC_DIR) $(PUBSEC_KEYS)
+
 # Every sample file rewritten, the rewrites held to what a rewrite promises, and
 # then shown to other readers.  `rewrite` runs where the library is built;
 # `rewrite-check` asks qpdf, PDFium and pdf.js, where the container program is.

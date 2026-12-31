@@ -95,6 +95,7 @@ struct GPDF_Doc {
   /* The password of the load, while it runs. */
   const char * password;
   size_t password_length;
+  const GPDF_Credential * credential; /* Likewise, while loading. */
   unsigned depth;
 
   /* The highest number the file refers to, once an add has asked. */
