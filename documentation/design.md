@@ -833,3 +833,47 @@ rules about how those are written do not apply to them. A document made or
 changed in memory is checked as to what it holds; the rules about bytes apply
 only to the file it was loaded from.
 
+## Checking against PDF/UA
+
+`gpdf_check()` with `GPDF_CHECK_PDFUA_1` lists what breaks which clause of ISO
+14289-1, the same way. As with PDF/A, the standard's text is not at hand: each
+rule was established by veraPDF's verdicts and descriptions. The rules are
+numbered as veraPDF numbers them. Those numbered from 101 are what only a
+person can judge, listed so that a report says what it has not looked at.
+
+The rules are in three parts: the document as a whole (`src/doc/check_ua.c`),
+the structure tree (`check_ua_tree.c`) and what the pages draw
+(`check_ua_content.c`). The rules about fonts, optional content and reference
+XObjects ask what PDF/A-2's ask and are taken from that check.
+
+What it takes for content to be tagged, or to have a language:
+
+- Content is tagged when a marked-content identifier around it leads, through
+  the stream's own `StructParents` entry, to an element of the parent tree. A
+  form XObject is read where it is painted and takes from there whether it is
+  tagged or an artifact, but no language.
+- Text has a language when the catalog states one, or a marked-content sequence
+  around it, or the element it belongs to or one above. The text of an
+  annotation's `Contents` or a field's `TU` needs the language of the catalog or
+  of its own element, not one inherited.
+- Pattern cells, Type 3 glyph procedures and annotation appearances are not
+  read.
+
+The structure types `Div`, `Part` and `NonStruct` are taken not to be there
+when the rules ask what may hold what, though not when they ask what type an
+annotation's element is.
+
+Where this reads a file differently from veraPDF, or looks at less:
+
+- A table whose cells do not make a rectangle is found so by both, on every
+  generated table tried; which of the four requirements (7.2-15, 41, 42, 43)
+  is reported differs for about one malformed table in eight, those with empty
+  rows or overlapping cells. A table is laid out to about a million places; a
+  larger one is not judged.
+- An annotation's rectangle is read with its corners in either order, as ISO
+  32000-1 asks. veraPDF takes a reversed one to be off the page.
+- A marked-content sequence that is never closed still has its effect.
+- 7.21.6-2 also asks that the names in a TrueType font's `Differences` be in
+  the Adobe Glyph List, which is not carried here.
+- A structure element or annotation written inside another object, with no
+  number of its own, is reported at the nearest numbered one.

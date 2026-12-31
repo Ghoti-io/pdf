@@ -20,9 +20,6 @@
 #include <ghoti.io/pdf/source.h>
 #include <string.h>
 
-/* How deep documents embedded in documents are read. */
-#define MOST_NESTING 2
-
 typedef struct {
   const GPDF_Object * object;
   GPDF_Ref at;
@@ -164,7 +161,7 @@ static bool conforming(Walk * w, const void * data, size_t length) {
     if (claims(inner, "1")) {
       good = true;
     }
-    else if (claims(inner, "2") && w->nesting < MOST_NESTING) {
+    else if (claims(inner, "2") && w->nesting < GPDF_PDFA_MOST_NESTING) {
       result = gpdf_pdfa_check_nested(
           inner, GPDF_CHECK_PDFA_2B, w->nesting + 1, &report);
       good = result == GPDF_OK && !gpdf_check_finding_count(report);

@@ -1686,7 +1686,7 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
   if (out) {
     *out = NULL;
   }
-  if (!doc || !out || (unsigned)level >= GPDF_CHECK_LEVEL_COUNT) {
+  if (!doc || !out || (level != GPDF_CHECK_PDFA_2B && level != GPDF_CHECK_PDFA_2U)) {
     return GPDF_ERR_INVALID;
   }
   GPDF_Result result = gpdf_doc_check_open(doc);

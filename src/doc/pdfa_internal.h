@@ -31,6 +31,23 @@
 bool gpdf_pdfa_found(GPDF_CheckReport * report, const char * clause, int test,
     GPDF_Ref object, size_t page);
 
+/* How deep documents embedded in documents are read. */
+#define GPDF_PDFA_MOST_NESTING 2
+
+/* What a metadata stream says of PDF/UA. */
+typedef struct {
+  bool identified;      /* It has a property of the pdfuaid schema. */
+  bool part_is_one;     /* pdfuaid:part is 1. */
+  bool wrong_prefix[3]; /* Of part, amd and corr. */
+  bool title;           /* It has a dc:title, as alternatives by language. */
+  bool default_only;    /* A property's only value is marked `x-default`. */
+} gpdf_XmpUa;
+
+/* Read what the metadata stream `stream` says; a packet that cannot be read
+ * says nothing. */
+GPDF_Result gpdf_pdfa_xmp_ua(
+    GPDF_Doc * doc, const GPDF_Object * stream, gpdf_XmpUa * out);
+
 /* The rules asked of every object the trailer reaches, of the signatures and
  * of embedded files. */
 GPDF_Result gpdf_pdfa_check_objects(

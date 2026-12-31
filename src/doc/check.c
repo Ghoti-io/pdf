@@ -20,6 +20,7 @@
 
 /* The report every standard's check fills, and the rules of each. */
 
+#include "check_internal.h"
 #include "pdfa_internal.h"
 #include <string.h>
 
@@ -29,6 +30,11 @@ static const GPDF_CheckRule PDFA_RULES[] = {
 #include "pdfa_rules.inc"
 };
 #define PDFA_COUNT (sizeof PDFA_RULES / sizeof PDFA_RULES[0])
+
+static const GPDF_CheckRule UA_RULES[] = {
+#include "check_ua_rules.inc"
+};
+#define UA_COUNT (sizeof UA_RULES / sizeof UA_RULES[0])
 
 struct GPDF_CheckReport {
   GPDF_Allocator allocator;
@@ -46,8 +52,8 @@ static const GPDF_CheckRule * rules_of(GPDF_CheckLevel level, size_t * count) {
     *count = 0;
     return NULL;
   }
-  *count = PDFA_COUNT;
-  return PDFA_RULES;
+  *count = level == GPDF_CHECK_PDFUA_1 ? UA_COUNT : PDFA_COUNT;
+  return level == GPDF_CHECK_PDFUA_1 ? UA_RULES : PDFA_RULES;
 }
 
 size_t gpdf_check_rule_count(GPDF_CheckLevel level) {
@@ -149,5 +155,7 @@ bool gpdf_pdfa_found(GPDF_CheckReport * report, const char * clause, int test,
 
 GPDF_Result gpdf_check(
     GPDF_Doc * doc, GPDF_CheckLevel level, GPDF_CheckReport ** out) {
-  return gpdf_pdfa_check_nested(doc, level, 0, out);
+  return level == GPDF_CHECK_PDFUA_1
+      ? gpdf_ua_check(doc, out)
+      : gpdf_pdfa_check_nested(doc, level, 0, out);
 }

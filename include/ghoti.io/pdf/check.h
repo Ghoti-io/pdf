@@ -22,13 +22,15 @@
  * @file
  *
  * Checking a document against a standard: PDF/A-2 (ISO 19005-2), levels B and
- * U.
+ * U, and PDF/UA-1 (ISO 14289-1).
  *
  * The report names the clause of each thing found wrong.  It never says that a
  * document conforms: it says which rules were looked at, by
  * gpdf_check_rule(), and what broke them.  The rules about font programs need
  * glyphs read, which this library does not do; a library that does may add
- * what it finds with gpdf_check_report_add().
+ * what it finds with gpdf_check_report_add().  PDF/UA also asks things only a
+ * person can judge, such as whether the reading order is the logical one; they
+ * are listed as ::GPDF_CHECK_HUMAN and never reported.
  */
 
 #ifndef GHOTI_IO_GPDF_CHECK_H
@@ -49,6 +51,7 @@ extern "C" {
 typedef enum {
   GPDF_CHECK_PDFA_2B = 0, ///< PDF/A-2b.
   GPDF_CHECK_PDFA_2U,     ///< PDF/A-2u.
+  GPDF_CHECK_PDFUA_1,     ///< PDF/UA-1.
   GPDF_CHECK_LEVEL_COUNT
 } GPDF_CheckLevel;
 
@@ -56,7 +59,8 @@ typedef enum {
 typedef enum {
   GPDF_CHECK_CHECKED = 0, ///< gpdf_check() does.
   GPDF_CHECK_GLYPHS,      ///< It needs font programs read; added by others.
-  GPDF_CHECK_NOT_CHECKED  ///< Nothing here does.
+  GPDF_CHECK_NOT_CHECKED, ///< Nothing here does.
+  GPDF_CHECK_HUMAN        ///< Only a person can judge it.
 } GPDF_CheckCoverage;
 
 /** One requirement of a standard. */
@@ -95,8 +99,9 @@ typedef struct GPDF_CheckReport GPDF_CheckReport;
  * @param out The report, to be destroyed with gpdf_check_report_destroy().  At
  *   most 100 findings of each rule are kept.
  * @return ::GPDF_OK, whatever was found; ::GPDF_ERR_INVALID; ::GPDF_ERR_OOM;
- *   ::GPDF_ERR_IO; ::GPDF_ERR_MISMATCH for a locked document.  A part of the
- *   document that cannot be read is passed over.
+ *   ::GPDF_ERR_IO; ::GPDF_ERR_MISMATCH for a locked document;
+ *   ::GPDF_ERR_LIMIT for a structure tree nested past the document's limit.
+ *   A part of the document that cannot be read is passed over.
  */
 GPDF_API GPDF_Result gpdf_check(
     GPDF_Doc * doc, GPDF_CheckLevel level, GPDF_CheckReport ** out);

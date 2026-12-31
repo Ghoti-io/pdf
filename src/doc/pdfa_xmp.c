@@ -68,6 +68,7 @@ typedef struct Named {
 struct Value {
   Kind kind;
   bool lang;         /* It has a language of its own. */
+  bool named;        /* That language is not `x-default`. */
   const char * text; /* Of a simple value. */
   Named * fields;    /* Of a structure; or the items of an array. */
   Named * last;
@@ -196,6 +197,7 @@ typedef struct {
   const char * resource; /* rdf:resource, or NULL. */
   bool parse_resource;   /* rdf:parseType="Resource". */
   bool lang;             /* xml:lang. */
+  bool named;            /* An xml:lang other than x-default. */
   size_t properties;     /* Attributes of other namespaces. */
 } Attributes;
 
@@ -203,7 +205,7 @@ typedef struct {
  * of those. */
 static Attributes attributes(Reader * r, const GMARK_Tree_Node * node,
     Value * into) {
-  Attributes out = {NULL, false, false, 0};
+  Attributes out = {NULL, false, false, false, 0};
   const size_t count = gmark_tree_element_attribute_count(node);
   for (size_t i = 0; i < count && !r->bad; i++) {
     GMARK_Tree_Attribute a;
@@ -214,7 +216,10 @@ static Attributes attributes(Reader * r, const GMARK_Tree_Node * node,
       continue;
     }
     if (a.ns && !strcmp(a.ns, XMLNS)) {
-      out.lang = out.lang || !strcmp(a.local, "lang");
+      if (!strcmp(a.local, "lang")) {
+        out.lang = true;
+        out.named = strcmp(a.value, "x-default") != 0;
+      }
     }
     else if (a.ns && !strcmp(a.ns, RDF) && strcmp(a.local, "value")) {
       if (!strcmp(a.local, "resource")) {
@@ -359,6 +364,7 @@ static Value * property_value(
   }
   if (made) {
     made->lang = made->lang || a.lang;
+    made->named = made->named || a.named;
   }
   return made;
 }
@@ -1598,4 +1604,81 @@ GPDF_Result gpdf_pdfa_check_metadata(
   gpdf_arena_destroy(m.main_arena);
   m.reader.allocator->free_fn(m.reader.allocator->ctx, seen);
   return m.reader.result;
+}
+
+/* ---- What PDF/UA asks of the catalog's metadata ------------------------ */
+
+#define PDFUAID "http://www.aiim.org/pdfua/ns/id/"
+
+static void ua_facts(const Value * all, gpdf_XmpUa * out) {
+  for (const Named * p = all ? all->fields : NULL; p; p = p->next) {
+    out->identified = out->identified || !strcmp(p->ns, PDFUAID);
+  }
+  const Named * part = field(all, PDFUAID, "part");
+  /* The part is a number, so "01" is 1. */
+  if (part && part->value->kind == SIMPLE && is_integer(part->value->text)) {
+    const char * digit = part->value->text;
+    digit += *digit == '+';
+    while (*digit == '0') {
+      digit++;
+    }
+    out->part_is_one = !strcmp(digit, "1");
+  }
+  static const char * const names[] = {"part", "amd", "corr"};
+  for (int i = 0; i < 3; i++) {
+    const Named * named = field(all, PDFUAID, names[i]);
+    out->wrong_prefix[i] = named && strcmp(named->prefix, "pdfuaid");
+  }
+  const Named * title = field(all, DC, "title");
+  if (title && title->value->kind == ALT) {
+    for (const Named * item = title->value->fields; item; item = item->next) {
+      out->title = out->title || item->value->lang;
+    }
+  }
+  for (const Named * p = all ? all->fields : NULL; p; p = p->next) {
+    const Value * v = p->value;
+    if ((v->kind == BAG || v->kind == SEQ || v->kind == ALT) && v->count == 1 &&
+        v->fields->value->lang && !v->fields->value->named) {
+      out->default_only = true;
+    }
+  }
+}
+
+GPDF_Result gpdf_pdfa_xmp_ua(
+    GPDF_Doc * doc, const GPDF_Object * stream, gpdf_XmpUa * out) {
+  memset(out, 0, sizeof *out);
+  Reader r = {NULL, gpdf_doc_allocator(doc), GPDF_OK, false, false};
+  GPDF_Result result = gpdf_arena_create(r.allocator, &r.arena);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  GPDF_Decoded decoded;
+  memset(&decoded, 0, sizeof decoded);
+  const GPDF_Result read = gpdf_doc_stream_decode(doc, stream, &decoded);
+  if (read == GPDF_ERR_OOM || read == GPDF_ERR_IO) {
+    r.result = read;
+  }
+  else if (read == GPDF_OK) {
+    GMARK_Tree_Document * xml = NULL;
+    GMARK_XML_Parse_Options options = {0};
+    options.allocator = r.allocator;
+    const GMARK_XML_Status status = gmark_xml_parse(
+        decoded.data, decoded.length, &options, &xml, NULL);
+    if (status == GMARK_XML_E_OOM) {
+      r.result = GPDF_ERR_OOM;
+    }
+    else if (status == GMARK_XML_OK &&
+        !gmark_tree_document_doctype(xml)) {
+      const GMARK_Tree_Node * rdf =
+          rdf_of(gmark_tree_document_root(xml));
+      const Value * all = rdf ? packet_of(&r, rdf) : NULL;
+      if (r.result == GPDF_OK && !r.bad && !r.large) {
+        ua_facts(all, out);
+      }
+    }
+    gmark_tree_document_free(xml);
+  }
+  gpdf_decoded_clear(&decoded, gpdf_doc_allocator(doc));
+  gpdf_arena_destroy(r.arena);
+  return r.result;
 }

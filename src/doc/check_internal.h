@@ -38,4 +38,7 @@ bool gpdf_check_report_oom(const GPDF_CheckReport * report);
 GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
     unsigned nesting, GPDF_CheckReport ** out);
 
+/* gpdf_check() of PDF/UA-1. */
+GPDF_Result gpdf_ua_check(GPDF_Doc * doc, GPDF_CheckReport ** out);
+
 #endif // GHOTI_IO_GPDF_SRC_DOC_CHECK_INTERNAL_H
