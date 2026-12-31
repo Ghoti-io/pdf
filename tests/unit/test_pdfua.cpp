@@ -1004,6 +1004,21 @@ TEST(Pdfua2, TypesAndNamespaces) {
   EXPECT_EQ(broken2(d), Rules{});
 }
 
+TEST(Pdfua2, ADictionaryAmongKidsWithoutAType) {
+  // It is an element, whatever it holds: a reference to content states its
+  // Type.
+  for (const char * kid : {"<</MCID 0 /Pg 3 0 R>>", "<</MCID (a)>>",
+           "<</Obj 3 0 R>>", "<</Type /StructElem /MCID 0>>"}) {
+    Ua2 d;
+    d.kids = "10 0 R";
+    d.more = {element("P", kid)};
+    EXPECT_EQ(broken2(d), (Rules{"8.2.1-2", "8.2.4-1"})) << kid;
+  }
+  Ua2 d = tagged2(marked(RECT));
+  d.more = {element("P", "<</Type /MCR /MCID 0 /Pg 3 0 R>>")};
+  EXPECT_EQ(broken2(d), Rules{});
+}
+
 TEST(Pdfua2, TheRoot) {
   Ua2 d;
   d.roots = "8 0 R 10 0 R";
@@ -1147,6 +1162,8 @@ TEST(Pdfua2, Annotations) {
       Rules{"8.9.2.3-2"});
   EXPECT_EQ(annotated(square + " /Contents (a) /RC (a)"),
       Rules{"8.9.2.3-2"});
+  // A reference to an object that is not there is the null object.
+  EXPECT_EQ(annotated(square + " /Contents (a) /RC 999 0 R"), Rules{});
   EXPECT_EQ(annotated(square + " /Contents (a)", "Annot", "/Alt (b)"),
       Rules{"8.9.4.2-1"});
   EXPECT_EQ(annotated("/Subtype /Stamp"), Rules{"8.9.2.4.7-1"});

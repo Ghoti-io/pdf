@@ -3227,6 +3227,7 @@
  {"id": "ua2-transparent", "file": "doc/check_ua2_tree.c", "find": "if (gpdf_ua_grouping(kid->type) && kid->first) {", "replace": "if (false) {", "tests": ["testPdfua"]},
  {"id": "ua2-mixed", "file": "doc/check_ua2_tree.c", "find": "const bool mixed = held.content || held.inlined;", "replace": "const bool mixed = false;", "tests": ["testPdfua"]},
  {"id": "ua2-same-space", "file": "doc/check_ua2_tree.c", "find": "role.same = role.same ||", "replace": "role.same = role.same &&", "tests": ["testPdfua"]},
+{"id": "ua-kid-without-type", "file": "doc/check_ua_tree.c", "find": "return !type || gpdf_name_is(type, \"StructElem\") ||", "replace": "return gpdf_name_is(type, \"StructElem\") ||", "tests": ["testPdfua"]},
  {"id": "ua2-remapped", "file": "doc/check_ua2_tree.c", "find": ": role.remapped ? UA_NONE : own;", "replace": ": own;", "tests": ["testPdfua"]},
  {"id": "ua2-note-back", "file": "doc/check_ua2_tree.c", "find": "found_at(t, note->element, \"8.2.5.14\", 2);", "replace": "(void)note;", "tests": ["testPdfua"]},
  {"id": "ua2-row-group", "file": "doc/check_ua_tree.c", "find": "c->row + c->rows > table->groups[group].end)) {", "replace": "false)) {", "tests": ["testPdfua"]},

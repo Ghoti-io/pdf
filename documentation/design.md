@@ -1163,5 +1163,12 @@ Differences from veraPDF, and what is left:
   they are not listed. They were tried both ways round, with and without
   content in either element, beside every type, through grouping elements, role
   maps and either namespace, and about annotations.
-- A dictionary among an element's kids that has an `MCID` and no `Type`, and a
-  reference to an `RC` object that is not there, are read otherwise.
+- A dictionary among an element's kids whose `Type` is neither an element's nor
+  a content reference's is read as an element when it has an `S`, or neither
+  `MCID` nor `Obj`; veraPDF passes over it and what it holds. One with no
+  `Type` is an element to both, with an `MCID` or not.
+- An element with no `P` is still counted among what its parent holds; veraPDF
+  leaves it out of the containment table.
+- An `RC` that refers to an object that is not there is the null object (ISO
+  32000-1 7.3.10), so there is no rich text to compare. veraPDF reports
+  8.9.2.3-2.

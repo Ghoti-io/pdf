@@ -65,7 +65,8 @@ static void descend(
 }
 
 /* A dictionary among an element's kids: an element, unless it refers to
- * content or to an object. */
+ * content or to an object.  Its Type says which; without one it is an element,
+ * whatever else it holds, since a reference to content must state its own. */
 static bool is_element(const GPDF_Object * node) {
   if (gpdf_object_type(node) != GPDF_OBJECT_DICTIONARY) {
     return false;
@@ -74,7 +75,8 @@ static bool is_element(const GPDF_Object * node) {
   if (gpdf_name_is(type, "MCR") || gpdf_name_is(type, "OBJR")) {
     return false;
   }
-  return gpdf_dictionary_find(node, "S") ||
+  return !type || gpdf_name_is(type, "StructElem") ||
+      gpdf_dictionary_find(node, "S") ||
       (!gpdf_dictionary_find(node, "MCID") &&
           !gpdf_dictionary_find(node, "Obj"));
 }
