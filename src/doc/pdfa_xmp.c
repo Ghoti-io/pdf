@@ -921,7 +921,7 @@ typedef struct Schema {
 
 /* One packet being checked. */
 typedef struct {
-  GPDF_PdfaReport * report;
+  GPDF_CheckReport * report;
   GPDF_Ref at;
   Reader * reader;
   Definition * definitions; /* The first that fits a name holds. */
@@ -1230,7 +1230,7 @@ static void check_properties(
 /* The identification of the catalog's metadata (6.6.4); `all` is NULL when
  * it could not be read. */
 static void identification(
-    Packet * p, const Value * all, GPDF_PdfaLevel level) {
+    Packet * p, const Value * all, GPDF_CheckLevel level) {
   const Named * part = field(all, PDFAID, "part");
   const Named * conformance = field(all, PDFAID, "conformance");
   /* The schema is there with any of its properties. */
@@ -1261,7 +1261,7 @@ static void identification(
       : NULL;
   if (!claimed ||
       (strcmp(claimed, "A") && strcmp(claimed, "U") &&
-          (level == GPDF_PDFA_2U || strcmp(claimed, "B")))) {
+          (level == GPDF_CHECK_PDFA_2U || strcmp(claimed, "B")))) {
     found(p, "6.6.4", 3);
   }
   if (part && strcmp(part->prefix, "pdfaid")) {
@@ -1355,8 +1355,8 @@ static bool wide(const uint8_t * p, size_t n) {
 
 typedef struct {
   GPDF_Doc * doc;
-  GPDF_PdfaReport * report;
-  GPDF_PdfaLevel level;
+  GPDF_CheckReport * report;
+  GPDF_CheckLevel level;
   Reader reader;
   GPDF_Arena * main_arena; /* Holds what the catalog's packet defines. */
   const Definition * main;
@@ -1545,7 +1545,7 @@ static void walk(Metadata * m, uint8_t * seen, uint32_t limit) {
 }
 
 GPDF_Result gpdf_pdfa_check_metadata(
-    GPDF_Doc * doc, GPDF_PdfaReport * report, GPDF_PdfaLevel level) {
+    GPDF_Doc * doc, GPDF_CheckReport * report, GPDF_CheckLevel level) {
   Metadata m = {doc, report, level,
       {NULL, gpdf_doc_allocator(doc), GPDF_OK, false, false}, NULL, NULL, NULL};
   const uint32_t limit = gpdf_doc_object_limit(doc);

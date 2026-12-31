@@ -32,98 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOST_EACH 100
 #define MOST_DEPTH 32
-
-static const GPDF_PdfaRule RULES[] = {
-#include "pdfa_rules.inc"
-};
-#define RULE_COUNT (sizeof RULES / sizeof RULES[0])
-
-struct GPDF_PdfaReport {
-  GPDF_Allocator allocator;
-  GPDF_PdfaFinding * findings;
-  size_t count;
-  size_t capacity;
-  uint8_t each[RULE_COUNT];
-  bool oom;
-};
-
-size_t gpdf_pdfa_rule_count(void) {
-  return RULE_COUNT;
-}
-
-const GPDF_PdfaRule * gpdf_pdfa_rule(size_t index) {
-  return index < RULE_COUNT ? &RULES[index] : NULL;
-}
-
-void gpdf_pdfa_report_destroy(GPDF_PdfaReport * report) {
-  if (report) {
-    const GPDF_Allocator a = report->allocator;
-    a.free_fn(a.ctx, report->findings);
-    a.free_fn(a.ctx, report);
-  }
-}
-
-size_t gpdf_pdfa_finding_count(const GPDF_PdfaReport * report) {
-  return report ? report->count : 0;
-}
-
-GPDF_Result gpdf_pdfa_finding(
-    const GPDF_PdfaReport * report, size_t index, GPDF_PdfaFinding * out) {
-  if (!report || !out || index >= report->count) {
-    return GPDF_ERR_INVALID;
-  }
-  *out = report->findings[index];
-  return GPDF_OK;
-}
-
-GPDF_Result gpdf_pdfa_report_add(GPDF_PdfaReport * report,
-    const char * clause, int test, GPDF_Ref object, size_t page) {
-  if (!report || !clause) {
-    return GPDF_ERR_INVALID;
-  }
-  size_t rule = 0;
-  while (rule < RULE_COUNT &&
-      (RULES[rule].test != test || strcmp(RULES[rule].clause, clause))) {
-    rule++;
-  }
-  if (rule == RULE_COUNT) {
-    return GPDF_ERR_INVALID;
-  }
-  if (report->each[rule] >= MOST_EACH) {
-    return GPDF_OK;
-  }
-  for (size_t i = 0; i < report->count; i++) {
-    const GPDF_PdfaFinding * had = &report->findings[i];
-    if (had->rule == &RULES[rule] && had->object.number == object.number &&
-        had->object.generation == object.generation && had->page == page) {
-      return GPDF_OK;
-    }
-  }
-  if (report->count == report->capacity) {
-    const size_t capacity = report->capacity ? 2 * report->capacity : 16;
-    GPDF_PdfaFinding * grown = report->allocator.realloc_fn(
-        report->allocator.ctx, report->findings, capacity * sizeof *grown);
-    if (!grown) {
-      report->oom = true;
-      return GPDF_ERR_OOM;
-    }
-    report->findings = grown;
-    report->capacity = capacity;
-  }
-  GPDF_PdfaFinding * finding = &report->findings[report->count++];
-  finding->rule = &RULES[rule];
-  finding->object = object;
-  finding->page = page;
-  report->each[rule]++;
-  return GPDF_OK;
-}
-
-bool gpdf_pdfa_found(GPDF_PdfaReport * report, const char * clause, int test,
-    GPDF_Ref object, size_t page) {
-  return gpdf_pdfa_report_add(report, clause, test, object, page) == GPDF_OK;
-}
 
 /* ---- The walk ---------------------------------------------------------- */
 
@@ -132,7 +41,7 @@ enum { GRAY = 1, RGB = 2, CMYK = 4 };
 
 typedef struct {
   GPDF_Doc * doc;
-  GPDF_PdfaReport * report;
+  GPDF_CheckReport * report;
   GPDF_Result result;   /* The first failure that ends the check. */
   unsigned * seen;      /* By object number: what has walked it. */
   uint32_t limit;       /* Of `seen`. */
@@ -351,9 +260,9 @@ static void separation(
     const GPDF_Object * pairs[2][2] = {
         {c->spot[i][1], alternate}, {c->spot[i][2], transform}};
     for (size_t k = 0; k < 2; k++) {
-      if (failed(c, gpdf_object_digest(&c->report->allocator, pairs[k][0],
+      if (failed(c, gpdf_object_digest(gpdf_doc_allocator(c->doc), pairs[k][0],
                         first)) ||
-          failed(c, gpdf_object_digest(&c->report->allocator, pairs[k][1],
+          failed(c, gpdf_object_digest(gpdf_doc_allocator(c->doc), pairs[k][1],
                         second))) {
         return;
       }
@@ -1678,7 +1587,7 @@ static void walk_page(Check * c, size_t index) {
   }
 }
 
-static void walk_document(Check * c, GPDF_PdfaLevel level) {
+static void walk_document(Check * c, GPDF_CheckLevel level) {
   const GPDF_Object * trailer = gpdf_doc_trailer(c->doc);
   const GPDF_Object * root = gpdf_dictionary_find(trailer, "Root");
   const GPDF_Object * catalog = resolve(c, root);
@@ -1772,17 +1681,12 @@ static void walk_document(Check * c, GPDF_PdfaLevel level) {
   }
 }
 
-GPDF_Result gpdf_pdfa_check(
-    GPDF_Doc * doc, GPDF_PdfaLevel level, GPDF_PdfaReport ** out) {
-  return gpdf_pdfa_check_nested(doc, level, 0, out);
-}
-
-GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_PdfaLevel level,
-    unsigned nesting, GPDF_PdfaReport ** out) {
+GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
+    unsigned nesting, GPDF_CheckReport ** out) {
   if (out) {
     *out = NULL;
   }
-  if (!doc || !out || (unsigned)level >= GPDF_PDFA_LEVEL_COUNT) {
+  if (!doc || !out || (unsigned)level >= GPDF_CHECK_LEVEL_COUNT) {
     return GPDF_ERR_INVALID;
   }
   GPDF_Result result = gpdf_doc_check_open(doc);
@@ -1790,11 +1694,8 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_PdfaLevel level,
     return result;
   }
   const GPDF_Allocator * a = gpdf_doc_allocator(doc);
-  GPDF_PdfaReport * report = a->calloc_fn(a->ctx, 1, sizeof *report);
+  GPDF_CheckReport * report = gpdf_check_report_new(a, level);
   Check * c = a->calloc_fn(a->ctx, 1, sizeof *c);
-  if (report) {
-    report->allocator = *a;
-  }
   const uint32_t limit = gpdf_doc_object_limit(doc);
   unsigned * seen = a->calloc_fn(a->ctx, limit ? limit : 1, sizeof *seen);
   if (!report || !c || !seen) {
@@ -1813,7 +1714,7 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_PdfaLevel level,
       if (c->result == GPDF_OK) {
         c->result = gpdf_pdfa_check_objects(doc, report, nesting);
       }
-      result = report->oom ? GPDF_ERR_OOM : c->result;
+      result = gpdf_check_report_oom(report) ? GPDF_ERR_OOM : c->result;
     }
   }
   a->free_fn(a->ctx, seen);
@@ -1822,7 +1723,7 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_PdfaLevel level,
     *out = report;
   }
   else {
-    gpdf_pdfa_report_destroy(report);
+    gpdf_check_report_destroy(report);
   }
   return result;
 }

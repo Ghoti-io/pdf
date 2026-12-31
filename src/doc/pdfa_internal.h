@@ -24,32 +24,28 @@
 #define GHOTI_IO_GPDF_SRC_DOC_PDFA_INTERNAL_H
 
 #include "doc.h"
+#include "check_internal.h"
 #include <ghoti.io/pdf/macros.h>
-#include <ghoti.io/pdf/pdfa.h>
 
 /* Add a finding; false once memory has run out. */
-bool gpdf_pdfa_found(GPDF_PdfaReport * report, const char * clause, int test,
+bool gpdf_pdfa_found(GPDF_CheckReport * report, const char * clause, int test,
     GPDF_Ref object, size_t page);
-
-/* gpdf_pdfa_check() of a document embedded `nesting` deep. */
-GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_PdfaLevel level,
-    unsigned nesting, GPDF_PdfaReport ** out);
 
 /* The rules asked of every object the trailer reaches, of the signatures and
  * of embedded files. */
 GPDF_Result gpdf_pdfa_check_objects(
-    GPDF_Doc * doc, GPDF_PdfaReport * report, unsigned nesting);
+    GPDF_Doc * doc, GPDF_CheckReport * report, unsigned nesting);
 
 /* The rules about how the file is written (6.1). */
-GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report);
+GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report);
 
 /* The limits on the tokens of a content stream. */
-GPDF_Result gpdf_pdfa_check_tokens(GPDF_Doc * doc, GPDF_PdfaReport * report,
+GPDF_Result gpdf_pdfa_check_tokens(GPDF_Doc * doc, GPDF_CheckReport * report,
     const uint8_t * data, size_t length, GPDF_Ref at, size_t page);
 
 /* The metadata streams: XMP and its schemas (6.6), and the document's claim
  * to be PDF/A (6.6.4). */
 GPDF_Result gpdf_pdfa_check_metadata(
-    GPDF_Doc * doc, GPDF_PdfaReport * report, GPDF_PdfaLevel level);
+    GPDF_Doc * doc, GPDF_CheckReport * report, GPDF_CheckLevel level);
 
 #endif // GHOTI_IO_GPDF_SRC_DOC_PDFA_INTERNAL_H

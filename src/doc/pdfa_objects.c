@@ -30,7 +30,7 @@ typedef struct {
 
 typedef struct {
   GPDF_Doc * doc;
-  GPDF_PdfaReport * report;
+  GPDF_CheckReport * report;
   GPDF_Result result;
   unsigned nesting;
   Item * items;
@@ -154,7 +154,7 @@ static bool conforming(Walk * w, const void * data, size_t length) {
   const GPDF_Allocator * a = gpdf_doc_allocator(w->doc);
   GPDF_Source * source = NULL;
   GPDF_Doc * inner = NULL;
-  GPDF_PdfaReport * report = NULL;
+  GPDF_CheckReport * report = NULL;
   bool good = false;
   GPDF_Result result = gpdf_source_create_memory(a, data, length, &source);
   if (result == GPDF_OK) {
@@ -166,8 +166,8 @@ static bool conforming(Walk * w, const void * data, size_t length) {
     }
     else if (claims(inner, "2") && w->nesting < MOST_NESTING) {
       result = gpdf_pdfa_check_nested(
-          inner, GPDF_PDFA_2B, w->nesting + 1, &report);
-      good = result == GPDF_OK && !gpdf_pdfa_finding_count(report);
+          inner, GPDF_CHECK_PDFA_2B, w->nesting + 1, &report);
+      good = result == GPDF_OK && !gpdf_check_finding_count(report);
     }
     else {
       good = claims(inner, "2");
@@ -176,7 +176,7 @@ static bool conforming(Walk * w, const void * data, size_t length) {
   if (result == GPDF_ERR_OOM) {
     w->result = result;
   }
-  gpdf_pdfa_report_destroy(report);
+  gpdf_check_report_destroy(report);
   gpdf_doc_free(inner);
   gpdf_source_destroy(source);
   return good;
@@ -327,7 +327,7 @@ static void signatures(Walk * w) {
   }
 }
 
-GPDF_Result gpdf_pdfa_check_objects(GPDF_Doc * doc, GPDF_PdfaReport * report,
+GPDF_Result gpdf_pdfa_check_objects(GPDF_Doc * doc, GPDF_CheckReport * report,
     unsigned nesting) {
   const GPDF_Allocator * a = gpdf_doc_allocator(doc);
   Walk w = {doc, report, GPDF_OK, nesting, NULL, 0, 0, NULL,

@@ -27,7 +27,7 @@
 
 #include "../failing.hpp"
 #include "../files.hpp"
-#include <ghoti.io/pdf/pdfa.h>
+#include <ghoti.io/pdf/check.h>
 #include <set>
 
 using namespace files;
@@ -38,17 +38,17 @@ namespace {
 const string BINARY = "%\xE2\xE3\xCF\xD3\n";
 
 /** The rules a file breaks, as "clause-test". */
-std::set<string> broken(const string & bytes, GPDF_PdfaLevel level = GPDF_PDFA_2B) {
+std::set<string> broken(const string & bytes, GPDF_CheckLevel level = GPDF_CHECK_PDFA_2B) {
   Loaded l(bytes);
   std::set<string> out;
-  GPDF_PdfaReport * report = nullptr;
-  EXPECT_EQ(gpdf_pdfa_check(l.doc, level, &report), GPDF_OK);
-  for (size_t i = 0; i < gpdf_pdfa_finding_count(report); i++) {
-    GPDF_PdfaFinding f = {};
-    EXPECT_EQ(gpdf_pdfa_finding(report, i, &f), GPDF_OK);
+  GPDF_CheckReport * report = nullptr;
+  EXPECT_EQ(gpdf_check(l.doc, level, &report), GPDF_OK);
+  for (size_t i = 0; i < gpdf_check_finding_count(report); i++) {
+    GPDF_CheckFinding f = {};
+    EXPECT_EQ(gpdf_check_finding(report, i, &f), GPDF_OK);
     out.insert(string(f.rule->clause) + "-" + std::to_string(f.rule->test));
   }
-  gpdf_pdfa_report_destroy(report);
+  gpdf_check_report_destroy(report);
   return out;
 }
 
@@ -75,12 +75,12 @@ bool has(const std::set<string> & rules, const string & rule) {
 #define KEEPS(document, rule) EXPECT_FALSE(has(broken(document), rule)) << rule
 
 TEST(Pdfa, TheRulesAreListed) {
-  const size_t count = gpdf_pdfa_rule_count();
+  const size_t count = gpdf_check_rule_count(GPDF_CHECK_PDFA_2B);
   EXPECT_GT(count, 100u);
-  EXPECT_EQ(gpdf_pdfa_rule(count), nullptr);
+  EXPECT_EQ(gpdf_check_rule(GPDF_CHECK_PDFA_2B, count), nullptr);
   std::set<string> names;
   for (size_t i = 0; i < count; i++) {
-    const GPDF_PdfaRule * r = gpdf_pdfa_rule(i);
+    const GPDF_CheckRule * r = gpdf_check_rule(GPDF_CHECK_PDFA_2B, i);
     ASSERT_NE(r, nullptr);
     EXPECT_GE(r->test, 1);
     EXPECT_NE(string(r->text), "");
@@ -92,30 +92,30 @@ TEST(Pdfa, TheRulesAreListed) {
 
 TEST(Pdfa, ArgumentsAreChecked) {
   Loaded l(page_of("", ""));
-  GPDF_PdfaReport * report = nullptr;
-  EXPECT_EQ(gpdf_pdfa_check(nullptr, GPDF_PDFA_2B, &report),
+  GPDF_CheckReport * report = nullptr;
+  EXPECT_EQ(gpdf_check(nullptr, GPDF_CHECK_PDFA_2B, &report),
       GPDF_ERR_INVALID);
-  EXPECT_EQ(gpdf_pdfa_check(l.doc, GPDF_PDFA_LEVEL_COUNT, &report),
+  EXPECT_EQ(gpdf_check(l.doc, GPDF_CHECK_LEVEL_COUNT, &report),
       GPDF_ERR_INVALID);
-  ASSERT_EQ(gpdf_pdfa_check(l.doc, GPDF_PDFA_2B, &report), GPDF_OK);
-  GPDF_PdfaFinding f;
-  EXPECT_EQ(gpdf_pdfa_finding(report, gpdf_pdfa_finding_count(report), &f),
+  ASSERT_EQ(gpdf_check(l.doc, GPDF_CHECK_PDFA_2B, &report), GPDF_OK);
+  GPDF_CheckFinding f;
+  EXPECT_EQ(gpdf_check_finding(report, gpdf_check_finding_count(report), &f),
       GPDF_ERR_INVALID);
-  const size_t before = gpdf_pdfa_finding_count(report);
+  const size_t before = gpdf_check_finding_count(report);
   const GPDF_Ref where = {7, 0};
-  EXPECT_EQ(gpdf_pdfa_report_add(report, "6.2.11.8", 1, where, 0), GPDF_OK);
-  EXPECT_EQ(gpdf_pdfa_report_add(report, "6.2.11.8", 1, where, 0), GPDF_OK);
-  EXPECT_EQ(gpdf_pdfa_finding_count(report), before + 1);
-  EXPECT_EQ(gpdf_pdfa_report_add(report, "6.2.11.8", 9, where, 0),
+  EXPECT_EQ(gpdf_check_report_add(report, "6.2.11.8", 1, where, 0), GPDF_OK);
+  EXPECT_EQ(gpdf_check_report_add(report, "6.2.11.8", 1, where, 0), GPDF_OK);
+  EXPECT_EQ(gpdf_check_finding_count(report), before + 1);
+  EXPECT_EQ(gpdf_check_report_add(report, "6.2.11.8", 9, where, 0),
       GPDF_ERR_INVALID);
   for (uint32_t i = 0; i < 300; i++) {
-    EXPECT_EQ(gpdf_pdfa_report_add(
+    EXPECT_EQ(gpdf_check_report_add(
                   report, "6.2.11.4.1", 1, GPDF_Ref{i + 1, 0}, 0),
         GPDF_OK);
   }
-  EXPECT_EQ(gpdf_pdfa_finding_count(report), before + 101);
-  gpdf_pdfa_report_destroy(report);
-  gpdf_pdfa_report_destroy(nullptr);
+  EXPECT_EQ(gpdf_check_finding_count(report), before + 101);
+  gpdf_check_report_destroy(report);
+  gpdf_check_report_destroy(nullptr);
 }
 
 TEST(Pdfa, HowTheFileIsWritten) {
@@ -729,12 +729,12 @@ TEST(Pdfa, RunningOutOfMemoryIsSaid) {
       Loaded l(bytes, &failing.allocator);
       ASSERT_EQ(l.result, GPDF_OK);
       failing.left = i;
-      GPDF_PdfaReport * report = nullptr;
+      GPDF_CheckReport * report = nullptr;
       const GPDF_Result result =
-          gpdf_pdfa_check(l.doc, GPDF_PDFA_2B, &report);
+          gpdf_check(l.doc, GPDF_CHECK_PDFA_2B, &report);
       finished = !failing.failed;
       EXPECT_EQ(result, finished ? GPDF_OK : GPDF_ERR_OOM) << i;
-      gpdf_pdfa_report_destroy(report);
+      gpdf_check_report_destroy(report);
       failing.left = SIZE_MAX;
     }
     ASSERT_EQ(failing.live, 0u) << i;
@@ -767,8 +767,8 @@ TEST(Pdfa, TheIdentification) {
   KEEPS(claim("2", "U"), "6.6.4-3");
   KEEPS(claim("2", "A"), "6.6.4-3");
   BREAKS(claim("2", "X"), "6.6.4-3");
-  EXPECT_TRUE(has(broken(claim("2", "B"), GPDF_PDFA_2U), "6.6.4-3"));
-  EXPECT_FALSE(has(broken(claim("2", "U"), GPDF_PDFA_2U), "6.6.4-3"));
+  EXPECT_TRUE(has(broken(claim("2", "B"), GPDF_CHECK_PDFA_2U), "6.6.4-3"));
+  EXPECT_FALSE(has(broken(claim("2", "U"), GPDF_CHECK_PDFA_2U), "6.6.4-3"));
   BREAKS(with("a:part=\"2\" a:conformance=\"B\"", "a"), "6.6.4-4");
   BREAKS(with("a:part=\"2\" a:conformance=\"B\"", "a"), "6.6.4-5");
   KEEPS(claim("2", "B"), "6.6.4-4");

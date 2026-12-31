@@ -21,17 +21,18 @@
 /**
  * @file
  *
- * Checking a document against PDF/A-2 (ISO 19005-2), levels B and U.
+ * Checking a document against a standard: PDF/A-2 (ISO 19005-2), levels B and
+ * U.
  *
  * The report names the clause of each thing found wrong.  It never says that a
  * document conforms: it says which rules were looked at, by
- * gpdf_pdfa_rule(), and what broke them.  The rules about font programs need
+ * gpdf_check_rule(), and what broke them.  The rules about font programs need
  * glyphs read, which this library does not do; a library that does may add
- * what it finds with gpdf_pdfa_report_add().
+ * what it finds with gpdf_check_report_add().
  */
 
-#ifndef GHOTI_IO_GPDF_PDFA_H
-#define GHOTI_IO_GPDF_PDFA_H
+#ifndef GHOTI_IO_GPDF_CHECK_H
+#define GHOTI_IO_GPDF_CHECK_H
 
 #include <ghoti.io/pdf/doc.h>
 #include <ghoti.io/pdf/macros.h>
@@ -44,43 +45,45 @@
 extern "C" {
 #endif
 
-/** The level checked against. */
+/** What is checked against. */
 typedef enum {
-  GPDF_PDFA_2B = 0, ///< PDF/A-2b.
-  GPDF_PDFA_2U,     ///< PDF/A-2u.
-  GPDF_PDFA_LEVEL_COUNT
-} GPDF_PdfaLevel;
+  GPDF_CHECK_PDFA_2B = 0, ///< PDF/A-2b.
+  GPDF_CHECK_PDFA_2U,     ///< PDF/A-2u.
+  GPDF_CHECK_LEVEL_COUNT
+} GPDF_CheckLevel;
 
 /** Who looks at a rule. */
 typedef enum {
-  GPDF_PDFA_CHECKED = 0, ///< gpdf_pdfa_check() does.
-  GPDF_PDFA_GLYPHS,      ///< It needs font programs read; added by others.
-  GPDF_PDFA_NOT_CHECKED  ///< Nothing here does.
-} GPDF_PdfaCoverage;
+  GPDF_CHECK_CHECKED = 0, ///< gpdf_check() does.
+  GPDF_CHECK_GLYPHS,      ///< It needs font programs read; added by others.
+  GPDF_CHECK_NOT_CHECKED  ///< Nothing here does.
+} GPDF_CheckCoverage;
 
-/** One requirement of the standard. */
-typedef struct GPDF_PdfaRule {
+/** One requirement of a standard. */
+typedef struct GPDF_CheckRule {
   const char * clause; ///< Such as "6.2.4.3".
-  int test;            ///< Which requirement of the clause, from 1.
+  int test;            ///< Which requirement of the clause.
   const char * text;   ///< What it asks, in brief.
-  GPDF_PdfaCoverage coverage;
-} GPDF_PdfaRule;
+  GPDF_CheckCoverage coverage;
+} GPDF_CheckRule;
 
-/** How many rules there are. */
-GPDF_API size_t gpdf_pdfa_rule_count(void);
+/** How many rules a level's standard has; 0 for no such level. */
+GPDF_API size_t gpdf_check_rule_count(GPDF_CheckLevel level);
 
-/** A rule by its place, in the order of the clauses; NULL past the last. */
-GPDF_API const GPDF_PdfaRule * gpdf_pdfa_rule(size_t index);
+/** A rule of a level's standard by its place, in the order of the clauses;
+ * NULL past the last.  The levels of PDF/A-2 share one list. */
+GPDF_API const GPDF_CheckRule * gpdf_check_rule(
+    GPDF_CheckLevel level, size_t index);
 
 /** One thing found against a rule. */
-typedef struct GPDF_PdfaFinding {
-  const GPDF_PdfaRule * rule;
+typedef struct GPDF_CheckFinding {
+  const GPDF_CheckRule * rule;
   GPDF_Ref object; ///< Where it is; number 0 for the file or the trailer.
   size_t page;     ///< The page it was found on, or ::GPDF_NO_PAGE.
-} GPDF_PdfaFinding;
+} GPDF_CheckFinding;
 
 /** What a check found. */
-typedef struct GPDF_PdfaReport GPDF_PdfaReport;
+typedef struct GPDF_CheckReport GPDF_CheckReport;
 
 /**
  * Check a document.  It is read, not changed.
@@ -89,24 +92,24 @@ typedef struct GPDF_PdfaReport GPDF_PdfaReport;
  *   written are about the bytes it was loaded from, not about any change made
  *   since.
  * @param level The level.
- * @param out The report, to be destroyed with gpdf_pdfa_report_destroy().  At
+ * @param out The report, to be destroyed with gpdf_check_report_destroy().  At
  *   most 100 findings of each rule are kept.
  * @return ::GPDF_OK, whatever was found; ::GPDF_ERR_INVALID; ::GPDF_ERR_OOM;
  *   ::GPDF_ERR_IO; ::GPDF_ERR_MISMATCH for a locked document.  A part of the
  *   document that cannot be read is passed over.
  */
-GPDF_API GPDF_Result gpdf_pdfa_check(
-    GPDF_Doc * doc, GPDF_PdfaLevel level, GPDF_PdfaReport ** out);
+GPDF_API GPDF_Result gpdf_check(
+    GPDF_Doc * doc, GPDF_CheckLevel level, GPDF_CheckReport ** out);
 
 /** Free a report.  NULL is allowed. */
-GPDF_API void gpdf_pdfa_report_destroy(GPDF_PdfaReport * report);
+GPDF_API void gpdf_check_report_destroy(GPDF_CheckReport * report);
 
 /** How many findings a report holds. */
-GPDF_API size_t gpdf_pdfa_finding_count(const GPDF_PdfaReport * report);
+GPDF_API size_t gpdf_check_finding_count(const GPDF_CheckReport * report);
 
 /** A finding by its place.  ::GPDF_ERR_INVALID past the last. */
-GPDF_API GPDF_Result gpdf_pdfa_finding(
-    const GPDF_PdfaReport * report, size_t index, GPDF_PdfaFinding * out);
+GPDF_API GPDF_Result gpdf_check_finding(
+    const GPDF_CheckReport * report, size_t index, GPDF_CheckFinding * out);
 
 /**
  * Add a finding, for a rule checked outside this library.
@@ -117,13 +120,14 @@ GPDF_API GPDF_Result gpdf_pdfa_finding(
  * @param object Where, or a zero reference.
  * @param page On which page, or ::GPDF_NO_PAGE.
  * @return ::GPDF_OK, also for a finding past the 100 of its rule or already
- *   there; ::GPDF_ERR_INVALID for no such rule; ::GPDF_ERR_OOM.
+ *   there; ::GPDF_ERR_INVALID for no such rule of the report's standard;
+ *   ::GPDF_ERR_OOM.
  */
-GPDF_API GPDF_Result gpdf_pdfa_report_add(GPDF_PdfaReport * report,
+GPDF_API GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
     const char * clause, int test, GPDF_Ref object, size_t page);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif // GHOTI_IO_GPDF_PDFA_H
+#endif // GHOTI_IO_GPDF_CHECK_H

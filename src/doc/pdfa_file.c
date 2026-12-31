@@ -31,7 +31,7 @@
 
 typedef struct {
   GPDF_Doc * doc;
-  GPDF_PdfaReport * report;
+  GPDF_CheckReport * report;
   GPDF_Result result;
   GPDF_Ref at;
   size_t page;
@@ -500,7 +500,7 @@ static void tail(File * f) {
   gpdf_view_release(&view, f->doc->allocator);
 }
 
-GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report) {
+GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report) {
   File f = {doc, report, GPDF_OK, {0, 0}, GPDF_NO_PAGE, false};
   const GPDF_Object * trailer = gpdf_doc_trailer(doc);
   const GPDF_Object * id = gpdf_dictionary_find(trailer, "ID");
@@ -553,7 +553,7 @@ GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report) {
   return f.result;
 }
 
-GPDF_Result gpdf_pdfa_check_tokens(GPDF_Doc * doc, GPDF_PdfaReport * report,
+GPDF_Result gpdf_pdfa_check_tokens(GPDF_Doc * doc, GPDF_CheckReport * report,
     const uint8_t * data, size_t length, GPDF_Ref at, size_t page) {
   File f = {doc, report, GPDF_OK, at, page, true};
   (void)skim(&f, data, length, 0);
