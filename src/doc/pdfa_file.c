@@ -44,6 +44,22 @@ static void found(File * f, const char * clause, int test) {
   }
 }
 
+/* A finding under the part's own numbers. */
+static void own_found(File * f, const char * clause, int test) {
+  if (!gpdf_pdfa_own(f->report, clause, test, f->at, f->page)) {
+    f->result = GPDF_ERR_OOM;
+  }
+}
+
+static int part_of(const File * f) {
+  return gpdf_pdfa_part(gpdf_check_report_level(f->report));
+}
+
+/* How long a string may be. */
+static size_t longest(const File * f) {
+  return part_of(f) == 1 ? 65535 : 32767;
+}
+
 static bool is_space(uint8_t c) {
   return c == 0 || c == 9 || c == 10 || c == 12 || c == 13 || c == 32;
 }
@@ -73,6 +89,14 @@ static bool word_at(
   return at + length <= n && !memcmp(p + at, word, length);
 }
 
+static size_t digits(const uint8_t * p, size_t n, size_t at) {
+  size_t i = at;
+  while (i < n && p[i] >= '0' && p[i] <= '9') {
+    i++;
+  }
+  return i - at;
+}
+
 static void header(File * f) {
   gpdf_View view;
   if (gpdf_source_view(f->doc->source, f->doc->allocator, 0, 1100, &view) !=
@@ -82,11 +106,14 @@ static void header(File * f) {
   }
   const uint8_t * p = view.data;
   size_t n = view.length;
-  const bool four =
-      gpdf_pdfa_part(gpdf_check_report_level(f->report)) == 4;
-  if (!(n > 8 && !memcmp(p, four ? "%PDF-2." : "%PDF-1.", 7) && p[7] >= '0' &&
-          p[7] <= (four ? '9' : '7') &&
-          is_eol(p[8]))) {
+  const bool four = part_of(f) == 4;
+  /* Part 1 asks for a version number and no more. */
+  const bool numbered = part_of(f) == 1
+      ? n > 7 && !memcmp(p, "%PDF-", 5) && digits(p, n, 5) && p[6] == '.' &&
+          digits(p, n, 7)
+      : n > 8 && !memcmp(p, four ? "%PDF-2." : "%PDF-1.", 7) && p[7] >= '0' &&
+          p[7] <= (four ? '9' : '7') && is_eol(p[8]);
+  if (!numbered) {
     found(f, "6.1.2", 1);
   }
   /* The comment is asked for after the header, wherever that is. */
@@ -113,14 +140,6 @@ static size_t eol(const uint8_t * p, size_t n, size_t at) {
   return at < n && p[at] == 10;
 }
 
-static size_t digits(const uint8_t * p, size_t n, size_t at) {
-  size_t i = at;
-  while (i < n && p[i] >= '0' && p[i] <= '9') {
-    i++;
-  }
-  return i - at;
-}
-
 /* The cross-reference tables: the line of `xref` and of each subsection. */
 static void table(File * f, uint64_t where) {
   gpdf_View view;
@@ -131,6 +150,10 @@ static void table(File * f, uint64_t where) {
   }
   const uint8_t * p = view.data;
   const size_t n = view.length;
+  /* A section that is an object is a stream. */
+  if (digits(p, n, 0) && part_of(f) == 1) {
+    own_found(f, "6.1.4", 3);
+  }
   if (word_at(p, n, 0, "xref")) {
     size_t at = 4;
     const size_t first = eol(p, n, at);
@@ -225,7 +248,7 @@ static size_t hexadecimal(File * f, const uint8_t * p, size_t n, size_t at) {
   if (count % 2) {
     found(f, "6.1.6", 1);
   }
-  if ((count + 1) / 2 > 32767) {
+  if ((count + 1) / 2 > longest(f)) {
     found(f, "6.1.13", 3);
   }
   return at + 1;
@@ -265,6 +288,11 @@ static void real(File * f, const uint8_t * p, size_t length) {
     leading *= 10;
   }
   const long power = point - first - 1;
+  /* Part 1's limit is that of its 16.16 arithmetic. */
+  if (part_of(f) == 1 &&
+      (power > 4 || (power == 4 && leading > 32767000))) {
+    found(f, "6.1.13", 2);
+  }
   if (power > 38 || (power == 38 && leading > 34030000)) {
     found(f, "6.1.13", 2);
   }
@@ -310,7 +338,7 @@ static size_t skim(File * f, const uint8_t * p, size_t n, size_t at) {
     else if (c == '(') {
       size_t length = 0;
       at = literal(p, n, at + 1, &length);
-      if (length > 32767) {
+      if (length > longest(f)) {
         found(f, "6.1.13", 3);
       }
     }
@@ -514,6 +542,9 @@ GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report) {
   (void)gpdf_object_string(gpdf_array_get(id, 1), &bytes, &second);
   if (!first || !second) {
     found(&f, "6.1.3", 1);
+  }
+  if (part_of(&f) == 1 && gpdf_dictionary_find(trailer, "XRefStm")) {
+    own_found(&f, "6.1.4", 3);
   }
   if (gpdf_dictionary_find(trailer, "Encrypt")) {
     found(&f, "6.1.3", 2);

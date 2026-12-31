@@ -341,6 +341,7 @@
 #define gpdf_doc_check_attachments GHOTIIO_PDF(gpdf_doc_check_attachments)
 #define gpdf_doc_secure GHOTIIO_PDF(gpdf_doc_secure)
 #define gpdf_text_to_pdfdoc GHOTIIO_PDF(gpdf_text_to_pdfdoc)
+#define gpdf_date_instant GHOTIIO_PDF(gpdf_date_instant)
 #define gpdf_date_same GHOTIIO_PDF(gpdf_date_same)
 #define gpdf_text_object GHOTIIO_PDF(gpdf_text_object)
 #define gpdf_doc_edit_catalog GHOTIIO_PDF(gpdf_doc_edit_catalog)

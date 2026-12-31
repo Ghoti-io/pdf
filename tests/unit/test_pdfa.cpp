@@ -1385,6 +1385,368 @@ TEST(Pdfa4, EmbeddedFiles) {
       "6.1.6.1-3"));
 }
 
+/** A part 1 identification. */
+string first(const string & level = "B", const string & extra = "") {
+  return claimed("1", level, extra);
+}
+
+/** What a one-page document breaks at a level of part 1. */
+std::set<string> at1(const string & content, const string & resources,
+    std::vector<string> more = {}, const string & page = "",
+    const string & catalog = "", GPDF_CheckLevel level = GPDF_CHECK_PDFA_1B) {
+  return broken(page_of(content, resources, more, page, catalog), level);
+}
+
+/** The same with one annotation, which is object 5. */
+std::set<string> noted(const string & annotation) {
+  return at1("", "", {annotation}, "/Annots [5 0 R]");
+}
+
+#define AT1(set, rule) EXPECT_TRUE(has(set, rule)) << rule
+#define NOT1(set, rule) EXPECT_FALSE(has(set, rule)) << rule
+
+TEST(Pdfa1, TheRulesAreItsOwn) {
+  const auto listed = [](GPDF_CheckLevel level) {
+    std::set<string> out;
+    for (size_t i = 0; i < gpdf_check_rule_count(level); i++) {
+      const GPDF_CheckRule * rule = gpdf_check_rule(level, i);
+      out.insert(string(rule->clause) + "-" + std::to_string(rule->test));
+    }
+    return out;
+  };
+  EXPECT_GT(listed(GPDF_CHECK_PDFA_1B).size(), 100u);
+  AT1(listed(GPDF_CHECK_PDFA_1A), "6.8.2.2-1");
+  AT1(listed(GPDF_CHECK_PDFA_1A), "6.3.8-1");
+  NOT1(listed(GPDF_CHECK_PDFA_1B), "6.8.2.2-1");
+  NOT1(listed(GPDF_CHECK_PDFA_1B), "6.3.8-1");
+  NOT1(listed(GPDF_CHECK_PDFA_1B), "6.2.11.2-1");
+  const auto claim = [](const string & metadata, GPDF_CheckLevel level) {
+    return at1("", "", {metadata}, "", "/Metadata 5 0 R", level);
+  };
+  NOT1(claim(first(), GPDF_CHECK_PDFA_1B), "6.7.11-2");
+  AT1(claim(claimed("2", "B"), GPDF_CHECK_PDFA_1B), "6.7.11-2");
+  NOT1(claim(first("A"), GPDF_CHECK_PDFA_1B), "6.7.11-3");
+  AT1(claim(first("U"), GPDF_CHECK_PDFA_1B), "6.7.11-3");
+  AT1(claim(first("B"), GPDF_CHECK_PDFA_1A), "6.7.11-3");
+}
+
+/** What part 1 says of an object the catalog refers to. */
+std::set<string> kept(const string & object) {
+  return at1("", "", {object}, "", "/X 5 0 R");
+}
+
+TEST(Pdfa1, TheFileAndItsLimits) {
+  const string good = page_of("", "");
+  NOT1(broken(good, GPDF_CHECK_PDFA_1B), "6.1.2-1");
+  NOT1(broken(good, GPDF_CHECK_PDFA_1B), "6.1.4-3");
+  string odd = good;
+  odd.replace(0, 8, "%PDF-1.x");
+  AT1(broken(odd, GPDF_CHECK_PDFA_1B), "6.1.2-1");
+  odd.replace(0, 8, "%PDF-x.4");
+  AT1(broken(odd, GPDF_CHECK_PDFA_1B), "6.1.2-1");
+  /* The trailer's values are looked at too. */
+  AT1(broken(file({"<</Type /Catalog /Pages 2 0 R>>", PAGES, PAGE},
+                 " /ID [<01> <02>] /X 40000.0"),
+          GPDF_CHECK_PDFA_1B),
+      "6.1.12-2");
+  AT1(at1("", "", {}, "", "/AA <<>>"), "6.6.2-3");
+  AT1(at1("", "", {}, "", "/OCProperties <</OCGs [] /D <<>>>>"),
+      "6.1.13-1");
+  AT1(at1("", "", {}, "", "/Names <</EmbeddedFiles <<>>>>"), "6.1.11-2");
+  AT1(kept("<</Type /Filespec /F (a) /EF <<>>>>"), "6.1.11-1");
+  NOT1(kept("<</Type /Filespec /F (a)>>"), "6.1.11-1");
+  AT1(kept("[40000.0]"), "6.1.12-2");
+  NOT1(kept("[40000 32767.0]"), "6.1.12-2");
+  AT1(at1("40000.0 0 m", ""), "6.1.12-2");
+  NOT1(kept("(" + string(65535, 'a') + ")"), "6.1.12-3");
+  AT1(kept("(" + string(65536, 'a') + ")"), "6.1.12-3");
+  string numbers, entries;
+  for (int i = 0; i < 8192; i++) {
+    numbers += "0 ";
+  }
+  for (int i = 0; i < 4096; i++) {
+    entries += "/K" + std::to_string(i) + " 0 ";
+  }
+  AT1(kept("[" + numbers + "]"), "6.1.12-5");
+  AT1(at1("[" + numbers + "] TJ", ""), "6.1.12-5");
+  AT1(kept("<<" + entries + ">>"), "6.1.12-6");
+  NOT1(kept("<<" + entries + "/K0 null >>"), "6.1.12-1");
+  AT1(kept(stream("/Filter /LZWDecode", "")), "6.1.10-1");
+  NOT1(kept(stream("/Filter /Foo", "")), "6.1.10-1");
+  AT1(at1("BI /W 1 /H 1 /CS /G /BPC 8 /F /LZW ID x EI", ""), "6.1.10-2");
+  AT1(at1("", "",
+          {stream("/Type /Metadata /Subtype /XML /Filter /Foo", "")}, "",
+          "/Metadata 5 0 R"),
+      "6.7.2-2");
+}
+
+TEST(Pdfa1, ASectionThatIsAStreamIsRefused) {
+  const std::vector<string> objects = {
+      "<</Type /Catalog /Pages 2 0 R>>", PAGES, PAGE, stream("", "")};
+  string out = "%PDF-1.5\n";
+  std::vector<size_t> offsets;
+  for (size_t i = 0; i < objects.size(); i++) {
+    offsets.push_back(out.size());
+    out += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
+  }
+  const size_t at = out.size();
+  offsets.push_back(at);
+  string table(7, '\0');
+  for (size_t offset : offsets) {
+    table += '\x01';
+    for (int shift = 24; shift >= 0; shift -= 8) {
+      table += static_cast<char>(offset >> shift);
+    }
+    table += string(2, '\0');
+  }
+  out += "5 0 obj\n<</Type /XRef /Size 6 /W [1 4 2] /Root 1 0 R /Length " +
+      std::to_string(table.size()) + ">>\nstream\n" + table +
+      "\nendstream\nendobj\nstartxref\n" + std::to_string(at) +
+      "\n%%EOF\n";
+  AT1(broken(out, GPDF_CHECK_PDFA_1B), "6.1.4-3");
+}
+
+TEST(Pdfa1, ThereIsNoTransparency) {
+  const auto state = [](const string & entries) {
+    return at1("/G gs", "/ExtGState <</G <<" + entries + ">>>>");
+  };
+  AT1(state("/SMask /Foo"), "6.4-1");
+  NOT1(state("/SMask /None"), "6.4-1");
+  AT1(state("/BM /Multiply"), "6.4-4");
+  AT1(state("/BM [/Normal]"), "6.4-4");
+  NOT1(state("/BM /Compatible"), "6.4-4");
+  AT1(state("/CA 0.999"), "6.4-5");
+  NOT1(state("/CA 1.0000001"), "6.4-5");
+  AT1(state("/ca 2"), "6.4-6");
+  NOT1(state("/ca 0.9999999"), "6.4-6");
+  AT1(state("/TR /Identity"), "6.2.8-1");
+  const string group = "/Group <</S /Transparency /CS /DeviceGray>>";
+  AT1(at1("", "", {}, group), "6.4-3");
+  const auto form = [](const string & entries) {
+    return at1("/F1 Do", "/XObject <</F1 5 0 R>>",
+        {stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] " + entries,
+            "")});
+  };
+  AT1(form(group), "6.4-3");
+  AT1(form("/SMask /None"), "6.4-2");
+  AT1(form("/OPI <<>>"), "6.2.4-2");
+  AT1(form("/PS 5 0 R"), "6.2.5-1");
+  AT1(form("/Subtype2 /PS"), "6.2.5-1");
+}
+
+TEST(Pdfa1, ImagesAndColor) {
+  const auto image = [](const string & entries) {
+    return at1("/I Do", "/XObject <</I 5 0 R>>",
+        {stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 " + entries,
+            "xx")});
+  };
+  AT1(image("/SMask /None /ImageMask true"), "6.4-2");
+  AT1(image("/ColorSpace /DeviceGray /BitsPerComponent 16"), "6.2.4-4");
+  NOT1(image("/ColorSpace /DeviceGray /BitsPerComponent 8"), "6.2.4-4");
+  const auto names = [](int count) {
+    string out;
+    for (int i = 0; i < count; i++) {
+      out += "/C" + std::to_string(i) + " ";
+    }
+    return at1("/S cs", "/ColorSpace <</S [/DeviceN [" + out +
+                   "] /DeviceGray 5 0 R]>>",
+        {"<</FunctionType 2 /Domain [0 1] /N 1>>"});
+  };
+  AT1(names(9), "6.1.12-9");
+  NOT1(names(8), "6.1.12-9");
+  const auto profile = [](char version, const string & space, int n,
+                           bool output) {
+    string bytes(128, '\0');
+    bytes[8] = version;
+    bytes.replace(12, 4, "mntr");
+    bytes.replace(16, 4, space);
+    bytes.replace(36, 4, "acsp");
+    const string object = stream("/N " + std::to_string(n), bytes);
+    return output
+        ? at1("", "", {object}, "",
+              "/OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 "
+              "/DestOutputProfile 5 0 R>>]")
+        : at1("/S cs", "/ColorSpace <</S [/ICCBased 5 0 R]>>", {object});
+  };
+  NOT1(profile(2, "RGB ", 3, true), "6.2.2-1");
+  AT1(profile(4, "RGB ", 3, true), "6.2.2-1");
+  AT1(profile(2, "CMYK", 3, true), "6.2.3.2-2");
+  NOT1(profile(2, "RGB ", 3, false), "6.2.3.2-1");
+  AT1(profile(3, "RGB ", 3, false), "6.2.3.2-1");
+  AT1(profile(2, "GRAY", 3, false), "6.2.3.2-2");
+  NOT1(profile(2, "Lab ", 3, false), "6.2.3.2-2");
+}
+
+TEST(Pdfa1, Annotations) {
+  const string good = "<</Subtype /Link /F 4 /Rect [0 0 0 0]>>";
+  for (const char * rule : {"6.5.2-1", "6.5.3-1", "6.5.3-2", "6.5.3-3"}) {
+    NOT1(noted(good), rule);
+  }
+  AT1(noted("<</Subtype /Polygon /F 4 /Rect [0 0 0 0]>>"), "6.5.2-1");
+  AT1(noted("<</Subtype /Link /F 4 /CA 0.5 /Rect [0 0 0 0]>>"), "6.5.3-1");
+  AT1(noted("<</Subtype /Popup /Rect [0 0 0 0]>>"), "6.5.3-2");
+  AT1(noted("<</Subtype /Link /F 36 /Rect [0 0 0 0]>>"), "6.5.3-2");
+  AT1(noted("<</Subtype /Link /F 4 /C [] /Rect [0 0 0 0]>>"), "6.5.3-3");
+  /* An output intent that is not RGB does not allow a color either. */
+  string cmyk(128, '\0');
+  cmyk[8] = 2;
+  cmyk.replace(12, 4, "prtr");
+  cmyk.replace(16, 4, "CMYK");
+  cmyk.replace(36, 4, "acsp");
+  AT1(at1("", "",
+          {"<</Subtype /Link /F 4 /C [] /Rect [0 0 0 0]>>",
+              stream("/N 4", cmyk)},
+          "/Annots [5 0 R]",
+          "/OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 "
+          "/DestOutputProfile 6 0 R>>]"),
+      "6.5.3-3");
+  const string widget = "<</Subtype /Widget /FT /Tx /F 4 /Rect [0 0 0 0] ";
+  AT1(noted(widget + "/A <</S /GoTo>>>>"), "6.6.1-3");
+  AT1(noted(widget + "/AA <<>>>>"), "6.6.2-1");
+  AT1(noted(widget + "/AA <<>>>>"), "6.6.2-2");
+  AT1(noted(widget + ">>"), "6.9-2");
+  AT1(at1("", "", {"<</FT /Tx /AA <<>>>>"}, "",
+          "/AcroForm <</Fields [5 0 R]>>"),
+      "6.6.2-2");
+}
+
+TEST(Pdfa1, Fonts) {
+  const auto font = [](const string & dictionary,
+                        std::vector<string> more = {}) {
+    more.insert(more.begin(), dictionary);
+    return at1("BT /F 1 Tf ET", "/Font <</F 5 0 R>>", more);
+  };
+  const auto program = [&font](const string & subtype) {
+    return font(
+        "<</Type /Font /Subtype /Type1 /BaseFont /A /FontDescriptor 6 0 R>>",
+        {"<</Type /FontDescriptor /FontFile3 7 0 R>>",
+            stream("/Subtype /" + subtype, "x")});
+  };
+  AT1(program("OpenType"), "6.3.2-7");
+  NOT1(program("Type1C"), "6.3.2-7");
+  const string composite =
+      "<</Type /Font /Subtype /Type0 /BaseFont /A /DescendantFonts [<</Type "
+      "/Font /Subtype /CIDFontType0 /BaseFont /A /CIDSystemInfo <</Registry "
+      "(Adobe) /Ordering (Japan1) /Supplement 9>>>>] /Encoding ";
+  AT1(font(composite + "/90ms-RKSJ-H>>"), "6.3.3.3-1");
+  NOT1(font(composite + "/Identity-H>>"), "6.3.3.3-1");
+  const auto using_ = [&](const string & use) {
+    return font(composite + "6 0 R>>",
+        {stream("/Type /CMap /CMapName /A /CIDSystemInfo <</Registry (Adobe) "
+                "/Ordering (Japan1) /Supplement 0>> /UseCMap " +
+                    use,
+            "")});
+  };
+  AT1(using_("/90ms-RKSJ-H"), "6.3.3.3-1");
+  NOT1(using_("/Identity-H"), "6.3.3.3-1");
+  /* One carried in the file is embedded, whatever its name. */
+  NOT1(font(composite + "6 0 R>>",
+           {stream("/Type /CMap /CMapName /A /CIDSystemInfo <</Registry "
+                   "(Adobe) /Ordering (Japan1) /Supplement 0>> /UseCMap 7 0 R",
+                ""),
+               stream("/Type /CMap /CMapName /B", "")}),
+      "6.3.3.3-1");
+  /* The supplement may be the later one. */
+  NOT1(using_("/Identity-H"), "6.3.3.1-1");
+}
+
+/** What a document with an information dictionary and XMP breaks. */
+std::set<string> informed(const string & info, const string & properties,
+    GPDF_CheckLevel level = GPDF_CHECK_PDFA_1B) {
+  const string metadata = stream("/Type /Metadata /Subtype /XML",
+      "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf="
+      "\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+      "<rdf:Description rdf:about=\"\" "
+      "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" "
+      "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" "
+      "xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\" "
+      "xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" "
+      "xmlns:exif=\"http://ns.adobe.com/exif/1.0/\" "
+      "xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">" +
+          properties + "</rdf:Description></rdf:RDF></x:xmpmeta>");
+  return broken(file({"<</Type /Catalog /Pages 2 0 R /Metadata 4 0 R>>", PAGES,
+                         PAGE, metadata, "<<" + info + ">>"},
+                    " /ID [<01> <02>] /Info 5 0 R"),
+      level);
+}
+
+TEST(Pdfa1, TheInformationDictionaryAndTheXmpAgree) {
+  const auto alt = [](const string & name, const string & text) {
+    return "<dc:" + name + "><rdf:Alt><rdf:li xml:lang=\"x-default\">" + text +
+        "</rdf:li></rdf:Alt></dc:" + name + ">";
+  };
+  NOT1(informed("/Title (T)", alt("title", "T")), "6.7.3-2");
+  AT1(informed("/Title (T)", alt("title", "U")), "6.7.3-2");
+  AT1(informed("/Title (T)", ""), "6.7.3-2");
+  NOT1(informed("/Title null", ""), "6.7.3-2");
+  NOT1(informed("", alt("title", "U")), "6.7.3-2");
+  AT1(informed("/Title /T", alt("title", "T")), "6.7.3-2");
+  AT1(informed("/Title (T)", "<dc:title>T</dc:title>"), "6.7.3-2");
+  const auto authors = [](const string & items) {
+    return "<dc:creator><rdf:Seq>" + items + "</rdf:Seq></dc:creator>";
+  };
+  NOT1(informed("/Author (A)", authors("<rdf:li>A</rdf:li>")), "6.7.3-3");
+  AT1(informed("/Author (A)", authors("<rdf:li>A</rdf:li><rdf:li>B</rdf:li>")),
+      "6.7.3-3");
+  AT1(informed("/Subject (S)", ""), "6.7.3-4");
+  AT1(informed("/Keywords (K)", ""), "6.7.3-5");
+  AT1(informed("/Creator (C)", ""), "6.7.3-6");
+  AT1(informed("/Producer (P)", ""), "6.7.3-7");
+  NOT1(informed("/Producer (P)", "<pdf:Producer>P</pdf:Producer>"),
+      "6.7.3-7");
+  const auto made = [](const string & info, const string & xmp) {
+    return informed("/CreationDate (" + info + ")",
+        "<xmp:CreateDate>" + xmp + "</xmp:CreateDate>");
+  };
+  NOT1(made("D:20200102030405+01'00'", "2020-01-02T02:04:05Z"), "6.7.3-1");
+  NOT1(made("D:20200102030405", "2020-01-02T03:04:05.000Z"), "6.7.3-1");
+  NOT1(made("D:20200102030405+03'00'", "2020-01-02T03:04:05+03"), "6.7.3-1");
+  NOT1(made("D:2020", "2020-01-01T00:00:00Z"), "6.7.3-1");
+  NOT1(made("D:20200102", "2020-01-02"), "6.7.3-1");
+  AT1(made("D:2020", "2020"), "6.7.3-1");
+  AT1(made("20200102030405Z", "2020-01-02T03:04:05Z"), "6.7.3-1");
+  AT1(made("D:20200102030405Z", "2020-01-02T03:04:05.5Z"), "6.7.3-1");
+  AT1(made("D:20200102030405Z", "2020-01-02T03:04:06Z"), "6.7.3-1");
+  AT1(informed("/ModDate (D:2020)", ""), "6.7.3-8");
+}
+
+TEST(Pdfa1, XmpIsThatOf2004) {
+  const auto with = [](const string & properties) {
+    return informed("", properties);
+  };
+  NOT1(with("<xmp:Nickname>n</xmp:Nickname>"), "6.7.9-2");
+  AT1(with("<xmp:Label>n</xmp:Label>"), "6.7.9-2");
+  AT1(with("<pdfaid:corr>n</pdfaid:corr>"), "6.7.9-2");
+  NOT1(with("<photoshop:SupplementalCategories>a"
+            "</photoshop:SupplementalCategories>"),
+      "6.7.9-3");
+  AT1(with("<photoshop:SupplementalCategories><rdf:Bag><rdf:li>a</rdf:li>"
+           "</rdf:Bag></photoshop:SupplementalCategories>"),
+      "6.7.9-3");
+  NOT1(with("<exif:GPSMeasureMode>2</exif:GPSMeasureMode>"), "6.7.9-3");
+  AT1(with("<exif:GPSMeasureMode>t</exif:GPSMeasureMode>"), "6.7.9-3");
+  NOT1(with("<exif:MakerNote>t</exif:MakerNote>"), "6.7.9-3");
+  AT1(with("<exif:MakerNote><rdf:Bag><rdf:li>a</rdf:li></rdf:Bag>"
+           "</exif:MakerNote>"),
+      "6.7.9-3");
+  NOT1(with("<exif:GPSLatitude>10,20,30N</exif:GPSLatitude>"), "6.7.9-3");
+  NOT1(with("<exif:GPSLatitude>10,20.50E</exif:GPSLatitude>"), "6.7.9-3");
+  AT1(with("<exif:GPSLatitude>10,20.5N</exif:GPSLatitude>"), "6.7.9-3");
+  AT1(with("<exif:GPSLatitude>10,20.5xN</exif:GPSLatitude>"), "6.7.9-3");
+}
+
+TEST(Pdfa1, LevelAHasTheTypesOfPdf14) {
+  const auto of = [](const string & document) {
+    return broken(document, GPDF_CHECK_PDFA_1A);
+  };
+  NOT1(of(tagged("P", "")), "6.8.3.4-1");
+  AT1(of(tagged("Annot", "")), "6.8.3.4-1");
+  NOT1(of(tagged("Annot", "/Annot /Span")), "6.8.3.4-1");
+  NOT1(of(tagged("P", "", "", "/Lang (en-GB)")), "6.8.4-1");
+  AT1(of(tagged("P", "", "", "/Lang (de-1996)")), "6.8.4-1");
+  AT1(of(page_of("", "")), "6.8.3.3-1");
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {

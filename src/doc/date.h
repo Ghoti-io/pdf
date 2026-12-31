@@ -31,6 +31,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* Room for either form, with its zero byte. */
 #define GPDF_DATE_BYTES 32
@@ -49,6 +50,10 @@ bool gpdf_date_from_xmp(const char * text, size_t length, gpdf_Date * out);
 
 void gpdf_date_to_pdf(const gpdf_Date * date, char out[GPDF_DATE_BYTES]);
 void gpdf_date_to_xmp(const gpdf_Date * date, char out[GPDF_DATE_BYTES]);
+
+/* Seconds from an epoch; what is not stated counts as the least, and no
+ * offset as UTC. */
+int64_t gpdf_date_instant(const gpdf_Date * date);
 
 /* Whether two dates name one instant, to what the less precise states.  An
  * offset counts where both state one and a time of day. */

@@ -128,6 +128,10 @@ static void filters(Walk * w, const GPDF_Object * stream, GPDF_Ref at) {
       const GPDF_Object * name = get(w, its, "Name");
       known = !name || is_name(name, "Identity");
     }
+    /* Part 1 forbids LZW and no other. */
+    if (w->part == 1) {
+      known = !is_name(one, "LZWDecode");
+    }
     if (!known) {
       found(w, "6.1.7.2", 1, at);
     }
@@ -253,11 +257,6 @@ static void specified(Walk * w, const GPDF_Object * specification,
 }
 
 /* A dictionary that says it is a file specification. */
-static bool is_specification(Walk * w, const GPDF_Object * object) {
-  return gpdf_object_type(object) == GPDF_OBJECT_DICTIONARY &&
-      is_name(get(w, object, "Type"), "Filespec");
-}
-
 /* 6.8: a file specification with an embedded file. */
 static void embedded(Walk * w, const GPDF_Object * specification,
     GPDF_Ref at) {
@@ -296,6 +295,37 @@ static void embedded(Walk * w, const GPDF_Object * specification,
   gpdf_decoded_clear(&data, gpdf_doc_allocator(w->doc));
 }
 
+static bool is_specification(Walk * w, const GPDF_Object * object) {
+  return gpdf_object_type(object) == GPDF_OBJECT_DICTIONARY &&
+      is_name(get(w, object, "Type"), "Filespec");
+}
+
+/* Part 1's limits on arrays and dictionaries, and its ban on embedding. */
+static void first_part(Walk * w, const GPDF_Object * object, GPDF_Ref at) {
+  bool fine = true;
+  if (gpdf_object_type(object) == GPDF_OBJECT_ARRAY) {
+    if (gpdf_array_count(object) > 8191) {
+      fine = gpdf_pdfa_own(w->report, "6.1.12", 5, at, GPDF_NO_PAGE);
+    }
+  }
+  else {
+    size_t entries = 0;
+    for (size_t i = 0; i < gpdf_dictionary_count(object); i++) {
+      entries += gpdf_object_type(gpdf_dictionary_value(object, i)) !=
+          GPDF_OBJECT_NULL;
+    }
+    if (entries > 4095) {
+      fine = gpdf_pdfa_own(w->report, "6.1.12", 6, at, GPDF_NO_PAGE);
+    }
+    if (entry(object, "EF") && is_specification(w, object)) {
+      fine = gpdf_pdfa_own(w->report, "6.1.11", 1, at, GPDF_NO_PAGE) && fine;
+    }
+  }
+  if (!fine) {
+    w->result = GPDF_ERR_OOM;
+  }
+}
+
 static void visit(Walk * w, Item item) {
   const GPDF_Object * object = item.object;
   GPDF_ObjectType type = gpdf_object_type(object);
@@ -316,6 +346,9 @@ static void visit(Walk * w, Item item) {
     double value = 0;
     if (gpdf_object_number(object, &value) == GPDF_OK) {
       const double size = value < 0 ? -value : value;
+      if (w->part == 1 && size > 32767.0) {
+        found(w, "6.1.13", 2, item.at);
+      }
       if (size > 3.403e38) {
         found(w, "6.1.13", 2, item.at);
       }
@@ -325,6 +358,9 @@ static void visit(Walk * w, Item item) {
     }
   }
   else if (type == GPDF_OBJECT_ARRAY) {
+    if (w->part == 1) {
+      first_part(w, object, item.at);
+    }
     for (size_t i = 0; i < gpdf_array_count(object); i++) {
       push(w, gpdf_array_get(object, i), item.at, true);
     }
@@ -333,10 +369,15 @@ static void visit(Walk * w, Item item) {
     if (type == GPDF_OBJECT_STREAM) {
       filters(w, object, item.at);
     }
-    embedded(w, object, item.at);
-    /* Those with objects of their own are all looked at, reached or not. */
-    if (item.direct && is_specification(w, object)) {
-      specified(w, object, item.at, true);
+    if (w->part == 1) {
+      first_part(w, object, item.at);
+    }
+    else {
+      embedded(w, object, item.at);
+      /* Those with objects of their own are all looked at, reached or not. */
+      if (item.direct && is_specification(w, object)) {
+        specified(w, object, item.at, true);
+      }
     }
     for (size_t i = 0; i < gpdf_dictionary_count(object); i++) {
       push(w, gpdf_dictionary_value(object, i), item.at, true);

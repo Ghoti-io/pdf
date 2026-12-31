@@ -77,6 +77,26 @@ void gpdf_pdfa_associate(
   }
 }
 
+/* Whether a name is a standard structure type; part 1's are those of PDF
+ * 1.4, fewer than PDF 1.7's. */
+static bool standard_type(
+    const gpdf_Ua * ua, const uint8_t * name, size_t length) {
+  static const char * const later[] = {"Annot", "THead", "TBody", "TFoot",
+      "Ruby", "RB", "RT", "RP", "Warichu", "WT", "WP"};
+  if (gpdf_ua_standard(name, length) == UA_NONE) {
+    return false;
+  }
+  if (gpdf_pdfa_part(gpdf_check_report_level(ua->report)) != 1) {
+    return true;
+  }
+  for (size_t i = 0; i < sizeof later / sizeof later[0]; i++) {
+    if (strlen(later[i]) == length && !memcmp(later[i], name, length)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /* The role map's rules for one element's type.  The map is followed until it
  * ends, returns to a name, or leads a type that is not standard to one that
  * is. */
@@ -87,7 +107,7 @@ static void role(gpdf_Ua * ua, const GPDF_Object * name, GPDF_Ref at,
   if (gpdf_object_name(name, &names[0], &lengths[0]) != GPDF_OK) {
     return;
   }
-  const bool own = gpdf_ua_standard(names[0], lengths[0]) != UA_NONE;
+  const bool own = standard_type(ua, names[0], lengths[0]);
   bool circular = false;
   int end = 0;
   while (end < MOST_MAPPED && ua->role_map) {
@@ -98,7 +118,7 @@ static void role(gpdf_Ua * ua, const GPDF_Object * name, GPDF_Ref at,
     if (gpdf_object_name(to, &next, &size) != GPDF_OK) {
       break;
     }
-    const bool standard = gpdf_ua_standard(names[end], lengths[end]) != UA_NONE;
+    const bool standard = standard_type(ua, names[end], lengths[end]);
     /* A standard type mapped to itself is left as it is. */
     if (standard && size == lengths[end] && !memcmp(next, names[end], size)) {
       break;
@@ -112,11 +132,11 @@ static void role(gpdf_Ua * ua, const GPDF_Object * name, GPDF_Ref at,
     }
     names[++end] = next;
     lengths[end] = size;
-    if (!own && gpdf_ua_standard(next, size) != UA_NONE) {
+    if (!own && standard_type(ua, next, size)) {
       break;
     }
   }
-  const bool reached = gpdf_ua_standard(names[end], lengths[end]) != UA_NONE;
+  const bool reached = standard_type(ua, names[end], lengths[end]);
   if (circular) {
     gpdf_ua_found(ua, "6.7.3.4", 2, at, page);
   }
@@ -137,7 +157,8 @@ static void language(gpdf_Ua * ua, const GPDF_Object * dictionary,
     GPDF_Ref at, size_t page) {
   const GPDF_Object * lang = gpdf_ua_get(ua, dictionary, "Lang");
   if (gpdf_object_type(lang) == GPDF_OBJECT_STRING &&
-      !gpdf_language_ok(lang, false)) {
+      !gpdf_language_ok(lang,
+          gpdf_pdfa_part(gpdf_check_report_level(ua->report)) == 1)) {
     gpdf_ua_found(ua, "6.7.4", 1, at, page);
   }
 }

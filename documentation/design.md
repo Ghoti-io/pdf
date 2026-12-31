@@ -785,8 +785,8 @@ to state it.
 ## Checking against PDF/A
 
 `gpdf_check()` (check.h) reads a document and lists what breaks which
-clause of ISO 19005-2 or ISO 19005-3, at level A, B or U, or of ISO 19005-4
-and its levels e and f. It does not say that a document conforms: the report's
+clause of ISO 19005-1 at level A or B, of ISO 19005-2 or ISO 19005-3 at level
+A, B or U, or of ISO 19005-4 and its levels e and f. It does not say that a document conforms: the report's
 rules say which requirements it looks at, which need a library that reads font
 programs (`gpdf_check_report_add()` is how one adds what it finds), and which
 nothing here looks at. Under parts 2 and 4 an embedded file that claims part 1
@@ -844,6 +844,17 @@ leave out the information dictionary.
 A name that no resource dictionary defines, not even one around the stream, is
 no finding under parts 2 and 3: veraPDF reports only what the missing name
 leaves in use.
+
+Part 1 is built on PDF 1.4 and has numbers of its own too
+(`pdfa1_rules.inc`, renamed the same way). It forbids what the later parts
+constrain: transparency in any form, embedded files, LZW, optional content,
+cross-reference streams and OpenType font programs. Its limits are those of
+PDF 1.4 (strings of 65535 bytes, reals up to 32767, arrays of 8191, DeviceN of
+8). It asks that the information dictionary and the XMP say the same: a date
+there needs its `D:`, and the XMP's is a whole date or a time to the second.
+Its XMP is that of 2004, without the camera raw, dynamic media and auxiliary
+Exif schemas, and with a few types that later changed. Level A's standard
+structure types are those of PDF 1.4.
 
 ### Metadata
 

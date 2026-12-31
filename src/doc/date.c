@@ -227,7 +227,7 @@ void gpdf_date_to_xmp(const gpdf_Date * date, char out[GPDF_DATE_BYTES]) {
 }
 
 /* Seconds from an epoch, of a date whose fields are a real one. */
-static int64_t instant(const gpdf_Date * date) {
+int64_t gpdf_date_instant(const gpdf_Date * date) {
   GCHRON_Date day;
   int64_t days = 0;
   (void)gchron_date_create(
@@ -242,8 +242,8 @@ bool gpdf_date_same(const gpdf_Date * a, const gpdf_Date * b) {
 
   if (parts >= 4 && a->zoned && b->zoned) {
     int64_t unit = parts == 4 ? 3600 : parts == 5 ? 60 : 1;
-    int64_t x = instant(a);
-    int64_t y = instant(b);
+    int64_t x = gpdf_date_instant(a);
+    int64_t y = gpdf_date_instant(b);
     /* Rounded down, also before the epoch. */
     x -= (x % unit + unit) % unit;
     y -= (y % unit + unit) % unit;

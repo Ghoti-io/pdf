@@ -34,6 +34,8 @@ typedef struct {
 } gpdf_LevelRule;
 
 #define GPDF_AT(level) (1u << GPDF_CHECK_PDFA_##level)
+#define LEVELS_1A (GPDF_AT(1A))
+#define LEVELS_1 (GPDF_AT(1A) | GPDF_AT(1B))
 #define LEVELS_2 (GPDF_AT(2A) | GPDF_AT(2B) | GPDF_AT(2U))
 #define LEVELS_3 (GPDF_AT(3A) | GPDF_AT(3B) | GPDF_AT(3U))
 #define LEVELS_23 (LEVELS_2 | LEVELS_3)

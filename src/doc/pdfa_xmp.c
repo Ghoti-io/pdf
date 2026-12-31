@@ -26,6 +26,8 @@
  */
 
 #include "pdfa_internal.h"
+#include "date.h"
+#include <ghoti.io/pdf/metadata.h>
 #include "../object/internal.h"
 #include <ghoti.io/markup/xml/xml_parse.h>
 #include <ghoti.io/pdf/filter.h>
@@ -42,6 +44,8 @@
 #define FIELD "http://www.aiim.org/pdfa/ns/field#"
 #define OLD_DC "http://purl.org/dc/1.1/"
 #define DC "http://purl.org/dc/elements/1.1/"
+#define XAP "http://ns.adobe.com/xap/1.0/"
+#define PDF "http://ns.adobe.com/pdf/1.3/"
 
 /* Deeper than this and a packet or a type is not followed. */
 #define MOST_NESTING 64
@@ -1198,8 +1202,80 @@ static const Definition * defines(
 
 /* Hold each property to its schema: the packet's own description, then the
  * catalog's (`main`), then the predefined ones. */
-static void check_properties(
-    Packet * p, const Value * all, const Definition * main) {
+/* Whether part 1's XMP, that of 2004, has a property that the later
+ * predefined schemas hold. */
+static bool of_2004(const char * ns, const char * name) {
+  static const char * const later[] = {
+      "http://ns.adobe.com/camera-raw-settings/1.0/",
+      "http://ns.adobe.com/exif/1.0/aux/",
+      "http://ns.adobe.com/xmp/1.0/DynamicMedia/"};
+  for (size_t i = 0; i < sizeof later / sizeof later[0]; i++) {
+    if (!strcmp(ns, later[i])) {
+      return false;
+    }
+  }
+  if (!strcmp(ns, PDFAID)) {
+    return strcmp(name, "corr");
+  }
+  if (!strcmp(ns, XAP)) {
+    return strcmp(name, "Label") && strcmp(name, "Rating");
+  }
+  return strcmp(ns, "http://ns.adobe.com/xap/1.0/t/pg/") ||
+      (strcmp(name, "Colorants") && strcmp(name, "Fonts") &&
+          strcmp(name, "PlateNames"));
+}
+
+/* A GPS coordinate as part 1 has it: degrees and minutes, then the seconds
+ * or the minutes' hundredths, two digits each, and a direction. */
+static bool gps_2004(const char * s) {
+  size_t n = 0;
+  while (s[n] >= '0' && s[n] <= '9') {
+    n++;
+  }
+  if (!n || s[n] != ',') {
+    return false;
+  }
+  s += n + 1;
+  return s[0] >= '0' && s[0] <= '9' && s[1] >= '0' && s[1] <= '9' &&
+      (s[2] == ',' || s[2] == '.') && s[3] >= '0' && s[3] <= '9' &&
+      s[4] >= '0' && s[4] <= '9' && s[5] && strchr("NSEW", s[5]) && !s[6];
+}
+
+/* What part 1 says of a property where the later schemas say otherwise; false
+ * where they agree and the common check decides. */
+static bool differs_2004(Packet * p, const Named * property) {
+  const Value * v = property->value;
+  bool right;
+  if (!strcmp(property->ns, "http://ns.adobe.com/photoshop/1.0/") &&
+      !strcmp(property->local, "SupplementalCategories")) {
+    right = v->kind == SIMPLE;
+  }
+  else if (strcmp(property->ns, "http://ns.adobe.com/exif/1.0/")) {
+    return false;
+  }
+  else if (!strcmp(property->local, "GPSMeasureMode")) {
+    right = v->kind == SIMPLE && is_integer(v->text);
+  }
+  else if (!strcmp(property->local, "MakerNote")) {
+    right = v->kind == SIMPLE || v->kind == SEQ;
+  }
+  else if (!strcmp(property->local, "GPSLatitude") ||
+      !strcmp(property->local, "GPSLongitude") ||
+      !strcmp(property->local, "GPSDestLatitude") ||
+      !strcmp(property->local, "GPSDestLongitude")) {
+    right = v->kind == SIMPLE && gps_2004(v->text);
+  }
+  else {
+    return false;
+  }
+  if (!right) {
+    found(p, "6.6.2.3.1", 2);
+  }
+  return true;
+}
+
+static void check_properties(Packet * p, const Value * all,
+    const Definition * main, bool first) {
   for (const Named * property = all->fields; property;
       property = property->next) {
     if (!strcmp(property->ns, EXTENSION) &&
@@ -1216,6 +1292,9 @@ static void check_properties(
       }
       continue;
     }
+    if (first && differs_2004(p, property)) {
+      continue;
+    }
     size_t i = 0;
     const size_t count = sizeof PREDEFINED / sizeof PREDEFINED[0];
     while (i < count &&
@@ -1223,7 +1302,8 @@ static void check_properties(
             strcmp(PREDEFINED[i].ns, property->ns))) {
       i++;
     }
-    if (i == count) {
+    if (i == count ||
+        (first && !of_2004(property->ns, property->local))) {
       found(p, "6.6.2.3.1", 1);
       found(p, "6.6.2.3.1", 2);
     }
@@ -1271,7 +1351,9 @@ static void identification(
       : NULL;
   const char asked = gpdf_pdfa_conformance(level);
   const bool enough = claimed &&
-      (!strcmp(claimed, "A") || (asked != 'A' && !strcmp(claimed, "U")) ||
+      (!strcmp(claimed, "A") ||
+          (asked != 'A' && gpdf_pdfa_part(level) > 1 &&
+              !strcmp(claimed, "U")) ||
           (asked == 'B' && !strcmp(claimed, "B")));
   if (!enough) {
     found(p, "6.6.4", 3);
@@ -1413,6 +1495,125 @@ typedef struct {
   const Schema * main_schemas;
 } Metadata;
 
+/* The text a property gives as its value: a simple one's own, the default or
+ * first of alternatives, or the only item of an ordered array. */
+static const char * stated_text(const Named * property, Kind kind) {
+  if (!property || property->value->kind != kind) {
+    return NULL;
+  }
+  const Value * v = property->value;
+  if (kind == SEQ && v->count != 1) {
+    return NULL;
+  }
+  if (kind != SIMPLE) {
+    const Named * item = v->fields;
+    for (const Named * at = item; at; at = at->next) {
+      if (at->value->lang && !at->value->named) {
+        item = at;
+        break;
+      }
+    }
+    v = item ? item->value : NULL;
+  }
+  return v && v->kind == SIMPLE ? v->text : NULL;
+}
+
+/* Whether the information dictionary's date and the XMP's are one instant:
+ * the one with its `D:`, the other a whole date or a time to the second. */
+static bool same_instant(const GPDF_Object * written, const char * ours,
+    const char * theirs) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  if (gpdf_object_string(written, &bytes, &length) != GPDF_OK ||
+      (length && bytes[0] >= '0' && bytes[0] <= '9')) {
+    return false;
+  }
+  char whole[GPDF_DATE_BYTES + 4];
+  size_t n = strlen(theirs);
+  if (n >= GPDF_DATE_BYTES) {
+    return false;
+  }
+  memcpy(whole, theirs, n + 1);
+  /* An offset may be written with its hours only. */
+  if (n > 13 && (whole[n - 3] == '+' || whole[n - 3] == '-') &&
+      whole[n - 6] != 'T') {
+    memcpy(whole + n, ":00", 4);
+    n += 3;
+  }
+  /* A fraction of a second that is not zero makes it another instant. */
+  const char * dot = strchr(whole, '.');
+  for (const char * at = dot ? dot + 1 : ""; *at >= '0' && *at <= '9'; at++) {
+    if (*at != '0') {
+      return false;
+    }
+  }
+  gpdf_Date a, b;
+  return gpdf_date_from_xmp(ours, strlen(ours), &a) &&
+      gpdf_date_from_xmp(whole, n, &b) && (b.parts == 3 || b.parts >= 5) &&
+      gpdf_date_instant(&a) == gpdf_date_instant(&b);
+}
+
+/* 6.7.3 of part 1: what the information dictionary says, the XMP says too. */
+static void information(Packet * p, const Value * all, GPDF_Doc * doc) {
+  static const struct {
+    GPDF_InfoField field;
+    const char * key;
+    const char * ns;
+    const char * name;
+    Kind kind;
+    int test;
+  } pairs[] = {
+      {GPDF_INFO_CREATED, "CreationDate", XAP, "CreateDate", SIMPLE, 1},
+      {GPDF_INFO_TITLE, "Title", DC, "title", ALT, 2},
+      {GPDF_INFO_AUTHOR, "Author", DC, "creator", SEQ, 3},
+      {GPDF_INFO_SUBJECT, "Subject", DC, "description", ALT, 4},
+      {GPDF_INFO_KEYWORDS, "Keywords", PDF, "Keywords", SIMPLE, 5},
+      {GPDF_INFO_CREATOR, "Creator", XAP, "CreatorTool", SIMPLE, 6},
+      {GPDF_INFO_PRODUCER, "Producer", PDF, "Producer", SIMPLE, 7},
+      {GPDF_INFO_MODIFIED, "ModDate", XAP, "ModifyDate", SIMPLE, 8},
+  };
+  GPDF_Metadata info = {{0}};
+  const GPDF_Object * dictionary = NULL;
+  const GPDF_Object * written =
+      gpdf_dictionary_find(gpdf_doc_trailer(doc), "Info");
+  GPDF_Result result = gpdf_doc_info(doc, &info);
+  if (result == GPDF_OK && written) {
+    result = gpdf_doc_get(doc, written, &dictionary);
+  }
+  if (result == GPDF_ERR_OOM || result == GPDF_ERR_IO) {
+    p->reader->result = result;
+  }
+  if (result != GPDF_OK) {
+    return;
+  }
+  for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
+    const GPDF_Object * value =
+        gpdf_dictionary_find(dictionary, pairs[i].key);
+    if (value) {
+      const GPDF_Object * reached = NULL;
+      if (gpdf_doc_get(doc, value, &reached) != GPDF_OK) {
+        continue;
+      }
+      value = reached;
+    }
+    if (!value || gpdf_object_type(value) == GPDF_OBJECT_NULL) {
+      continue;
+    }
+    const char * ours = info.values[pairs[i].field];
+    const char * theirs = stated_text(
+        field(all, pairs[i].ns, pairs[i].name), pairs[i].kind);
+    bool agree = ours && theirs && !strcmp(ours, theirs);
+    if (ours && theirs && (pairs[i].test == 1 || pairs[i].test == 8)) {
+      agree = same_instant(value, ours, theirs);
+    }
+    if (!agree &&
+        !gpdf_pdfa_own(
+            p->report, "6.7.3", pairs[i].test, p->at, GPDF_NO_PAGE)) {
+      p->reader->result = GPDF_ERR_OOM;
+    }
+  }
+}
+
 /* Check one metadata stream; `catalog` for the document's own. */
 static void check_stream(Metadata * m, const GPDF_Object * stream,
     GPDF_Ref at, bool catalog) {
@@ -1473,10 +1674,14 @@ static void check_stream(Metadata * m, const GPDF_Object * stream,
       /* Part 4 asks nothing of the schemas a packet uses. */
       if (all && !four) {
         extensions(&p, all);
-        check_properties(&p, all, m->main);
+        check_properties(
+            &p, all, m->main, gpdf_pdfa_part(m->level) == 1);
       }
       if (catalog && !r->large) {
         (four ? identification4 : identification)(&p, all, m->level);
+        if (all && gpdf_pdfa_part(m->level) == 1) {
+          information(&p, all, m->doc);
+        }
         m->main = p.definitions;
         m->main_schemas = p.schemas;
       }

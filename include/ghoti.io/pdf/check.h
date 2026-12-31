@@ -60,6 +60,8 @@ typedef enum {
   GPDF_CHECK_PDFA_4,      ///< PDF/A-4.
   GPDF_CHECK_PDFA_4E,     ///< PDF/A-4e.
   GPDF_CHECK_PDFA_4F,     ///< PDF/A-4f.
+  GPDF_CHECK_PDFA_1A,     ///< PDF/A-1a.
+  GPDF_CHECK_PDFA_1B,     ///< PDF/A-1b.
   GPDF_CHECK_LEVEL_COUNT
 } GPDF_CheckLevel;
 

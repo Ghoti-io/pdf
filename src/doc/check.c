@@ -31,6 +31,11 @@ static const gpdf_LevelRule PDFA_RULES[] = {
 };
 #define PDFA_COUNT (sizeof PDFA_RULES / sizeof PDFA_RULES[0])
 
+static const gpdf_LevelRule PDFA1_RULES[] = {
+#include "pdfa1_rules.inc"
+};
+#define PDFA1_COUNT (sizeof PDFA1_RULES / sizeof PDFA1_RULES[0])
+
 static const gpdf_LevelRule PDFA4_RULES[] = {
 #include "pdfa4_rules.inc"
 };
@@ -53,6 +58,9 @@ struct GPDF_CheckReport {
 
 int gpdf_pdfa_part(GPDF_CheckLevel level) {
   switch (level) {
+  case GPDF_CHECK_PDFA_1A:
+  case GPDF_CHECK_PDFA_1B:
+    return 1;
   case GPDF_CHECK_PDFA_2A:
   case GPDF_CHECK_PDFA_2B:
   case GPDF_CHECK_PDFA_2U:
@@ -72,9 +80,11 @@ int gpdf_pdfa_part(GPDF_CheckLevel level) {
 
 char gpdf_pdfa_conformance(GPDF_CheckLevel level) {
   switch (level) {
+  case GPDF_CHECK_PDFA_1A:
   case GPDF_CHECK_PDFA_2A:
   case GPDF_CHECK_PDFA_3A:
     return 'A';
+  case GPDF_CHECK_PDFA_1B:
   case GPDF_CHECK_PDFA_2B:
   case GPDF_CHECK_PDFA_3B:
     return 'B';
@@ -96,7 +106,10 @@ static size_t table_size(GPDF_CheckLevel level) {
     return UA_COUNT;
   }
   const int part = gpdf_pdfa_part(level);
-  return !part ? 0 : part == 4 ? PDFA4_COUNT : PDFA_COUNT;
+  return !part     ? 0
+      : part == 1 ? PDFA1_COUNT
+      : part == 4 ? PDFA4_COUNT
+                  : PDFA_COUNT;
 }
 
 /* A rule of that table, or NULL where the level does not ask it. */
@@ -104,8 +117,10 @@ static const GPDF_CheckRule * table_rule(GPDF_CheckLevel level, size_t at) {
   if (level == GPDF_CHECK_PDFUA_1) {
     return &UA_RULES[at];
   }
-  const gpdf_LevelRule * table =
-      gpdf_pdfa_part(level) == 4 ? PDFA4_RULES : PDFA_RULES;
+  const int part = gpdf_pdfa_part(level);
+  const gpdf_LevelRule * table = part == 1 ? PDFA1_RULES
+      : part == 4                          ? PDFA4_RULES
+                                           : PDFA_RULES;
   return table[at].levels & (1u << level) ? &table[at].rule : NULL;
 }
 
