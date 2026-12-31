@@ -247,6 +247,32 @@ TEST(Metadata, SettingWritesBothRecords) {
   }
 }
 
+TEST(Metadata, ThePdfaClaimIsStated) {
+  Loaded l(document("/Title (Kept)",
+      packet("<dc:rights>mine</dc:rights>"
+             "<pdfaid:part xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">1"
+             "</pdfaid:part>",
+          "")));
+  EXPECT_EQ(gpdf_doc_set_pdfa(nullptr, 2, 'B'), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 0, 'B'), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 4, 'B'), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 1, 'U'), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfa(l.doc, 2, 'C'), GPDF_ERR_INVALID);
+  ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 2, 'U'), GPDF_OK);
+  ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 3, 'A'), GPDF_OK);
+  const string out = saved(l);
+  EXPECT_TRUE(holds(out, ">3</pdfaid:part>"));
+  EXPECT_TRUE(holds(out, ">A</pdfaid:conformance>"));
+  EXPECT_FALSE(holds(out, ">1</pdfaid:part>"));
+  EXPECT_FALSE(holds(out, ">2</pdfaid:part>"));
+  EXPECT_FALSE(holds(out, ">U</pdfaid:conformance>"));
+  EXPECT_TRUE(holds(out, "mine"));
+  /* A document with no metadata is given some. */
+  Loaded bare(document("", ""));
+  ASSERT_EQ(gpdf_doc_set_pdfa(bare.doc, 1, 'B'), GPDF_OK);
+  EXPECT_TRUE(holds(saved(bare), ">1</pdfaid:part>"));
+}
+
 TEST(Metadata, WhatIsNotSetStays) {
   Loaded l(document("/Custom (kept) /Title (Old) /Author (Stays)",
       packet("<dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">Old</rdf:li>"

@@ -815,6 +815,46 @@ static GPDF_Result info_value(GPDF_Doc * doc, GPDF_Arena * arena, int f,
   return gpdf_text_object(doc, arena, value, strlen(value), out);
 }
 
+/* Make `packet` the catalog's metadata stream, left unfiltered for those that
+ * do not read PDF. */
+static GPDF_Result store_packet(GPDF_Doc * doc, GPDF_Arena * arena,
+    const char * packet, size_t length) {
+  const GPDF_Object * made = NULL;
+  const GPDF_Object * stream = NULL;
+  const GPDF_Object * reference = NULL;
+  GPDF_Ref metadata = {0, 0};
+  const GPDF_Object * parts[4];
+  GPDF_Result result = gpdf_object_new_name(arena, "Type", 4, &parts[0]);
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(arena, "Metadata", 8, &parts[1]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(arena, "Subtype", 7, &parts[2]);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_name(arena, "XML", 3, &parts[3]);
+  }
+  if (result == GPDF_OK) {
+    const GPDF_Object * names[2] = {parts[0], parts[2]};
+    const GPDF_Object * of[2] = {parts[1], parts[3]};
+    result = gpdf_object_new_dictionary(arena, names, of, 2, &made);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_stream(arena, made, packet, length, &stream);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_doc_add(doc, stream, &metadata);
+  }
+  if (result == GPDF_OK) {
+    result = gpdf_object_new_reference(arena, metadata, &reference);
+  }
+  if (result == GPDF_OK) {
+    static const char * const KEY[1] = {"Metadata"};
+    result = gpdf_doc_edit_catalog(doc, arena, KEY, &reference, 1);
+  }
+  return result;
+}
+
 GPDF_Result gpdf_doc_set_metadata(
     GPDF_Doc * doc, const GPDF_Metadata * values, uint32_t fields) {
   GPDF_Metadata wanted;
@@ -826,10 +866,7 @@ GPDF_Result gpdf_doc_set_metadata(
   const GPDF_Object * items[GPDF_INFO_FIELD_COUNT];
   const GPDF_Object * info = NULL;
   const GPDF_Object * made = NULL;
-  const GPDF_Object * stream = NULL;
-  const GPDF_Object * reference = NULL;
   GPDF_Ref ref = {0, 0};
-  GPDF_Ref metadata = {0, 0};
   size_t count = 0;
   GPDF_Result result;
 
@@ -877,41 +914,103 @@ GPDF_Result gpdf_doc_set_metadata(
       }
     }
   }
-  /* The metadata stream is left unfiltered, for those that do not read PDF. */
   if (result == GPDF_OK) {
-    const GPDF_Object * parts[4];
-    result = gpdf_object_new_name(arena, "Type", 4, &parts[0]);
-    if (result == GPDF_OK) {
-      result = gpdf_object_new_name(arena, "Metadata", 8, &parts[1]);
-    }
-    if (result == GPDF_OK) {
-      result = gpdf_object_new_name(arena, "Subtype", 7, &parts[2]);
-    }
-    if (result == GPDF_OK) {
-      result = gpdf_object_new_name(arena, "XML", 3, &parts[3]);
-    }
-    if (result == GPDF_OK) {
-      const GPDF_Object * names[2] = {parts[0], parts[2]};
-      const GPDF_Object * of[2] = {parts[1], parts[3]};
-      result = gpdf_object_new_dictionary(arena, names, of, 2, &made);
-    }
-    if (result == GPDF_OK) {
-      result = gpdf_object_new_stream(arena, made, packet, length, &stream);
-    }
-    if (result == GPDF_OK) {
-      result = gpdf_doc_add(doc, stream, &metadata);
-    }
-    if (result == GPDF_OK) {
-      result = gpdf_object_new_reference(arena, metadata, &reference);
-    }
-    if (result == GPDF_OK) {
-      static const char * const KEY[1] = {"Metadata"};
-      result = gpdf_doc_edit_catalog(doc, arena, KEY, &reference, 1);
-    }
+    result = store_packet(doc, arena, packet, length);
   }
   if (packet) {
     GMARK_XML_Write_Options options = gmark_xml_write_options_default();
     options.allocator = doc->allocator;
+    gmark_xml_write_buffer_free(xml, &options, packet);
+  }
+  gmark_tree_document_free(xml);
+  gpdf_arena_destroy(arena);
+  return result;
+}
+
+/* ---- The PDF/A identification ----------------------------------------- */
+
+#define PDFAID "http://www.aiim.org/pdfa/ns/id/"
+
+/* State one plain property of the identification, in place of any. */
+static GPDF_Result identify(GMARK_Tree_Document * xml, GMARK_Tree_Node * root,
+    const char * local, const char * value) {
+  GMARK_Tree_Node * at = NULL;
+  GMARK_Tree_Node * holder = NULL;
+  GMARK_Tree_Node * text = NULL;
+  while ((at = description(root, at)) != NULL) {
+    GMARK_Tree_Node * child = element_after(at, NULL);
+    (void)gmark_tree_element_remove_attribute(at, PDFAID, local);
+    while (child) {
+      GMARK_Tree_Node * next = element_after(at, child);
+      if (is_element(child, PDFAID, local)) {
+        GPDF_Result result = from_tree(gmark_tree_remove(child));
+        if (result != GPDF_OK) {
+          return result;
+        }
+      }
+      child = next;
+    }
+  }
+  if (!value) {
+    return GPDF_OK;
+  }
+  GPDF_Result result =
+      append(xml, description(root, NULL), PDFAID, "pdfaid", local, &holder);
+  if (result == GPDF_OK) {
+    result = from_tree(
+        gmark_tree_create_text(xml, value, strlen(value), &text));
+  }
+  return result == GPDF_OK
+      ? from_tree(gmark_tree_append_child(holder, text))
+      : result;
+}
+
+GPDF_Result gpdf_doc_set_pdfa(GPDF_Doc * doc, int part, char conformance) {
+  if (!doc || part < 1 || part > 3 ||
+      (conformance != 'A' && conformance != 'B' &&
+          !(conformance == 'U' && part > 1))) {
+    return GPDF_ERR_INVALID;
+  }
+  const char number[2] = {(char)('0' + part), 0};
+  const char level[2] = {conformance, 0};
+  GPDF_Metadata none = {{0}};
+  GPDF_Arena * arena = NULL;
+  GMARK_Tree_Document * xml = NULL;
+  char * packet = NULL;
+  size_t length = 0;
+  GPDF_Result result = ready(doc);
+  if (result == GPDF_OK) {
+    result = gpdf_arena_create(doc->allocator, &arena);
+  }
+  if (result == GPDF_OK) {
+    /* The packet as it is, or an empty one. */
+    result = rewritten(doc, &none, 0, &xml, &packet, &length);
+  }
+  if (packet) {
+    GMARK_XML_Write_Options options = gmark_xml_write_options_default();
+    options.allocator = doc->allocator;
+    gmark_xml_write_buffer_free(xml, &options, packet);
+    packet = NULL;
+  }
+  if (result == GPDF_OK) {
+    GMARK_Tree_Node * root = gmark_tree_document_root(xml);
+    result = identify(xml, root, "part", number);
+    if (result == GPDF_OK) {
+      result = identify(xml, root, "conformance", level);
+    }
+  }
+  GMARK_XML_Write_Options options = gmark_xml_write_options_default();
+  options.allocator = doc->allocator;
+  options.declare_namespaces = true;
+  options.xml_declaration = GMARK_XML_DECLARATION_NEVER;
+  if (result == GPDF_OK) {
+    result = from_xml(
+        gmark_xml_write_buffer(xml, &options, &packet, &length, NULL));
+  }
+  if (result == GPDF_OK) {
+    result = store_packet(doc, arena, packet, length);
+  }
+  if (packet) {
     gmark_xml_write_buffer_free(xml, &options, packet);
   }
   gmark_tree_document_free(xml);

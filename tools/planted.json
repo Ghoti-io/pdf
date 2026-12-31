@@ -3027,5 +3027,8 @@
     "tests": [
       "testSignature"
     ]
-  }
+  },
+  {"id": "pdfaid-level-u-part-one", "file": "doc/metadata.c", "find": "!(conformance == 'U' && part > 1)", "replace": "!(conformance == 'U')", "tests": ["testMetadata"]},
+  {"id": "pdfaid-kept-twice", "file": "doc/metadata.c", "find": "      if (is_element(child, PDFAID, local)) {", "replace": "      if (0) {", "tests": ["testMetadata"]},
+  {"id": "pdfaid-part-unsaid", "file": "doc/metadata.c", "find": "    result = identify(xml, root, \"part\", number);", "replace": "    result = GPDF_OK;", "tests": ["testMetadata"]}
 ]
