@@ -35,9 +35,14 @@
  * Anchors are certification authorities.  A signer's own certificate among
  * them does not make it trusted, as gcert_chain_build() has it.
  *
- * The time judged at is the caller's: a time-stamp's (signature.h,
- * `stamp_time`) is not taken up here, since it says nothing until its
- * authority is itself trusted.
+ * The time judged at is the caller's.  With GPDF_TrustOptions::at_stamp, a
+ * signature that carries a time-stamp is judged as of the time-stamp instead,
+ * once the stamping authority is itself trusted at the caller's time: was the
+ * signer's path valid then, and was none of it revoked by then?  A
+ * certificate that has lapsed or been revoked since does not unmake the
+ * signature.  The evidence is what the caller and the file hold.  No document
+ * time-stamp is read as proof of when that evidence existed, so the
+ * certification authorities have still to be in force at the caller's time.
  */
 
 #ifndef GHOTI_IO_GPDF_TRUST_H
@@ -90,6 +95,8 @@ typedef struct GPDF_TrustOptions {
   size_t evidence_count;
   /** NULL for the defaults, under which missing evidence is not trust. */
   const GCERT_RevocationPolicy * policy;
+  /** Judge a time-stamped signature as of its time-stamp. */
+  bool at_stamp;
 } GPDF_TrustOptions;
 
 /** What ::gpdf_doc_signature_trust found. */
@@ -105,6 +112,14 @@ typedef struct GPDF_TrustReport {
   GCERT_RevocationResult * revocation;
   size_t path_length; ///< Certificates in the path, the anchor among them.
   size_t from_file;   ///< Pieces of evidence the file carries.
+  /** The instant the signer's path was judged at: the time-stamp's where
+   * `at_stamp` is set, and otherwise the caller's. */
+  int64_t judged_at;
+  bool at_stamp;
+  /** What was made of the stamping authority, where GPDF_TrustOptions asked
+   * and there is a sound time-stamp to ask about; otherwise
+   * ::GPDF_TRUST_NOT_CHECKED. */
+  GPDF_Trust stamp_trust;
 } GPDF_TrustReport;
 
 /**

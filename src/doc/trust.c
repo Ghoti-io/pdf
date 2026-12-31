@@ -195,17 +195,41 @@ static GPDF_Result from_cert_entry(
   return result;
 }
 
-/* The path, and then whether any of it is revoked. */
+/* The certificates and lists of the time-stamp over a signature, which its
+ * authority's path is judged with. */
+static GPDF_Result from_stamp(
+    Gathered * g, const GCERT_Cms * cms, GCERT_Cms ** token) {
+  const GCERT_CmsSignedData * data = gcert_cms_signed_data(cms);
+  size_t cursor = 0;
+  const GCERT_CmsAttribute * attribute = NULL;
+  if (data->signer_count != 1 ||
+      gcert_cms_signature_timestamp_next(
+          &data->signers[0], &cursor, &attribute) != GCERT_OK ||
+      !attribute || !attribute->value_count) {
+    return GPDF_OK;
+  }
+  const GCERT_Result made = gcert_cms_parse(g->doc->allocator,
+      attribute->values[0].encoding, attribute->values[0].encoding_len, 0,
+      NULL, token);
+  return made == GCERT_ERR_OOM ? GPDF_ERR_OOM
+      : made == GCERT_OK       ? from_message(g, *token)
+                               : GPDF_OK;
+}
+
+/* The path of `certificate`, and then whether any of it is revoked: now, at
+ * GPDF_TrustOptions::time, where `at` is 0, and otherwise at `at`. */
 static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
-    const GPDF_SignatureReport * signer, GPDF_TrustReport * out) {
+    const unsigned char * certificate, size_t certificate_len, int64_t at,
+    GPDF_TrustReport * out) {
   const GPDF_Allocator * allocator = g->doc->allocator;
   GCERT_Limits limits;
   GCERT_Chain chain;
   gcert_limits_default(&limits);
   limits.max_chain_pool = MOST_CERTIFICATES;
-  GCERT_Result made = gcert_chain_build(options->anchors, signer->certificate,
-      signer->certificate_len, g->pool, g->pool_lens, g->pool_count,
-      options->time, 0, &limits, &chain);
+  out->judged_at = at ? at : options->time;
+  GCERT_Result made = gcert_chain_build(options->anchors, certificate,
+      certificate_len, g->pool, g->pool_lens, g->pool_count, out->judged_at, 0,
+      &limits, &chain);
   if (made == GCERT_ERR_OOM || made == GCERT_ERR_INVALID) {
     return made == GCERT_ERR_OOM ? GPDF_ERR_OOM : GPDF_ERR_INVALID;
   }
@@ -226,12 +250,12 @@ static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
   made = gcert_trust_get(
       options->anchors, chain.anchor, &anchor, &anchor_len);
   if (made == GCERT_OK) {
-    made = gcert_x509_parse(
-        signer->certificate, signer->certificate_len, &path[length++]);
+    made =
+        gcert_x509_parse(certificate, certificate_len, &path[length++]);
   }
   for (size_t i = chain.mid_count; made == GCERT_OK && i > 0; i--) {
-    const size_t at = chain.mid[i - 1];
-    made = gcert_x509_parse(g->pool[at], g->pool_lens[at], &path[length++]);
+    const size_t mid = chain.mid[i - 1];
+    made = gcert_x509_parse(g->pool[mid], g->pool_lens[mid], &path[length++]);
   }
   if (made == GCERT_OK) {
     made = gcert_x509_parse(anchor, anchor_len, &path[length++]);
@@ -245,8 +269,17 @@ static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
   /* The file says nothing of which certificate a list or a response is for:
    * each is offered for every one that is checked. */
   GCERT_RevocationAnswer answers[GCERT_REVOCATION_ANSWERS_MAX];
+  GCERT_RevocationEvidence travelling[GCERT_REVOCATION_ANSWERS_MAX];
   size_t count = 0;
-  for (size_t position = 0; position + 1 < length; position++) {
+  if (at) {
+    for (size_t i = 0; i < g->proof_count; i++) {
+      memset(&travelling[i], 0, sizeof travelling[i]);
+      travelling[i].kind = g->proofs[i].kind;
+      travelling[i].der = g->proofs[i].der;
+      travelling[i].len = g->proofs[i].len;
+    }
+  }
+  for (size_t position = 0; !at && position + 1 < length; position++) {
     for (size_t i = 0; i < g->proof_count; i++) {
       if (count == GCERT_REVOCATION_ANSWERS_MAX) {
         return GPDF_ERR_LIMIT;
@@ -264,6 +297,11 @@ static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
   check.path_len = length;
   check.fetched = count ? answers : NULL;
   check.fetched_count = count;
+  check.at = at;
+  if (at && g->proof_count) {
+    check.evidence = travelling;
+    check.evidence_count = g->proof_count;
+  }
   check.policy = options->policy;
   check.pool = g->pool_count ? g->pool : NULL;
   check.pool_lens = g->pool_count ? g->pool_lens : NULL;
@@ -318,6 +356,7 @@ GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
   const GPDF_Allocator * allocator = doc->allocator;
   Gathered * g = allocator->calloc_fn(allocator->ctx, 1, sizeof *g);
   GCERT_Cms * cms = NULL;
+  GCERT_Cms * token = NULL;
   if (!g) {
     result = GPDF_ERR_OOM;
   } else {
@@ -346,17 +385,49 @@ GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
         result = made == GCERT_ERR_OOM ? GPDF_ERR_OOM
             : made == GCERT_OK         ? from_message(g, cms)
                                        : GPDF_OK;
+        if (result == GPDF_OK && made == GCERT_OK && options->at_stamp) {
+          result = from_stamp(g, cms, &token);
+        }
       }
     }
     if (result == GPDF_OK) {
       out->from_file = g->from_file;
-      result = judge(g, options, &signer, out);
+      /* A time-stamp says when only once its authority is trusted. */
+      int64_t at = 0;
+      GPDF_Trust authority = GPDF_TRUST_NOT_CHECKED;
+      bool unchecked = false;
+      if (options->at_stamp &&
+          signature.format != GPDF_SIGNATURE_TIMESTAMP && signer.stamped &&
+          !signer.stamp_problems && !signer.stamp_weaknesses &&
+          signer.stamp_certificate && signer.stamp_time > 0 &&
+          signer.stamp_time <= options->time) {
+        GPDF_TrustReport stamp;
+        memset(&stamp, 0, sizeof stamp);
+        result = judge(g, options, signer.stamp_certificate,
+            signer.stamp_certificate_len, 0, &stamp);
+        if (result == GPDF_OK) {
+          authority = stamp.trust;
+          unchecked = stamp.revocation_unchecked;
+          at = authority == GPDF_TRUST_TRUSTED ? signer.stamp_time : 0;
+        }
+        gpdf_trust_report_clear(&stamp);
+      }
+      if (result == GPDF_OK) {
+        result = judge(g, options, signer.certificate, signer.certificate_len,
+            at, out);
+      }
+      if (result == GPDF_OK) {
+        out->stamp_trust = authority;
+        out->at_stamp = at != 0;
+        out->revocation_unchecked |= at && unchecked;
+      }
     }
     for (size_t i = 0; i < g->held_count; i++) {
       gpdf_decoded_clear(&g->held[i], allocator);
     }
     allocator->free_fn(allocator->ctx, g);
   }
+  gcert_cms_free(token);
   gcert_cms_free(cms);
   gpdf_signature_report_clear(doc, &signer);
   if (result != GPDF_OK) {

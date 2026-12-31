@@ -452,7 +452,7 @@ struct Judged {
     gcert_revocation_policy_default(&policy);
     policy.soft_fail = soft;
     GPDF_TrustOptions options = {
-        anchors, time, evidence.data(), evidence.size(), &policy};
+        anchors, time, evidence.data(), evidence.size(), &policy, false};
     EXPECT_EQ(
         gpdf_doc_signature_trust(loaded.doc, 0, &options, &r), GPDF_OK);
     gcert_trust_free(anchors);
@@ -533,7 +533,7 @@ TEST(Trust, NoPathAndNoCertificate) {
                 verified.r.certificate_len, &certificate),
       GCERT_OK);
   GPDF_TrustOptions options = {
-      anchors, certificate.not_before + 3600, nullptr, 0, nullptr};
+      anchors, certificate.not_before + 3600, nullptr, 0, nullptr, false};
   GPDF_TrustReport itself = {};
   ASSERT_EQ(
       gpdf_doc_signature_trust(own.doc, 0, &options, &itself), GPDF_OK);
@@ -648,3 +648,105 @@ int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+namespace {
+
+string stamped(const string & name) {
+  std::ifstream in(
+      "tests/data/signatures/stamped/" + name, std::ios::binary);
+  std::ostringstream out;
+  out << in.rdbuf();
+  EXPECT_FALSE(out.str().empty()) << name;
+  return out.str();
+}
+
+/* Judge the time-stamped file's signature `years` after its certificate was
+ * made, against the named anchors, with `held` of the lists. */
+struct Later {
+  GPDF_TrustReport r = {};
+  int64_t made = 0;
+  int64_t now = 0;
+
+  Later(const std::vector<string> & held, bool at_stamp = true,
+      const std::vector<string> & anchor_names = {"root.der", "tsa-root.der"},
+      int years = 10) {
+    SignedFile loaded(stamped("signed.pdf"));
+    const string leaf = stamped("signer.der");
+    GCERT_X509 signer;
+    EXPECT_EQ(gcert_x509_parse(leaf.data(), leaf.size(), &signer), GCERT_OK);
+    made = signer.not_before;
+    now = made + int64_t(years) * 365 * 86400 + 3600;
+    GCERT_TrustStore * anchors = nullptr;
+    EXPECT_EQ(gcert_trust_new(nullptr, nullptr, &anchors), GCERT_OK);
+    for (const string & name : anchor_names) {
+      const string root = stamped(name);
+      EXPECT_EQ(
+          gcert_trust_add_der(anchors, root.data(), root.size()), GCERT_OK);
+    }
+    std::vector<string> bytes;
+    for (const string & name : held) {
+      bytes.push_back(stamped(name));
+    }
+    std::vector<GPDF_Evidence> evidence;
+    for (const string & one : bytes) {
+      evidence.push_back({GPDF_EVIDENCE_CRL, one.data(), one.size()});
+    }
+    GPDF_TrustOptions options = {anchors, now, evidence.data(),
+        evidence.size(), nullptr, at_stamp};
+    EXPECT_EQ(
+        gpdf_doc_signature_trust(loaded.doc, 0, &options, &r), GPDF_OK);
+    gcert_trust_free(anchors);
+  }
+  ~Later() {
+    gpdf_trust_report_clear(&r);
+  }
+};
+
+const std::vector<string> LISTS = {
+    "root.crl", "tsa-root.crl", "tsa-ca.crl", "ca.crl"};
+
+} // namespace
+
+TEST(Trust, ALapsedCertificateIsGoodAtItsTimeStamp) {
+  Later plain(LISTS, false);
+  EXPECT_EQ(plain.r.trust, GPDF_TRUST_EXPIRED);
+  EXPECT_EQ(plain.r.stamp_trust, GPDF_TRUST_NOT_CHECKED);
+  EXPECT_EQ(plain.r.judged_at, plain.now);
+  Later then(LISTS);
+  EXPECT_EQ(then.r.stamp_trust, GPDF_TRUST_TRUSTED);
+  EXPECT_EQ(then.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_TRUE(then.r.at_stamp);
+  EXPECT_GT(then.r.judged_at, then.made + 29 * 86400);
+  EXPECT_LT(then.r.judged_at, then.made + 31 * 86400);
+}
+
+TEST(Trust, ARevocationCountsByWhenItWas) {
+  Later after({"root.crl", "tsa-root.crl", "tsa-ca.crl", "ca-revoked-after.crl"});
+  EXPECT_EQ(after.r.trust, GPDF_TRUST_TRUSTED);
+  Later before({"root.crl", "tsa-root.crl", "tsa-ca.crl", "ca-revoked-before.crl"});
+  EXPECT_EQ(before.r.trust, GPDF_TRUST_REVOKED);
+  EXPECT_TRUE(before.r.at_stamp);
+  /* And the signer's status is still asked for. */
+  Later without({"root.crl", "tsa-root.crl", "tsa-ca.crl"});
+  EXPECT_EQ(without.r.trust, GPDF_TRUST_UNKNOWN_REVOCATION);
+  ASSERT_NE(without.r.revocation, nullptr);
+  EXPECT_EQ(without.r.revocation->target_count, 1u);
+}
+
+TEST(Trust, ATimeStampFromAnUntrustedAuthoritySaysNothing) {
+  Later stranger(LISTS, true, {"root.der"});
+  EXPECT_EQ(stranger.r.stamp_trust, GPDF_TRUST_UNTRUSTED);
+  EXPECT_FALSE(stranger.r.at_stamp);
+  EXPECT_EQ(stranger.r.trust, GPDF_TRUST_EXPIRED);
+  /* Nor does one whose revocation cannot be told. */
+  Later unknown({"root.crl", "ca.crl"});
+  EXPECT_EQ(unknown.r.stamp_trust, GPDF_TRUST_UNKNOWN_REVOCATION);
+  EXPECT_FALSE(unknown.r.at_stamp);
+  EXPECT_EQ(unknown.r.trust, GPDF_TRUST_EXPIRED);
+  /* A clock before the time-stamp does not reach forward to it. */
+  Later early(LISTS, true, {"root.der", "tsa-root.der"}, 0);
+  EXPECT_EQ(early.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_EQ(early.r.stamp_trust, GPDF_TRUST_NOT_CHECKED);
+  EXPECT_EQ(early.r.judged_at, early.now);
+}
+

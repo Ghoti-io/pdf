@@ -2673,8 +2673,8 @@
   {
     "id": "trust-evidence-for-the-leaf-only",
     "file": "doc/trust.c",
-    "find": "  for (size_t position = 0; position + 1 < length; position++) {\n",
-    "replace": "  for (size_t position = 0; position < 1; position++) {\n",
+    "find": "  for (size_t position = 0; !at && position + 1 < length; position++) {\n",
+    "replace": "  for (size_t position = 0; !at && position < 1; position++) {\n",
     "tests": [
       "testSignature"
     ]
@@ -2955,5 +2955,77 @@
   {"id": "stamp-refused-after-certifying", "file": "doc/sign.c", "find": "if (o->format == GPDF_SIGNATURE_TIMESTAMP) {\n    return GPDF_OK;", "replace": "if (0) {\n    return GPDF_OK;", "tests": ["testSign"]},
   {"id": "evidence-unread", "file": "doc/sign.c", "find": "if (!is_what_it_says(&evidence[i])) {", "replace": "if (0) {", "tests": ["testSignature"]},
   {"id": "evidence-twice", "file": "doc/sign.c", "find": "if (m->result != GPDF_OK || there) {", "replace": "if (m->result != GPDF_OK) {", "tests": ["testSignature"]},
-  {"id": "evidence-replaces", "file": "doc/sign.c", "find": "m->result == GPDF_OK && n < gpdf_array_count(array); n++) {", "replace": "0 && n < gpdf_array_count(array); n++) {", "tests": ["testSignature"]}
+  {"id": "evidence-replaces", "file": "doc/sign.c", "find": "m->result == GPDF_OK && n < gpdf_array_count(array); n++) {", "replace": "0 && n < gpdf_array_count(array); n++) {", "tests": ["testSignature"]},
+  {
+    "id": "trust-stamp-option-ignored",
+    "file": "doc/trust.c",
+    "find": "options->at_stamp &&\n          signature.format",
+    "replace": "signature.format",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-stamp-untrusted-authority-believed",
+    "file": "doc/trust.c",
+    "find": "at = authority == GPDF_TRUST_TRUSTED ? signer.stamp_time : 0;",
+    "replace": "at = signer.stamp_time;",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-stamp-time-unused",
+    "file": "doc/trust.c",
+    "find": "at = authority == GPDF_TRUST_TRUSTED ? signer.stamp_time : 0;",
+    "replace": "at = 0;",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-stamp-evidence-withheld",
+    "file": "doc/trust.c",
+    "find": "check.evidence_count = g->proof_count;\n  }",
+    "replace": "check.evidence_count = 0;\n  }",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-stamp-later-than-the-clock",
+    "file": "doc/trust.c",
+    "find": "signer.stamp_time <= options->time) {",
+    "replace": "true) {",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-stamp-authority-unsaid",
+    "file": "doc/trust.c",
+    "find": "out->stamp_trust = authority;",
+    "replace": "out->stamp_trust = GPDF_TRUST_NOT_CHECKED;",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-stamp-judged-unsaid",
+    "file": "doc/trust.c",
+    "find": "out->at_stamp = at != 0;",
+    "replace": "out->at_stamp = false;",
+    "tests": [
+      "testSignature"
+    ]
+  },
+  {
+    "id": "trust-stamp-certificates-unread",
+    "file": "doc/trust.c",
+    "find": "result = from_stamp(g, cms, &token);",
+    "replace": "result = GPDF_OK;",
+    "tests": [
+      "testSignature"
+    ]
+  }
 ]

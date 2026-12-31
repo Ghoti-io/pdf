@@ -12,7 +12,9 @@ thrown away: only the signed files are kept.  Run in the oracle image:
 
     python3 -I tools/signatures/make.py tests/data/signatures
     python3 -I tools/signatures/make.py tests/data/signatures trust
+    python3 -I tools/signatures/make.py tests/data/signatures stamped
 """
+import datetime
 import hashlib
 import io
 import pathlib
@@ -177,12 +179,99 @@ def trust(out, work):
     (out / "signed-dss.pdf").write_bytes(stored.getvalue())
 
 
+def stamped(out, work):
+    """A signer whose certificate lasts ninety days, with a time-stamp dated a
+    month into them from an authority two below a root of its own, and lists
+    that revoke the signer before the time-stamp and after."""
+    from asn1crypto import keys, pem, x509
+    from pyhanko.sign.timestamps.dummy_client import DummyTimeStamper
+
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+    authority = "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n"
+    for name in ("root", "tsa-root"):
+        run("openssl", "req", "-x509", *ec, "-days", "36500", "-subj",
+            "/CN=Ghoti test stamped " + name, "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign", "-keyout",
+            work / (name + ".key"), "-out", work / (name + ".pem"))
+    for name, issuer, serial, days, extensions in (
+            ("ca", "root", "01", "36500", authority),
+            ("signer", "ca", "02", "90",
+             "keyUsage=critical,digitalSignature,nonRepudiation\n"),
+            ("tsa-ca", "tsa-root", "04", "36500", authority),
+            ("tsa", "tsa-ca", "03", "36500",
+             "keyUsage=critical,digitalSignature\n"
+             "extendedKeyUsage=critical,timeStamping\n")):
+        (work / "ext").write_text(extensions)
+        # pyHanko's authority signs only with RSA.
+        made = ["-newkey", "rsa:2048", "-nodes"] if name == "tsa" else ec
+        run("openssl", "req", *made, "-new", "-subj",
+            "/CN=Ghoti test stamped " + name, "-keyout",
+            work / (name + ".key"), "-out", work / (name + ".req"))
+        run("openssl", "x509", "-req", "-days", days, "-set_serial",
+            "0x" + serial, "-in", work / (name + ".req"), "-CA",
+            work / (issuer + ".pem"), "-CAkey", work / (issuer + ".key"),
+            "-extfile", work / "ext", "-out", work / (name + ".pem"))
+    for name in ("root", "tsa-root", "signer"):
+        run("openssl", "x509", "-in", work / (name + ".pem"), "-outform",
+            "DER", "-out", out / (name + ".der"))
+    (work / "conf").write_text(
+        "[ca]\ndefault_ca=d\n[d]\ndatabase=%s\ndefault_md=sha256\n"
+        % (work / "index"))
+    good = "V\t21260101000000Z\t\t%s\tunknown\t/CN=Ghoti test %s\n"
+    gone = "R\t21260101000000Z\t%s\t%s\tunknown\t/CN=Ghoti test %s\n"
+
+    def listed(issuer, line, name):
+        (work / "index").write_text(line)
+        run("openssl", "ca", "-gencrl", "-config", work / "conf", "-cert",
+            work / (issuer + ".pem"), "-keyfile", work / (issuer + ".key"),
+            "-crldays", "36000", "-out", work / "list.pem")
+        run("openssl", "crl", "-in", work / "list.pem", "-outform", "DER",
+            "-out", out / name)
+
+    listed("root", good % ("01", "ca"), "root.crl")
+    listed("tsa-root", good % ("04", "tsa-ca"), "tsa-root.crl")
+    listed("tsa-ca", good % ("03", "tsa"), "tsa-ca.crl")
+    listed("ca", good % ("02", "signer"), "ca.crl")
+
+    def loaded(name):
+        _, _, der = pem.unarmor((work / (name + ".pem")).read_bytes())
+        return x509.Certificate.load(der)
+
+    _, _, der = pem.unarmor((work / "tsa.key").read_bytes())
+    stamper = DummyTimeStamper(
+        tsa_cert=loaded("tsa"), tsa_key=keys.PrivateKeyInfo.load(der),
+        certs_to_embed=[loaded("tsa"), loaded("tsa-ca")],
+        fixed_dt=datetime.datetime.now(datetime.timezone.utc)
+        + datetime.timedelta(days=30))
+    signer = signers.SimpleSigner.load(
+        str(work / "signer.key"), str(work / "signer.pem"),
+        ca_chain_files=(str(work / "ca.pem"),))
+    signed = io.BytesIO()
+    signers.sign_pdf(
+        IncrementalPdfFileWriter(io.BytesIO(pdf(BLANK)), strict=False),
+        signers.PdfSignatureMetadata(field_name="Signed",
+                                     md_algorithm="sha256",
+                                     subfilter=SigSeedSubFilter.PADES),
+        signer=signer, timestamper=stamper, output=signed)
+    (out / "signed.pdf").write_bytes(signed.getvalue())
+    # Revoked long before the time-stamp, and some years after it.
+    listed("ca", gone % ("200101000000Z", "02", "signer"),
+           "ca-revoked-before.crl")
+    listed("ca", gone % ("300101000000Z", "02", "signer"),
+           "ca-revoked-after.crl")
+
+
 def main():
     out = pathlib.Path(sys.argv[1])
     if sys.argv[2:] == ["trust"]:
         with tempfile.TemporaryDirectory() as scratch:
             (out / "trust").mkdir(exist_ok=True)
             trust(out / "trust", pathlib.Path(scratch))
+        return
+    if sys.argv[2:] == ["stamped"]:
+        with tempfile.TemporaryDirectory() as scratch:
+            (out / "stamped").mkdir(exist_ok=True)
+            stamped(out / "stamped", pathlib.Path(scratch))
         return
     with tempfile.TemporaryDirectory() as scratch:
         work = pathlib.Path(scratch)

@@ -554,9 +554,16 @@ believed only as far as its own signature goes. What is missing is in the
 result's targets: the certificate, its issuer, the request and the URLs. A
 path and no usable evidence is not trust, unless the policy says to fail soft,
 and the report then says so. A time-stamp's time is not taken up as the time to
-judge at: it says nothing until the authority is itself trusted, which the
-caller decides. So a file signed long ago and judged today needs evidence fresh
-today.
+judge at unless the caller asks (`at_stamp`): it says nothing until the
+authority is itself trusted. Asked, the authority's path is judged first, at the
+caller's time, and only if it is trusted and unrevoked is the signer's path
+judged as of the time-stamp, from the same evidence, by the certificate
+library's check of a past instant: a certificate that has since lapsed, or was
+revoked afterwards, is good, and one revoked by then is not. A time-stamp later
+than the caller's time, or resting on SHA-1 or MD5, is not used. Document
+time-stamps are not read as proof of when the evidence existed, so the
+certification authorities must still be in force at the caller's time, and a
+chain of document time-stamps is not followed.
 
 `gpdf_doc_signature_changes()` reads the file as signed beside the file as it
 is and finds every object that differs in what it says. The order of a
