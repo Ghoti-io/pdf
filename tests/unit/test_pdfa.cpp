@@ -25,6 +25,7 @@
  * breaks it and, where the difference is narrow, one that does not.
  */
 
+#include "../failing.hpp"
 #include "../files.hpp"
 #include <ghoti.io/pdf/pdfa.h>
 #include <set>
@@ -453,6 +454,287 @@ TEST(Pdfa, TheCatalog) {
       "6.1.12-2");
 }
 
+/** A packet with the identification and `body`, after `header`. */
+string packet(const string & body,
+    const string & header = "<?xpacket begin=\"\" id=\"W5M0\"?>") {
+  return header +
+      "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf="
+      "\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+      "<rdf:Description rdf:about=\"\" "
+      "xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" pdfaid:part=\"2\" "
+      "pdfaid:conformance=\"B\"/>" +
+      body + "</rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+}
+
+/** A document whose catalog's metadata is `xmp`. */
+string described(const string & xmp) {
+  return page_of("", "", {stream("/Type /Metadata /Subtype /XML", xmp)}, "",
+      "/Metadata 5 0 R");
+}
+
+/** The rules about metadata that a file breaks. */
+std::set<string> about_metadata(const string & bytes) {
+  std::set<string> out;
+  for (const string & rule : broken(bytes)) {
+    if (rule.compare(0, 4, "6.6.") == 0) {
+      out.insert(rule);
+    }
+  }
+  return out;
+}
+
+/** A description of the properties of one schema. */
+string of(const string & uri, const string & properties) {
+  return "<rdf:Description rdf:about=\"\" xmlns:p=\"" + uri + "\">" +
+      properties + "</rdf:Description>";
+}
+
+const string DC = "http://purl.org/dc/elements/1.1/";
+const string XAP = "http://ns.adobe.com/xap/1.0/";
+
+/** One property `p:name` of a schema, holding `value`. */
+string held(const string & uri, const string & name, const string & value) {
+  return described(
+      packet(of(uri, "<p:" + name + ">" + value + "</p:" + name + ">")));
+}
+
+string array(const string & kind, const string & items) {
+  return "<rdf:" + kind + ">" + items + "</rdf:" + kind + ">";
+}
+
+string item(const string & value) {
+  return "<rdf:li>" + value + "</rdf:li>";
+}
+
+TEST(Pdfa, TheMetadataStreamIsXmp) {
+  const string good = described(packet(""));
+  EXPECT_EQ(about_metadata(good), std::set<string>());
+  BREAKS(described(packet("", "<?xpacket begin=\"\" bytes=\"9\"?>")),
+      "6.6.2.1-2");
+  BREAKS(described(packet("", "<?xpacket begin=\"\" encoding=\"a\"?>")),
+      "6.6.2.1-3");
+  KEEPS(described(packet("", "<?xpacket begin=\"bytes=\" id=\"encoding\"?>")),
+      "6.6.2.1-2");
+  BREAKS(described("junk<"), "6.6.2.1-4");
+  BREAKS(described("junk<"), "6.6.2.1-5");
+  BREAKS(described("junk<"), "6.6.4-1");
+  BREAKS(described("<!DOCTYPE x>" + packet("", "")), "6.6.2.1-4");
+  BREAKS(described(packet(of(DC, "<![CDATA[x]]>"))), "6.6.2.1-4");
+  BREAKS(described(packet(of(DC, "<p:source>a</p:source><p:source/>"))),
+      "6.6.2.1-4");
+  BREAKS(described("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>"), "6.6.2.1-5");
+  KEEPS(described("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>"), "6.6.2.1-4");
+  string wide = "\xFF\xFE";
+  for (const char c : packet("", "")) {
+    wide += c;
+    wide += '\0';
+  }
+  BREAKS(described(wide), "6.6.2.1-5");
+  KEEPS(described(wide), "6.6.2.1-4");
+}
+
+TEST(Pdfa, PropertiesAreOfKnownSchemasAndTypes) {
+  KEEPS(held(DC, "source", "a"), "6.6.2.3.1-1");
+  BREAKS(held(DC, "nothing", "a"), "6.6.2.3.1-1");
+  BREAKS(held(DC, "nothing", "a"), "6.6.2.3.1-2");
+  BREAKS(held("urn:z/", "source", "a"), "6.6.2.3.1-1");
+  KEEPS(held("http://purl.org/dc/1.1/", "source", "a"), "6.6.2.3.1-1");
+  BREAKS(held(DC, "source", array("Bag", item("a"))), "6.6.2.3.1-2");
+  KEEPS(held(DC, "subject", array("Bag", item("a"))), "6.6.2.3.1-2");
+  BREAKS(held(DC, "subject", array("Seq", item("a"))), "6.6.2.3.1-2");
+  BREAKS(held(DC, "subject", "a"), "6.6.2.3.1-2");
+  KEEPS(held(DC, "title",
+            array("Alt", "<rdf:li xml:lang=\"x-default\">a</rdf:li>")),
+      "6.6.2.3.1-2");
+  BREAKS(held(DC, "title", array("Alt", item("a"))), "6.6.2.3.1-2");
+  for (const char * good : {"", "2004", "2004-01-02T03:04:05.5+01:00",
+           "2004-01-02T1234"}) {
+    KEEPS(held(XAP, "CreateDate", good), "6.6.2.3.1-2");
+  }
+  for (const char * bad : {"2004-01-02Z", "2004T03", "2004-", "x",
+           "2004-01-02T03:04Zx"}) {
+    BREAKS(held(XAP, "CreateDate", bad), "6.6.2.3.1-2");
+  }
+  KEEPS(held(XAP, "Rating", "-1.5"), "6.6.2.3.1-2");
+  BREAKS(held(XAP, "Rating", "1e3"), "6.6.2.3.1-2");
+  const string media = "http://ns.adobe.com/xap/1.0/mm/";
+  const auto from = [&](const string & field) {
+    return held(media, "DerivedFrom",
+        "<rdf:Description xmlns:r=\"http://ns.adobe.com/xap/1.0/sType/"
+        "ResourceRef#\">" +
+            field + "</rdf:Description>");
+  };
+  KEEPS(from("<r:instanceID>a</r:instanceID>"), "6.6.2.3.1-2");
+  BREAKS(from("<r:nothing>a</r:nothing>"), "6.6.2.3.1-2");
+  BREAKS(from("<p:instanceID>a</p:instanceID>"), "6.6.2.3.1-2");
+}
+
+/** The namespaces of a schema description. */
+const string DESCRIBING =
+    "xmlns:pdfaExtension=\"http://www.aiim.org/pdfa/ns/extension/\" "
+    "xmlns:pdfaSchema=\"http://www.aiim.org/pdfa/ns/schema#\" "
+    "xmlns:pdfaProperty=\"http://www.aiim.org/pdfa/ns/property#\" "
+    "xmlns:pdfaType=\"http://www.aiim.org/pdfa/ns/type#\" "
+    "xmlns:pdfaField=\"http://www.aiim.org/pdfa/ns/field#\"";
+
+string element(const string & name, const string & value) {
+  return "<" + name + ">" + value + "</" + name + ">";
+}
+
+string structure(const string & fields) {
+  return "<rdf:li rdf:parseType=\"Resource\">" + fields + "</rdf:li>";
+}
+
+/** A description of the property `name` of a type. */
+string property_as(const string & type, const string & name = "n") {
+  return structure(element("pdfaProperty:name", name) +
+      element("pdfaProperty:valueType", type) +
+      element("pdfaProperty:category", "external") +
+      element("pdfaProperty:description", "d"));
+}
+
+/** A schema of `urn:z/` with these properties and value types. */
+string schema(const string & properties, const string & types = "") {
+  return structure(element("pdfaSchema:namespaceURI", "urn:z/") +
+      element("pdfaSchema:prefix", "p") + element("pdfaSchema:schema", "s") +
+      element("pdfaSchema:property", array("Seq", properties)) +
+      (types.empty() ? ""
+                     : element("pdfaSchema:valueType", array("Seq", types))));
+}
+
+string schemas(const string & entries, const string & kind = "Bag") {
+  return "<rdf:Description rdf:about=\"\" " + DESCRIBING + ">" +
+      element("pdfaExtension:schemas", array(kind, entries)) +
+      "</rdf:Description>";
+}
+
+string uses(const string & value) {
+  return of("urn:z/", "<p:n>" + value + "</p:n>");
+}
+
+TEST(Pdfa, ExtensionSchemasDescribeProperties) {
+  const auto with = [](const string & description, const string & value) {
+    return described(packet(description + uses(value)));
+  };
+  const string integer = schemas(schema(property_as("Integer")));
+  EXPECT_EQ(about_metadata(with(integer, "1")), std::set<string>());
+  BREAKS(with(integer, "a"), "6.6.2.3.1-2");
+  KEEPS(with(integer, "a"), "6.6.2.3.1-1");
+  KEEPS(with(schemas(schema(property_as("open Choice of Integer"))), "1"),
+      "6.6.2.3.1-2");
+  BREAKS(with(schemas(schema(property_as("seq Integer"))), "1"),
+      "6.6.2.3.1-2");
+  BREAKS(with(schemas(schema(property_as("string"))), "1"), "6.6.2.3.3-8");
+  BREAKS(with(schemas(schema(property_as("string"))), "1"), "6.6.2.3.1-1");
+  BREAKS(with(schemas(schema(property_as("Integer")), "Seq"), "1"),
+      "6.6.2.3.3-1");
+  /* The later of two descriptions of a schema is the one. */
+  KEEPS(with(schemas(schema(property_as("Integer")) +
+                 schema(property_as("Text"))),
+            "a"),
+      "6.6.2.3.1-2");
+  BREAKS(with(schemas(schema(property_as("Integer")) +
+                  schema(property_as("Text", "m"))),
+             "1"),
+      "6.6.2.3.1-1");
+
+  const string empty = schemas(structure(""));
+  for (int test = 2; test <= 4; test++) {
+    BREAKS(with(empty, "1"), "6.6.2.3.3-" + std::to_string(test));
+  }
+  const string loose = schemas(schema(item("a"), item("b")));
+  for (int test = 7; test <= 14; test++) {
+    BREAKS(with(loose, "1"), "6.6.2.3.3-" + std::to_string(test));
+  }
+  BREAKS(with(schemas(structure(element("pdfaSchema:property", "a") +
+                  element("pdfaSchema:valueType", "b"))),
+             "1"),
+      "6.6.2.3.3-5");
+  BREAKS(with(schemas(structure(element("pdfaSchema:valueType", "b"))), "1"),
+      "6.6.2.3.3-6");
+  BREAKS(with(schemas(structure(element("pdfaSchema:other", "b"))), "1"),
+      "6.6.2.3.2-1");
+
+  const auto type = [](const string & fields) {
+    return structure(element("pdfaType:type", "Pair") +
+        element("pdfaType:namespaceURI", "urn:t/") +
+        element("pdfaType:prefix", "t") +
+        element("pdfaType:description", "d") +
+        element("pdfaType:field", fields));
+  };
+  const auto field = [](const string & kind) {
+    return structure(element("pdfaField:name", "a") +
+        element("pdfaField:valueType", kind) +
+        element("pdfaField:description", "d"));
+  };
+  const auto pair = [](const string & value) {
+    return "<rdf:Description xmlns:t=\"urn:t/\">" +
+        element("t:a", value) + "</rdf:Description>";
+  };
+  const string custom = schemas(
+      schema(property_as("pair"), type(array("Seq", field("Integer")))));
+  EXPECT_EQ(about_metadata(with(custom, pair("1"))), std::set<string>());
+  BREAKS(with(custom, pair("x")), "6.6.2.3.1-2");
+  BREAKS(with(custom, "1"), "6.6.2.3.1-2");
+  KEEPS(with(schemas(schema(property_as("Pair"),
+                 type(array("Seq", field("Integer") + field("Text"))))),
+            pair("x")),
+      "6.6.2.3.1-2");
+  BREAKS(with(schemas(schema(property_as("Pair"),
+                  type(array("Bag", field("Integer"))))),
+             pair("1")),
+      "6.6.2.3.3-15");
+  const string fieldless = schemas(
+      schema(property_as("Pair"), type(array("Seq", item("a")))));
+  for (int test = 16; test <= 18; test++) {
+    BREAKS(with(fieldless, "1"), "6.6.2.3.3-" + std::to_string(test));
+  }
+}
+
+TEST(Pdfa, EveryMetadataStreamIsChecked) {
+  const string meta = "/Type /Metadata /Subtype /XML";
+  const string main = packet(schemas(schema(property_as("Integer"))));
+  const auto two = [&](const string & other) {
+    return page_of("", "",
+        {stream(meta, main), stream(meta, other)}, "/Metadata 6 0 R",
+        "/Metadata 5 0 R");
+  };
+  KEEPS(two(packet(uses("1"))), "6.6.2.3.1-1");
+  BREAKS(two(packet(uses("a"))), "6.6.2.3.1-2");
+  BREAKS(two(packet(of("urn:y/", "<p:n/>"))), "6.6.2.3.1-1");
+  BREAKS(two("junk<"), "6.6.2.1-4");
+  /* A stream that does not say it is metadata is not read. */
+  KEEPS(page_of("", "", {stream(meta, main), stream("", "junk<")},
+            "/Metadata 6 0 R", "/Metadata 5 0 R"),
+      "6.6.2.1-4");
+}
+
+TEST(Pdfa, RunningOutOfMemoryIsSaid) {
+  const string meta = "/Type /Metadata /Subtype /XML";
+  const string xmp = packet(schemas(schema(property_as("seq Integer"))) +
+      uses(array("Seq", item("1"))));
+  const string bytes = page_of("", "",
+      {stream(meta, xmp), stream(meta, xmp)}, "/Metadata 6 0 R",
+      "/Metadata 5 0 R");
+  bool finished = false;
+  for (size_t i = 0; !finished; i++) {
+    Failing failing;
+    {
+      Loaded l(bytes, &failing.allocator);
+      ASSERT_EQ(l.result, GPDF_OK);
+      failing.left = i;
+      GPDF_PdfaReport * report = nullptr;
+      const GPDF_Result result =
+          gpdf_pdfa_check(l.doc, GPDF_PDFA_2B, &report);
+      finished = !failing.failed;
+      EXPECT_EQ(result, finished ? GPDF_OK : GPDF_ERR_OOM) << i;
+      gpdf_pdfa_report_destroy(report);
+      failing.left = SIZE_MAX;
+    }
+    ASSERT_EQ(failing.live, 0u) << i;
+  }
+}
+
 TEST(Pdfa, TheIdentification) {
   const auto with = [](const string & properties,
                         const string & prefix = "pdfaid") {
@@ -484,6 +766,9 @@ TEST(Pdfa, TheIdentification) {
   BREAKS(with("a:part=\"2\" a:conformance=\"B\"", "a"), "6.6.4-4");
   BREAKS(with("a:part=\"2\" a:conformance=\"B\"", "a"), "6.6.4-5");
   KEEPS(claim("2", "B"), "6.6.4-4");
+  KEEPS(with("pdfaid:rev=\"2020\""), "6.6.4-1");
+  BREAKS(with("pdfaid:rev=\"2020\""), "6.6.4-2");
+  KEEPS(claim("02", "B"), "6.6.4-2");
 }
 
 } // namespace

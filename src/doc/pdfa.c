@@ -1404,76 +1404,12 @@ static void walk_page(Check * c, size_t index) {
   }
 }
 
-static void identification(Check * c, const GPDF_Object * catalog,
-    GPDF_PdfaLevel level) {
-  const GPDF_Object * metadata = get(c, catalog, "Metadata");
-  if (gpdf_object_type(metadata) != GPDF_OBJECT_STREAM) {
-    found(c, "6.6.2.1", 1);
-    return;
-  }
-  size_t count = 0;
-  if (failed(c, gpdf_doc_xmp_property_count(c->doc, &count))) {
-    return;
-  }
-  const char * part = NULL;
-  const char * conformance = NULL;
-  for (size_t i = 0; i < count; i++) {
-    GPDF_XmpProperty p;
-    if (failed(c, gpdf_doc_xmp_property(c->doc, i, &p)) ||
-        strcmp(p.ns, "http://www.aiim.org/pdfa/ns/id/") || !p.item_count) {
-      continue;
-    }
-    if (!strcmp(p.name, "part")) {
-      part = p.items[0];
-    }
-    else if (!strcmp(p.name, "conformance")) {
-      conformance = p.items[0];
-    }
-  }
-  GPDF_Decoded decoded;
-  memset(&decoded, 0, sizeof decoded);
-  if (!failed(c, gpdf_doc_stream_decode(c->doc, metadata, &decoded)) &&
-      decoded.data) {
-    static const char uri[] = "http://www.aiim.org/pdfa/ns/id/";
-    const char * text = (const char *)decoded.data;
-    for (const char * at = text; (at = strstr(at, "xmlns:")); at += 6) {
-      const char * name = at + 6;
-      const char * equals = strchr(name, '=');
-      if (!equals || (equals[1] != '"' && equals[1] != '\'') ||
-          strncmp(equals + 2, uri, sizeof uri - 1) ||
-          (equals - name == 6 && !memcmp(name, "pdfaid", 6))) {
-        continue;
-      }
-      if (part) {
-        found(c, "6.6.4", 4);
-      }
-      if (conformance) {
-        found(c, "6.6.4", 5);
-      }
-    }
-  }
-  gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
-  if (!part && !conformance) {
-    found(c, "6.6.4", 1);
-    return;
-  }
-  if (!part || strcmp(part, "2")) {
-    found(c, "6.6.4", 2);
-  }
-  /* A higher level claims this one too. */
-  if (!conformance ||
-      (strcmp(conformance, "A") && strcmp(conformance, "U") &&
-          (level == GPDF_PDFA_2U || strcmp(conformance, "B")))) {
-    found(c, "6.6.4", 3);
-  }
-}
-
 static void walk_document(Check * c, GPDF_PdfaLevel level) {
   const GPDF_Object * trailer = gpdf_doc_trailer(c->doc);
   const GPDF_Object * root = gpdf_dictionary_find(trailer, "Root");
   const GPDF_Object * catalog = resolve(c, root);
   (void)gpdf_object_reference(root, &c->at);
-  identification(c, catalog, level);
+  (void)failed(c, gpdf_pdfa_check_metadata(c->doc, c->report, level));
   output_intents(c, catalog);
   if (entry(catalog, "AA")) {
     found(c, "6.5.2", 1);

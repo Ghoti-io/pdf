@@ -38,4 +38,9 @@ GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report);
 GPDF_Result gpdf_pdfa_check_tokens(GPDF_Doc * doc, GPDF_PdfaReport * report,
     const uint8_t * data, size_t length, GPDF_Ref at, size_t page);
 
+/* The metadata streams: XMP and its schemas (6.6), and the document's claim
+ * to be PDF/A (6.6.4). */
+GPDF_Result gpdf_pdfa_check_metadata(
+    GPDF_Doc * doc, GPDF_PdfaReport * report, GPDF_PdfaLevel level);
+
 #endif // GHOTI_IO_GPDF_SRC_DOC_PDFA_INTERNAL_H

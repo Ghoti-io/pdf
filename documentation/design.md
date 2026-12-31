@@ -801,6 +801,29 @@ differently:
   for one test file whose boxes say 1.
 - Colors painted inside a soft mask are not held to the output intent, being
   never shown. veraPDF does the same.
+- A metadata stream holding bytes that are not UTF-8, or a NUL, cannot be
+  parsed. veraPDF reads past them.
+- A property of the XPath type may be any text. veraPDF compiles it.
+
+### Metadata
+
+Every metadata stream that an object reached from the trailer names is read as
+XMP, not the catalog's alone; a stream that does not say it is metadata of
+subtype XML is not one. A property must be of a predefined schema or of
+one an extension schema describes, in the same packet or the catalog's, and
+must have the type given there.
+
+The predefined properties are not those of the XMP Specification of January
+2004 alone: veraPDF also accepts the schemas the June 2005 edition added, such
+as Camera Raw and Dynamic Media, and that is what is done here
+(`src/doc/pdfa_xmp_schemas.inc`). Both editions are pinned in
+`tools/specs/sources.txt`. What a value of each type may look like was also
+taken from veraPDF's verdicts, and is looser than the editions say for some: a
+date is numbers of any length in the places of ISO 8601's, and a rational is
+any text.
+
+A packet with more than 4096 names in one place, or past a limit of the XML
+parser, is too large to judge, and nothing is reported about it.
 
 Objects inside object streams have no header or `endobj` of their own, so the
 rules about how those are written do not apply to them. A document made or
