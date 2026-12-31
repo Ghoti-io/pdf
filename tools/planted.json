@@ -3121,5 +3121,6 @@
   {"id": "pdfa-marked", "file": "doc/pdfa_tree.c", "find": "if (!marked) {", "replace": "if (0) {", "tests": ["testPdfa"]},
   {"id": "pdfa-role-stop", "file": "doc/pdfa_tree.c", "find": "if (!own && gpdf_ua_standard(next, size) != UA_NONE) {", "replace": "if (0) {", "tests": ["testPdfa"]},
   {"id": "pdfa-role-remap", "file": "doc/pdfa_tree.c", "find": "if (own && !reached) {", "replace": "if (0) {", "tests": ["testPdfa"]},
-  {"id": "pdfa-content-lang", "file": "doc/pdfa.c", "find": "!gpdf_language_ok(lang, false)) {\n    found(c, \"6.7.4\", 1);", "replace": "false) {\n    found(c, \"6.7.4\", 1);", "tests": ["testPdfa"]}
+  {"id": "pdfa-content-lang", "file": "doc/pdfa.c", "find": "!gpdf_language_ok(lang, false)) {\n    found(c, \"6.7.4\", 1);", "replace": "false) {\n    found(c, \"6.7.4\", 1);", "tests": ["testPdfa"]},
+  {"id": "pdfa-2a-tagged", "file": "doc/check.c", "find": "  case GPDF_CHECK_PDFA_2A:\n  case GPDF_CHECK_PDFA_3A:\n", "replace": "  case GPDF_CHECK_PDFA_3A:\n", "tests": ["testPdfa"]}
 ]

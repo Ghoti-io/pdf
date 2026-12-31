@@ -34,11 +34,11 @@ typedef struct {
 } gpdf_LevelRule;
 
 #define GPDF_AT(level) (1u << GPDF_CHECK_PDFA_##level)
-#define LEVELS_2 (GPDF_AT(2B) | GPDF_AT(2U))
+#define LEVELS_2 (GPDF_AT(2A) | GPDF_AT(2B) | GPDF_AT(2U))
 #define LEVELS_3 (GPDF_AT(3A) | GPDF_AT(3B) | GPDF_AT(3U))
 #define LEVELS_23 (LEVELS_2 | LEVELS_3)
-#define LEVELS_A (GPDF_AT(3A))
-#define LEVELS_U (GPDF_AT(2U) | GPDF_AT(3A) | GPDF_AT(3U))
+#define LEVELS_A (GPDF_AT(2A) | GPDF_AT(3A))
+#define LEVELS_U (LEVELS_A | GPDF_AT(2U) | GPDF_AT(3U))
 
 /* A level of PDF/A's part, 1 to 4, and its conformance: 'A', 'B', 'U', 'E',
  * 'F' or 0 for none. */

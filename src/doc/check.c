@@ -48,6 +48,7 @@ struct GPDF_CheckReport {
 
 int gpdf_pdfa_part(GPDF_CheckLevel level) {
   switch (level) {
+  case GPDF_CHECK_PDFA_2A:
   case GPDF_CHECK_PDFA_2B:
   case GPDF_CHECK_PDFA_2U:
     return 2;
@@ -62,6 +63,7 @@ int gpdf_pdfa_part(GPDF_CheckLevel level) {
 
 char gpdf_pdfa_conformance(GPDF_CheckLevel level) {
   switch (level) {
+  case GPDF_CHECK_PDFA_2A:
   case GPDF_CHECK_PDFA_3A:
     return 'A';
   case GPDF_CHECK_PDFA_2B:

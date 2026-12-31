@@ -963,6 +963,22 @@ TEST(Pdfa, TheLevelsHaveTheirOwnRules) {
   EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_3B), "6.7.2.2-1"));
   EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_3U), "6.7.2.2-1"));
   EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_3A), "6.7.2.2-1"));
+  /* Level A of part 2 asks level U's rules and the tagged document's. */
+  for (const string & rule : listed(GPDF_CHECK_PDFA_2U)) {
+    EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_2A), rule)) << rule;
+  }
+  EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_2A), "6.7.3.3-1"));
+  EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_2A), "6.8-5"));
+  EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_2A), "6.8-3"));
+  const auto level = [](const string & part, const string & claim,
+                         GPDF_CheckLevel at) {
+    return has(broken(page_of("", "", {claimed(part, claim)}, "",
+                          "/Metadata 5 0 R"),
+                   at),
+        "6.6.4-3");
+  };
+  EXPECT_FALSE(level("2", "A", GPDF_CHECK_PDFA_2A));
+  EXPECT_TRUE(level("2", "U", GPDF_CHECK_PDFA_2A));
 }
 
 TEST(Pdfa, TheIdentificationOfPdfa3) {

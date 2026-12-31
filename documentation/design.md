@@ -784,14 +784,13 @@ to state it.
 
 ## Checking against PDF/A
 
-Of the rules listed, an embedded file that claims part 1 is taken at its word;
-one that claims part 2 is checked in turn, two documents deep.
-
 `gpdf_check()` (check.h) reads a document and lists what breaks which
-clause of ISO 19005-2, at level B or U, or of ISO 19005-3, at level A, B or
-U. It does not say that a document conforms: the report's rules say which requirements it looks at, which need a
-library that reads font programs (`gpdf_check_report_add()` is how one adds what
-it finds), and which nothing here looks at.
+clause of ISO 19005-2 or ISO 19005-3, at level A, B or U. It does not say that
+a document conforms: the report's rules say which requirements it looks at,
+which need a library that reads font programs (`gpdf_check_report_add()` is
+how one adds what it finds), and which nothing here looks at. Under part 2 an
+embedded file that claims part 1 is taken at its word, and one that claims
+part 2 is checked in turn, two documents deep.
 
 The text of the standard is not at hand, so each rule was established by
 behavior: veraPDF's verdicts on its own test files, and the description it

@@ -21,8 +21,8 @@
 /**
  * @file
  *
- * Checking a document against a standard: PDF/A-2 (ISO 19005-2), levels B and
- * U; PDF/A-3 (ISO 19005-3), levels A, B and U; and PDF/UA-1 (ISO 14289-1).
+ * Checking a document against a standard: PDF/A-2 (ISO 19005-2), levels A, B
+ * and U; PDF/A-3 (ISO 19005-3), levels A, B and U; and PDF/UA-1 (ISO 14289-1).
  *
  * The report names the clause of each thing found wrong.  It never says that a
  * document conforms: it says which rules were looked at, by
@@ -55,6 +55,7 @@ typedef enum {
   GPDF_CHECK_PDFA_3A,     ///< PDF/A-3a.
   GPDF_CHECK_PDFA_3B,     ///< PDF/A-3b.
   GPDF_CHECK_PDFA_3U,     ///< PDF/A-3u.
+  GPDF_CHECK_PDFA_2A,     ///< PDF/A-2a.
   GPDF_CHECK_LEVEL_COUNT
 } GPDF_CheckLevel;
 
