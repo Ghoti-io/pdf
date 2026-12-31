@@ -1,0 +1,485 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io PDF.
+ *
+ * Ghoti.io PDF is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Lesser General Public License version 3 as published by
+ * the Free Software Foundation.
+ *
+ * Ghoti.io PDF is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*
+ * PDF/A-2 6.1: how the file is written.  The objects written at an offset are
+ * read again as bytes, since what the parser forgives is what these rules ask
+ * about.  Objects inside object streams have no header to get wrong.
+ */
+
+#include "pdfa_internal.h"
+#include <ghoti.io/pdf/object.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+  GPDF_Doc * doc;
+  GPDF_PdfaReport * report;
+  GPDF_Result result;
+  GPDF_Ref at;
+  size_t page;
+  bool content; /* The bytes are a content stream's. */
+} File;
+
+static void found(File * f, const char * clause, int test) {
+  if (!gpdf_pdfa_found(f->report, clause, test, f->at, f->page)) {
+    f->result = GPDF_ERR_OOM;
+  }
+}
+
+static bool is_space(uint8_t c) {
+  return c == 0 || c == 9 || c == 10 || c == 12 || c == 13 || c == 32;
+}
+
+static bool is_eol(uint8_t c) {
+  return c == 10 || c == 13;
+}
+
+static bool is_delimiter(uint8_t c) {
+  return c && strchr("()<>[]{}/%", c);
+}
+
+static bool is_regular(uint8_t c) {
+  return !is_space(c) && !is_delimiter(c);
+}
+
+static int hex(uint8_t c) {
+  return c >= '0' && c <= '9' ? c - '0'
+      : c >= 'A' && c <= 'F'  ? c - 'A' + 10
+      : c >= 'a' && c <= 'f'  ? c - 'a' + 10
+                              : -1;
+}
+
+static bool word_at(
+    const uint8_t * p, size_t n, size_t at, const char * word) {
+  const size_t length = strlen(word);
+  return at + length <= n && !memcmp(p + at, word, length);
+}
+
+static void header(File * f) {
+  gpdf_View view;
+  if (gpdf_source_view(f->doc->source, f->doc->allocator, 0, 1100, &view) !=
+      GPDF_OK) {
+    f->result = GPDF_ERR_IO;
+    return;
+  }
+  const uint8_t * p = view.data;
+  size_t n = view.length;
+  if (!(n > 8 && !memcmp(p, "%PDF-1.", 7) && p[7] >= '0' && p[7] <= '7' &&
+          is_eol(p[8]))) {
+    found(f, "6.1.2", 1);
+  }
+  /* The comment is asked for after the header, wherever that is. */
+  size_t at = 0;
+  while (at + 5 < n && memcmp(p + at, "%PDF-", 5)) {
+    at++;
+  }
+  while (at < n && !is_eol(p[at])) {
+    at++;
+  }
+  at += at < n && p[at] == 13 && at + 1 < n && p[at + 1] == 10 ? 2 : 1;
+  if (!(at + 5 <= n && p[at] == '%' && p[at + 1] > 127 && p[at + 2] > 127 &&
+          p[at + 3] > 127 && p[at + 4] > 127)) {
+    found(f, "6.1.2", 2);
+  }
+  gpdf_view_release(&view, f->doc->allocator);
+}
+
+/* One end of line at `at`: how long, or 0. */
+static size_t eol(const uint8_t * p, size_t n, size_t at) {
+  if (at < n && p[at] == 13) {
+    return at + 1 < n && p[at + 1] == 10 ? 2 : 1;
+  }
+  return at < n && p[at] == 10;
+}
+
+static size_t digits(const uint8_t * p, size_t n, size_t at) {
+  size_t i = at;
+  while (i < n && p[i] >= '0' && p[i] <= '9') {
+    i++;
+  }
+  return i - at;
+}
+
+/* The cross-reference tables: the line of `xref` and of each subsection. */
+static void table(File * f, uint64_t where) {
+  gpdf_View view;
+  if (where >= f->doc->source->size ||
+      gpdf_source_view(f->doc->source, f->doc->allocator, where,
+          (uint64_t)1 << 22, &view) != GPDF_OK) {
+    return;
+  }
+  const uint8_t * p = view.data;
+  const size_t n = view.length;
+  if (word_at(p, n, 0, "xref")) {
+    size_t at = 4;
+    const size_t first = eol(p, n, at);
+    at += first;
+    if (!first || (at < n && is_space(p[at]))) {
+      found(f, "6.1.4", 2);
+      while (at < n && is_space(p[at])) {
+        at++;
+      }
+    }
+    while (at < n && digits(p, n, at)) {
+      at += digits(p, n, at);
+      const bool one = at + 1 < n && p[at] == ' ' && digits(p, n, at + 1);
+      if (!one) {
+        found(f, "6.1.4", 1);
+      }
+      while (at < n && (p[at] == ' ' || p[at] == 9)) {
+        at++;
+      }
+      const size_t length = digits(p, n, at);
+      if (!length || length > 7) {
+        break;
+      }
+      size_t count = 0;
+      for (size_t i = 0; i < length; i++) {
+        count = 10 * count + (size_t)(p[at + i] - '0');
+      }
+      at += length;
+      while (at < n && is_space(p[at])) {
+        at++;
+      }
+      /* Each entry is 20 bytes. */
+      if (count > (n - at) / 20) {
+        break;
+      }
+      at += 20 * count;
+      while (at < n && is_space(p[at])) {
+        at++;
+      }
+    }
+  }
+  gpdf_view_release(&view, f->doc->allocator);
+}
+
+/* A literal string from after its `(`: where it ends, and how many bytes. */
+static size_t literal(
+    const uint8_t * p, size_t n, size_t at, size_t * length) {
+  size_t depth = 1;
+  size_t count = 0;
+  while (at < n) {
+    const uint8_t c = p[at++];
+    if (c == '\\' && at < n) {
+      if (p[at] >= '0' && p[at] <= '7') {
+        for (int i = 0; i < 3 && at < n && p[at] >= '0' && p[at] <= '7'; i++) {
+          at++;
+        }
+      }
+      else if (is_eol(p[at])) {
+        at += eol(p, n, at);
+        continue;
+      }
+      else {
+        at++;
+      }
+    }
+    else if (c == '(') {
+      depth++;
+    }
+    else if (c == ')' && !--depth) {
+      break;
+    }
+    count++;
+  }
+  *length = count;
+  return at;
+}
+
+/* A hexadecimal string from after its `<`. */
+static size_t hexadecimal(File * f, const uint8_t * p, size_t n, size_t at) {
+  size_t count = 0;
+  bool other = false;
+  while (at < n && p[at] != '>') {
+    if (!is_space(p[at])) {
+      count++;
+      other = other || hex(p[at]) < 0;
+    }
+    at++;
+  }
+  if (other) {
+    found(f, "6.1.6", 2);
+  }
+  if (count % 2) {
+    found(f, "6.1.6", 1);
+  }
+  if ((count + 1) / 2 > 32767) {
+    found(f, "6.1.13", 3);
+  }
+  return at + 1;
+}
+
+/* A token that is a whole number beyond 32 bits. */
+static void number(File * f, const uint8_t * p, size_t length) {
+  size_t i = p[0] == '+' || p[0] == '-';
+  int64_t value = 0;
+  if (i == length) {
+    return;
+  }
+  for (; i < length; i++) {
+    if (p[i] < '0' || p[i] > '9') {
+      return;
+    }
+    if (value <= INT64_C(1) << 40) {
+      value = 10 * value + (p[i] - '0');
+    }
+  }
+  if (p[0] == '-' ? value > INT64_C(2147483648) : value > INT32_MAX) {
+    found(f, "6.1.13", 1);
+  }
+}
+
+/* The tokens of an object from `at` to `stream` or `endobj`; returns where
+ * that word is, or `n`. */
+static size_t skim(File * f, const uint8_t * p, size_t n, size_t at) {
+  while (at < n && f->result == GPDF_OK) {
+    const uint8_t c = p[at];
+    if (is_space(c)) {
+      at++;
+    }
+    else if (c == '%') {
+      while (at < n && !is_eol(p[at])) {
+        at++;
+      }
+    }
+    else if (c == '(') {
+      size_t length = 0;
+      at = literal(p, n, at + 1, &length);
+      if (length > 32767) {
+        found(f, "6.1.13", 3);
+      }
+    }
+    else if (c == '<' && at + 1 < n && p[at + 1] == '<') {
+      at += 2;
+    }
+    else if (c == '<') {
+      at = hexadecimal(f, p, n, at + 1);
+    }
+    else if (c == '/') {
+      size_t length = 0;
+      at++;
+      while (at < n && is_regular(p[at])) {
+        at += p[at] == '#' && at + 2 < n && hex(p[at + 1]) >= 0 &&
+                hex(p[at + 2]) >= 0
+            ? 3
+            : 1;
+        length++;
+      }
+      if (length > 127) {
+        found(f, "6.1.13", 4);
+      }
+    }
+    else if (is_delimiter(c)) {
+      at++;
+    }
+    else {
+      const size_t start = at;
+      while (at < n && is_regular(p[at])) {
+        at++;
+      }
+      const size_t length = at - start;
+      /* An inline image's data is not tokens. */
+      if (f->content && length == 2 && !memcmp(p + start, "ID", 2)) {
+        while (at + 2 < n &&
+            !(is_space(p[at]) && p[at + 1] == 'E' && p[at + 2] == 'I')) {
+          at++;
+        }
+        continue;
+      }
+      if ((length == 6 && !f->content && !memcmp(p + start, "stream", 6)) ||
+          (length == 6 && !f->content && !memcmp(p + start, "endobj", 6))) {
+        return start;
+      }
+      number(f, p + start, length);
+    }
+  }
+  return n;
+}
+
+static void object(File * f, const gpdf_Slot * slot, uint64_t offset,
+    uint64_t next) {
+  const GPDF_Allocator * a = f->doc->allocator;
+  const uint64_t size = f->doc->source->size;
+  if (offset >= size) {
+    return;
+  }
+  /* One byte before, for the end of line that sets the header off. */
+  const uint64_t from = offset ? offset - 1 : 0;
+  uint64_t want = (next > offset ? next : size) - from + 16;
+  if (want > (uint64_t)1 << 26) {
+    want = (uint64_t)1 << 26;
+  }
+  gpdf_View view;
+  if (gpdf_source_view(f->doc->source, a, from, want, &view) != GPDF_OK) {
+    f->result = GPDF_ERR_IO;
+    return;
+  }
+  const uint8_t * p = view.data;
+  const size_t n = view.length;
+  size_t at = (size_t)(offset - from);
+  const size_t first = digits(p, n, at);
+  if (!first) {
+    gpdf_view_release(&view, a);
+    return;
+  }
+  bool spaced = !offset || is_eol(p[0]);
+  at += first;
+  spaced = spaced && at < n && is_space(p[at]) && digits(p, n, at + 1);
+  while (at < n && is_space(p[at])) {
+    at++;
+  }
+  at += digits(p, n, at);
+  spaced = spaced && at + 1 < n && is_space(p[at]) && word_at(p, n, at + 1, "obj");
+  while (at < n && is_space(p[at])) {
+    at++;
+  }
+  if (!word_at(p, n, at, "obj")) {
+    found(f, "6.1.9", 1);
+    gpdf_view_release(&view, a);
+    return;
+  }
+  at += 3;
+  spaced = spaced && eol(p, n, at);
+  size_t end = skim(f, p, n, at);
+  if (word_at(p, n, end, "stream")) {
+    size_t data = end + 6;
+    const bool proper = (data + 1 < n && p[data] == 13 && p[data + 1] == 10) ||
+        (data < n && p[data] == 10);
+    data += eol(p, n, data);
+    if (!proper) {
+      found(f, "6.1.7.1", 2);
+    }
+    const GPDF_Object * stream = NULL;
+    const GPDF_Object * length = NULL;
+    const GPDF_Ref ref = {slot->number, slot->generation};
+    int64_t stated = -1;
+    if (gpdf_doc_resolve(f->doc, ref, &stream) == GPDF_OK) {
+      const GPDF_Object * d = gpdf_stream_dictionary(stream);
+      if (gpdf_dictionary_find(d, "F") || gpdf_dictionary_find(d, "FFilter") ||
+          gpdf_dictionary_find(d, "FDecodeParms")) {
+        found(f, "6.1.7.1", 3);
+      }
+      if (gpdf_doc_dictionary_get(f->doc, d, "Length", &length) == GPDF_OK) {
+        (void)gpdf_object_integer(length, &stated);
+      }
+    }
+    /* Where `endstream` is: looked for where Length says, then anywhere. */
+    size_t after = n;
+    if (stated >= 0 && (uint64_t)stated <= n - data) {
+      size_t probe = data + (size_t)stated;
+      probe += eol(p, n, probe);
+      if (word_at(p, n, probe, "endstream")) {
+        after = probe;
+      }
+    }
+    if (after == n) {
+      found(f, "6.1.7.1", 1);
+      for (size_t i = data; i + 9 <= n; i++) {
+        if (word_at(p, n, i, "endstream")) {
+          after = i;
+          break;
+        }
+      }
+    }
+    if (after < n) {
+      if (after && !is_eol(p[after - 1])) {
+        found(f, "6.1.7.1", 2);
+      }
+      end = skim(f, p, n, after + 9);
+    }
+  }
+  if (word_at(p, n, end, "endobj")) {
+    spaced = spaced && end && is_eol(p[end - 1]) &&
+        (end + 6 >= n || is_eol(p[end + 6]));
+  }
+  if (!spaced) {
+    found(f, "6.1.9", 1);
+  }
+  gpdf_view_release(&view, a);
+}
+
+typedef struct {
+  uint64_t offset;
+  const gpdf_Slot * slot;
+} Placed;
+
+static int by_offset(const void * a, const void * b) {
+  const uint64_t x = ((const Placed *)a)->offset;
+  const uint64_t y = ((const Placed *)b)->offset;
+  return (x > y) - (x < y);
+}
+
+GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report) {
+  File f = {doc, report, GPDF_OK, {0, 0}, GPDF_NO_PAGE, false};
+  const GPDF_Object * trailer = gpdf_doc_trailer(doc);
+  const GPDF_Object * id = gpdf_dictionary_find(trailer, "ID");
+  const uint8_t * bytes = NULL;
+  size_t first = 0;
+  size_t second = 0;
+  (void)gpdf_object_string(gpdf_array_get(id, 0), &bytes, &first);
+  (void)gpdf_object_string(gpdf_array_get(id, 1), &bytes, &second);
+  if (!first || !second) {
+    found(&f, "6.1.3", 1);
+  }
+  if (gpdf_dictionary_find(trailer, "Encrypt")) {
+    found(&f, "6.1.3", 2);
+  }
+  /* A document made rather than loaded has no bytes of its own. */
+  if (!doc->source || !doc->source->size || doc->own_bytes) {
+    return f.result;
+  }
+  header(&f);
+  for (size_t i = 0; i < doc->section_count; i++) {
+    table(&f, doc->base + doc->sections[i]);
+  }
+  const GPDF_Allocator * a = doc->allocator;
+  Placed * placed = a->malloc_fn(
+      a->ctx, (doc->slot_count ? doc->slot_count : 1) * sizeof *placed);
+  if (!placed) {
+    return GPDF_ERR_OOM;
+  }
+  size_t count = 0;
+  for (size_t i = 0; i < doc->slot_count; i++) {
+    GPDF_Entry entry;
+    if (gpdf_doc_entry(doc, doc->slots[i].number, &entry) == GPDF_OK &&
+        entry.kind == GPDF_ENTRY_OFFSET) {
+      placed[count].offset = entry.offset;
+      placed[count++].slot = &doc->slots[i];
+    }
+  }
+  qsort(placed, count, sizeof *placed, by_offset);
+  for (size_t i = 0; i < count && f.result == GPDF_OK; i++) {
+    f.at.number = placed[i].slot->number;
+    f.at.generation = placed[i].slot->generation;
+    object(&f, placed[i].slot, placed[i].offset,
+        i + 1 < count ? placed[i + 1].offset : 0);
+  }
+  a->free_fn(a->ctx, placed);
+  return f.result;
+}
+
+GPDF_Result gpdf_pdfa_check_tokens(GPDF_Doc * doc, GPDF_PdfaReport * report,
+    const uint8_t * data, size_t length, GPDF_Ref at, size_t page) {
+  File f = {doc, report, GPDF_OK, at, page, true};
+  (void)skim(&f, data, length, 0);
+  return f.result;
+}

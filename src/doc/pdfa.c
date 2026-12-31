@@ -1,0 +1,1603 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Copyright (C) 2026 Corey Pennycuff
+ *
+ * This file is part of Ghoti.io PDF.
+ *
+ * Ghoti.io PDF is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Lesser General Public License version 3 as published by
+ * the Free Software Foundation.
+ *
+ * Ghoti.io PDF is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*
+ * PDF/A-2's rules about what a document holds.  The walk goes where the
+ * standard's subject matter is reached from: the catalog, the pages, their
+ * annotations and resources, and the content streams, each object once.
+ */
+
+#include "pdfa_internal.h"
+#include <ghoti.io/pdf/content.h>
+#include <ghoti.io/pdf/filter.h>
+#include <ghoti.io/pdf/metadata.h>
+#include <ghoti.io/pdf/object.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MOST_EACH 100
+#define MOST_DEPTH 32
+
+static const GPDF_PdfaRule RULES[] = {
+#include "pdfa_rules.inc"
+};
+#define RULE_COUNT (sizeof RULES / sizeof RULES[0])
+
+struct GPDF_PdfaReport {
+  GPDF_Allocator allocator;
+  GPDF_PdfaFinding * findings;
+  size_t count;
+  size_t capacity;
+  uint8_t each[RULE_COUNT];
+  bool oom;
+};
+
+size_t gpdf_pdfa_rule_count(void) {
+  return RULE_COUNT;
+}
+
+const GPDF_PdfaRule * gpdf_pdfa_rule(size_t index) {
+  return index < RULE_COUNT ? &RULES[index] : NULL;
+}
+
+void gpdf_pdfa_report_destroy(GPDF_PdfaReport * report) {
+  if (report) {
+    const GPDF_Allocator a = report->allocator;
+    a.free_fn(a.ctx, report->findings);
+    a.free_fn(a.ctx, report);
+  }
+}
+
+size_t gpdf_pdfa_finding_count(const GPDF_PdfaReport * report) {
+  return report ? report->count : 0;
+}
+
+GPDF_Result gpdf_pdfa_finding(
+    const GPDF_PdfaReport * report, size_t index, GPDF_PdfaFinding * out) {
+  if (!report || !out || index >= report->count) {
+    return GPDF_ERR_INVALID;
+  }
+  *out = report->findings[index];
+  return GPDF_OK;
+}
+
+GPDF_Result gpdf_pdfa_report_add(GPDF_PdfaReport * report,
+    const char * clause, int test, GPDF_Ref object, size_t page) {
+  if (!report || !clause) {
+    return GPDF_ERR_INVALID;
+  }
+  size_t rule = 0;
+  while (rule < RULE_COUNT &&
+      (RULES[rule].test != test || strcmp(RULES[rule].clause, clause))) {
+    rule++;
+  }
+  if (rule == RULE_COUNT) {
+    return GPDF_ERR_INVALID;
+  }
+  if (report->each[rule] >= MOST_EACH) {
+    return GPDF_OK;
+  }
+  for (size_t i = 0; i < report->count; i++) {
+    const GPDF_PdfaFinding * had = &report->findings[i];
+    if (had->rule == &RULES[rule] && had->object.number == object.number &&
+        had->object.generation == object.generation && had->page == page) {
+      return GPDF_OK;
+    }
+  }
+  if (report->count == report->capacity) {
+    const size_t capacity = report->capacity ? 2 * report->capacity : 16;
+    GPDF_PdfaFinding * grown = report->allocator.realloc_fn(
+        report->allocator.ctx, report->findings, capacity * sizeof *grown);
+    if (!grown) {
+      report->oom = true;
+      return GPDF_ERR_OOM;
+    }
+    report->findings = grown;
+    report->capacity = capacity;
+  }
+  GPDF_PdfaFinding * finding = &report->findings[report->count++];
+  finding->rule = &RULES[rule];
+  finding->object = object;
+  finding->page = page;
+  report->each[rule]++;
+  return GPDF_OK;
+}
+
+bool gpdf_pdfa_found(GPDF_PdfaReport * report, const char * clause, int test,
+    GPDF_Ref object, size_t page) {
+  return gpdf_pdfa_report_add(report, clause, test, object, page) == GPDF_OK;
+}
+
+/* ---- The walk ---------------------------------------------------------- */
+
+/* Device color spaces, as bits. */
+enum { GRAY = 1, RGB = 2, CMYK = 4 };
+
+typedef struct {
+  GPDF_Doc * doc;
+  GPDF_PdfaReport * report;
+  GPDF_Result result;   /* The first failure that ends the check. */
+  unsigned * seen;      /* By object number: what has walked it. */
+  uint32_t limit;       /* Of `seen`. */
+  unsigned intent;      /* The output intent's color, one of the bits or 0. */
+  bool has_intent;
+  size_t page;          /* Being walked, or GPDF_NO_PAGE. */
+  GPDF_Ref at;          /* The nearest enclosing object with a number. */
+  bool transparent;     /* The page being walked draws with transparency. */
+  bool fresh;           /* The stream about to be walked starts with the
+                         * initial colors, as a tiling pattern's does. */
+  unsigned masking;     /* Inside a soft mask's group, whose colors are not
+                         * shown and so are not held to the intent. */
+  const GPDF_Object * spot[64][3]; /* Name, alternate, transform. */
+  size_t spot_count;
+} Check;
+
+/* What an object was walked as, one bit each, so that it is looked at once in
+ * each role. */
+enum {
+  AS_FORM = 1,
+  AS_IMAGE = 2,
+  AS_STATE = 4,
+  AS_ACTION = 8,
+  AS_FIELD = 16,
+  AS_SPACE = 32,
+  AS_PATTERN = 64,
+  AS_FONT = 128,
+  AS_OTHER = 256,
+  AS_ANNOTATION = 512,
+  AS_SHEER = 1024 /* A font whose glyphs draw with transparency. */
+};
+
+static void found(Check * c, const char * clause, int test) {
+  if (!gpdf_pdfa_found(c->report, clause, test, c->at, c->page)) {
+    c->result = GPDF_ERR_OOM;
+  }
+}
+
+/* Failures that say the check cannot go on. */
+static bool failed(Check * c, GPDF_Result result) {
+  if (result == GPDF_ERR_OOM || result == GPDF_ERR_IO) {
+    c->result = result;
+  }
+  return result != GPDF_OK;
+}
+
+/* What `object` refers to; NULL where there is nothing to look at. */
+static const GPDF_Object * resolve(Check * c, const GPDF_Object * object) {
+  const GPDF_Object * out = NULL;
+  if (!object || c->result != GPDF_OK ||
+      failed(c, gpdf_doc_get(c->doc, object, &out))) {
+    return NULL;
+  }
+  return gpdf_object_type(out) == GPDF_OBJECT_NULL ? NULL : out;
+}
+
+/* A dictionary, or a stream's. */
+static const GPDF_Object * dictionary_of(const GPDF_Object * object) {
+  if (gpdf_object_type(object) == GPDF_OBJECT_STREAM) {
+    return gpdf_stream_dictionary(object);
+  }
+  return gpdf_object_type(object) == GPDF_OBJECT_DICTIONARY ? object : NULL;
+}
+
+static const GPDF_Object * entry(const GPDF_Object * object, const char * key) {
+  return gpdf_dictionary_find(dictionary_of(object), key);
+}
+
+static const GPDF_Object * get(
+    Check * c, const GPDF_Object * object, const char * key) {
+  return resolve(c, entry(object, key));
+}
+
+static bool is_name(const GPDF_Object * object, const char * name) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  return gpdf_object_name(object, &bytes, &length) == GPDF_OK &&
+      length == strlen(name) && !memcmp(bytes, name, length);
+}
+
+static bool one_of(const GPDF_Object * object, const char * const * names) {
+  for (; *names; names++) {
+    if (is_name(object, *names)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* Step into `object`, remembering where findings belong: false when it has been
+ * walked in this role already. */
+static bool enter(Check * c, const GPDF_Object * object, unsigned role,
+    GPDF_Ref * before) {
+  *before = c->at;
+  GPDF_Ref ref = {0, 0};
+  if (gpdf_object_reference(object, &ref) != GPDF_OK) {
+    return true;
+  }
+  if (ref.number >= c->limit || (c->seen[ref.number] & role)) {
+    return false;
+  }
+  c->seen[ref.number] |= role;
+  c->at = ref;
+  return true;
+}
+
+static bool valid_utf8(const uint8_t * s, size_t n) {
+  size_t i = 0;
+  while (i < n) {
+    const uint8_t b = s[i];
+    const size_t more = b < 0x80 ? 0
+        : (b & 0xE0) == 0xC0 && b >= 0xC2 ? 1
+        : (b & 0xF0) == 0xE0 ? 2
+        : (b & 0xF8) == 0xF0 && b <= 0xF4 ? 3
+                                           : 4;
+    if (more > 3 || i + more >= n) {
+      return false;
+    }
+    for (size_t k = 1; k <= more; k++) {
+      if ((s[i + k] & 0xC0) != 0x80) {
+        return false;
+      }
+    }
+    i += more + 1;
+  }
+  return true;
+}
+
+static void check_utf8_name(Check * c, const GPDF_Object * name) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  if (gpdf_object_name(name, &bytes, &length) == GPDF_OK &&
+      !valid_utf8(bytes, length)) {
+    found(c, "6.1.8", 1);
+  }
+}
+
+/* ---- Actions ----------------------------------------------------------- */
+
+static void walk_action(Check * c, const GPDF_Object * object, int depth) {
+  GPDF_Ref before;
+  if (!object || depth > MOST_DEPTH || !enter(c, object, AS_ACTION, &before)) {
+    return;
+  }
+  const GPDF_Object * action = resolve(c, object);
+  if (gpdf_object_type(action) == GPDF_OBJECT_ARRAY) {
+    for (size_t i = 0; i < gpdf_array_count(action); i++) {
+      walk_action(c, gpdf_array_get(action, i), depth + 1);
+    }
+  }
+  else if (dictionary_of(action)) {
+    static const char * const forbidden[] = {"Launch", "Sound", "Movie",
+        "ResetForm", "ImportData", "Hide", "SetOCGState", "Rendition", "Trans",
+        "GoTo3DView", "JavaScript", "SetState", "NoOp", "NOP", "set-state", "no-op", NULL};
+    static const char * const turns[] = {
+        "NextPage", "PrevPage", "FirstPage", "LastPage", NULL};
+    const GPDF_Object * type = get(c, action, "S");
+    if (one_of(type, forbidden)) {
+      found(c, "6.5.1", 1);
+    }
+    else if (is_name(type, "Named") && !one_of(get(c, action, "N"), turns)) {
+      found(c, "6.5.1", 2);
+    }
+    walk_action(c, entry(action, "Next"), depth + 1);
+  }
+  c->at = before;
+}
+
+/* ---- Color spaces ------------------------------------------------------ */
+
+static void walk_space(Check * c, const GPDF_Object * object,
+    const GPDF_Object * resources, int depth);
+
+/* A device space is used: is what it means said? */
+static void use_device(
+    Check * c, unsigned which, const GPDF_Object * resources) {
+  const GPDF_Object * spaces = get(c, resources, "ColorSpace");
+  const char * key = which == GRAY ? "DefaultGray"
+      : which == RGB               ? "DefaultRGB"
+                                   : "DefaultCMYK";
+  if (c->masking || get(c, spaces, key)) {
+    return;
+  }
+  if (which == GRAY ? !c->has_intent : c->intent != which) {
+    found(c, "6.2.4.3", which == GRAY ? 4 : which == RGB ? 2 : 3);
+  }
+}
+
+/* The device family a name stands for, or 0. */
+static unsigned device_of(const GPDF_Object * name) {
+  return is_name(name, "DeviceGray") || is_name(name, "G") ? GRAY
+      : is_name(name, "DeviceRGB") || is_name(name, "RGB") ? RGB
+      : is_name(name, "DeviceCMYK") || is_name(name, "CMYK") ? CMYK
+                                                             : 0;
+}
+
+/* Separations of one name have one alternate and one tint function. */
+static void separation(
+    Check * c, const GPDF_Object * space) {
+  const GPDF_Object * name = resolve(c, gpdf_array_get(space, 1));
+  const GPDF_Object * alternate = resolve(c, gpdf_array_get(space, 2));
+  const GPDF_Object * transform = resolve(c, gpdf_array_get(space, 3));
+  const uint8_t * a = NULL;
+  size_t n = 0;
+  if (gpdf_object_name(name, &a, &n) != GPDF_OK) {
+    return;
+  }
+  for (size_t i = 0; i < c->spot_count; i++) {
+    const uint8_t * b = NULL;
+    size_t m = 0;
+    if (gpdf_object_name(c->spot[i][0], &b, &m) != GPDF_OK || m != n ||
+        memcmp(a, b, n)) {
+      continue;
+    }
+    uint8_t first[64], second[64];
+    const GPDF_Object * pairs[2][2] = {
+        {c->spot[i][1], alternate}, {c->spot[i][2], transform}};
+    for (size_t k = 0; k < 2; k++) {
+      if (failed(c, gpdf_object_digest(&c->report->allocator, pairs[k][0],
+                        first)) ||
+          failed(c, gpdf_object_digest(&c->report->allocator, pairs[k][1],
+                        second))) {
+        return;
+      }
+      if (memcmp(first, second, 32)) {
+        found(c, "6.2.4.4", 2);
+        return;
+      }
+    }
+    return;
+  }
+  if (c->spot_count < sizeof c->spot / sizeof c->spot[0]) {
+    c->spot[c->spot_count][0] = name;
+    c->spot[c->spot_count][1] = alternate;
+    c->spot[c->spot_count][2] = transform;
+    c->spot_count++;
+  }
+}
+
+/* A color space that is used, in a place that has `resources`. */
+static void walk_space(Check * c, const GPDF_Object * object,
+    const GPDF_Object * resources, int depth) {
+  if (!object || depth > MOST_DEPTH) {
+    return;
+  }
+  const GPDF_Object * space = resolve(c, object);
+  if (gpdf_object_type(space) == GPDF_OBJECT_NAME) {
+    const unsigned device = device_of(space);
+    if (device) {
+      use_device(c, device, resources);
+    }
+    else if (!is_name(space, "Pattern")) {
+      const uint8_t * bytes = NULL;
+      size_t length = 0;
+      (void)gpdf_object_name(space, &bytes, &length);
+      const GPDF_Object * named = gpdf_dictionary_find_bytes(
+          get(c, resources, "ColorSpace"), bytes, length);
+      walk_space(c, named, resources, depth + 1);
+    }
+    return;
+  }
+  const GPDF_Object * family = resolve(c, gpdf_array_get(space, 0));
+  if (is_name(family, "Indexed") || is_name(family, "I")) {
+    walk_space(c, gpdf_array_get(space, 1), resources, depth + 1);
+  }
+  else if (is_name(family, "Pattern")) {
+    walk_space(c, gpdf_array_get(space, 1), resources, depth + 1);
+  }
+  else if (is_name(family, "Separation")) {
+    check_utf8_name(c, resolve(c, gpdf_array_get(space, 1)));
+    separation(c, space);
+    walk_space(c, gpdf_array_get(space, 2), resources, depth + 1);
+  }
+  else if (is_name(family, "DeviceN")) {
+    const GPDF_Object * names = resolve(c, gpdf_array_get(space, 1));
+    const GPDF_Object * attributes = resolve(c, gpdf_array_get(space, 4));
+    const GPDF_Object * colorants = get(c, attributes, "Colorants");
+    for (size_t i = 0; i < gpdf_array_count(names); i++) {
+      const GPDF_Object * name = resolve(c, gpdf_array_get(names, i));
+      const uint8_t * bytes = NULL;
+      size_t length = 0;
+      check_utf8_name(c, name);
+      if (gpdf_object_name(name, &bytes, &length) != GPDF_OK ||
+          is_name(name, "None") || is_name(name, "All") ||
+          is_name(name, "Cyan") || is_name(name, "Magenta") ||
+          is_name(name, "Yellow") || is_name(name, "Black")) {
+        continue;
+      }
+      if (!gpdf_dictionary_find_bytes(colorants, bytes, length)) {
+        found(c, "6.2.4.4", 1);
+      }
+    }
+    for (size_t i = 0; i < gpdf_dictionary_count(colorants); i++) {
+      walk_space(c, gpdf_dictionary_value(colorants, i), resources, depth + 1);
+    }
+    walk_space(c, gpdf_array_get(space, 2), resources, depth + 1);
+  }
+}
+
+/* Whether a space, named or written out, is ICC based with four parts. */
+static bool is_icc_cmyk(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  const GPDF_Object * space = resolve(c, object);
+  if (gpdf_object_type(space) == GPDF_OBJECT_NAME) {
+    const uint8_t * bytes = NULL;
+    size_t length = 0;
+    (void)gpdf_object_name(space, &bytes, &length);
+    space = resolve(c,
+        gpdf_dictionary_find_bytes(
+            get(c, resources, "ColorSpace"), bytes, length));
+  }
+  int64_t n = 0;
+  return is_name(resolve(c, gpdf_array_get(space, 0)), "ICCBased") &&
+      gpdf_object_integer(
+          get(c, resolve(c, gpdf_array_get(space, 1)), "N"), &n) == GPDF_OK &&
+      n == 4;
+}
+
+static void rendering_intent(Check * c, const GPDF_Object * name) {
+  static const char * const intents[] = {"RelativeColorimetric",
+      "AbsoluteColorimetric", "Perceptual", "Saturation", NULL};
+  if (name && !one_of(name, intents)) {
+    found(c, "6.2.6", 1);
+  }
+}
+
+/* ---- Graphics states --------------------------------------------------- */
+
+static void walk_form(
+    Check * c, const GPDF_Object * object, const GPDF_Object * outer);
+
+static void halftone(Check * c, const GPDF_Object * object, bool component,
+    int depth) {
+  const GPDF_Object * tone = resolve(c, object);
+  if (!dictionary_of(tone) || depth > 2) {
+    return;
+  }
+  int64_t type = 0;
+  (void)gpdf_object_integer(get(c, tone, "HalftoneType"), &type);
+  if (!component && type != 1 && type != 5) {
+    found(c, "6.2.5", 4);
+  }
+  if (get(c, tone, "HalftoneName")) {
+    found(c, "6.2.5", 5);
+  }
+  if (type == 5) {
+    const GPDF_Object * d = dictionary_of(tone);
+    for (size_t i = 0; i < gpdf_dictionary_count(d); i++) {
+      const GPDF_Object * key = gpdf_dictionary_key(d, i);
+      if (is_name(key, "Type") || is_name(key, "HalftoneType") ||
+          is_name(key, "HalftoneName")) {
+        continue;
+      }
+      const GPDF_Object * of = resolve(c, gpdf_dictionary_value(d, i));
+      /* A component other than the primaries and the default states its own
+       * transfer function; none other may. */
+      const bool primary = is_name(key, "Default") || is_name(key, "Cyan") ||
+          is_name(key, "Magenta") || is_name(key, "Yellow") ||
+          is_name(key, "Black");
+      if (dictionary_of(of) && primary == (entry(of, "TransferFunction") != NULL) &&
+          !is_name(key, "Default")) {
+        found(c, "6.2.5", 6);
+      }
+      halftone(c, of, true, depth + 1);
+    }
+  }
+  else if (!component && entry(tone, "TransferFunction")) {
+    found(c, "6.2.5", 6);
+  }
+}
+
+static const char * const BLENDS[] = {"Normal", "Compatible", "Multiply",
+    "Screen", "Overlay", "Darken", "Lighten", "ColorDodge", "ColorBurn",
+    "HardLight", "SoftLight", "Difference", "Exclusion", "Hue", "Saturation",
+    "Color", "Luminosity", NULL};
+
+static void walk_state(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  const GPDF_Object * state = resolve(c, object);
+  if (!dictionary_of(state)) {
+    return;
+  }
+  /* Whether a page is transparent is asked each time; findings once. */
+  double alpha = 1.0;
+  const GPDF_Object * blend = get(c, state, "BM");
+  const GPDF_Object * soft = get(c, state, "SMask");
+  if (gpdf_object_number(get(c, state, "ca"), &alpha) == GPDF_OK &&
+      alpha < 1.0) {
+    c->transparent = true;
+  }
+  if (gpdf_object_number(get(c, state, "CA"), &alpha) == GPDF_OK &&
+      alpha < 1.0) {
+    c->transparent = true;
+  }
+  if (dictionary_of(soft) ||
+      (gpdf_object_type(blend) == GPDF_OBJECT_NAME &&
+          !is_name(blend, "Normal") && !is_name(blend, "Compatible"))) {
+    c->transparent = true;
+  }
+  GPDF_Ref before;
+  if (!enter(c, object, AS_STATE, &before)) {
+    return;
+  }
+  if (entry(state, "TR")) {
+    found(c, "6.2.5", 1);
+  }
+  const GPDF_Object * second = get(c, state, "TR2");
+  if (second && !is_name(second, "Default")) {
+    found(c, "6.2.5", 2);
+  }
+  if (entry(state, "HTP")) {
+    found(c, "6.2.5", 3);
+  }
+  halftone(c, entry(state, "HT"), false, 0);
+  rendering_intent(c, get(c, state, "RI"));
+  if (gpdf_object_type(blend) == GPDF_OBJECT_NAME && !one_of(blend, BLENDS)) {
+    found(c, "6.2.10", 1);
+  }
+  if (gpdf_object_type(blend) == GPDF_OBJECT_ARRAY) {
+    for (size_t i = 0; i < gpdf_array_count(blend); i++) {
+      if (!one_of(resolve(c, gpdf_array_get(blend, i)), BLENDS)) {
+        found(c, "6.2.10", 1);
+      }
+    }
+  }
+  c->masking++;
+  walk_form(c, entry(soft, "G"), resources);
+  c->masking--;
+  c->at = before;
+}
+
+/* ---- Images and XObjects ----------------------------------------------- */
+
+static uint32_t big32(const uint8_t * p) {
+  return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 |
+      p[3];
+}
+
+typedef struct {
+  unsigned channels;
+  unsigned depth;
+  bool mixed;
+  unsigned specs;
+  unsigned best;
+} Jpx;
+
+/* The boxes of a JP2 file, for what its header says. */
+static void jpx_boxes(
+    Check * c, const uint8_t * p, size_t n, Jpx * jpx, int depth) {
+  while (n >= 8 && depth < 4) {
+    uint64_t length = big32(p);
+    const uint32_t type = big32(p + 4);
+    size_t header = 8;
+    if (length == 1) {
+      if (n < 16) {
+        return;
+      }
+      length = (uint64_t)big32(p + 8) << 32 | big32(p + 12);
+      header = 16;
+    }
+    else if (length == 0) {
+      length = n;
+    }
+    if (length < header || length > n) {
+      return;
+    }
+    const uint8_t * body = p + header;
+    const size_t size = (size_t)length - header;
+    if (type == 0x6A703268) { /* jp2h */
+      jpx_boxes(c, body, size, jpx, depth + 1);
+    }
+    else if (type == 0x69686472 && size >= 11) { /* ihdr */
+      jpx->channels = (unsigned)body[8] << 8 | body[9];
+      jpx->depth = body[10] == 0xFF ? 0 : (body[10] & 0x7Fu) + 1;
+    }
+    else if (type == 0x62706363) { /* bpcc */
+      for (size_t i = 1; i < size; i++) {
+        jpx->mixed = jpx->mixed || body[i] != body[0];
+      }
+      if (size) {
+        jpx->depth = (body[0] & 0x7Fu) + 1;
+      }
+    }
+    else if (type == 0x636F6C72 && size >= 3) { /* colr */
+      jpx->specs++;
+      jpx->best += body[2] == 1;
+      if (body[0] < 1 || body[0] > 3) {
+        found(c, "6.2.8.3", 3);
+      }
+      if (body[0] == 1 && size >= 7 && big32(body + 3) == 19) {
+        found(c, "6.2.8.3", 4);
+      }
+    }
+    p += length;
+    n -= (size_t)length;
+  }
+}
+
+static void walk_jpx(Check * c, const GPDF_Object * stream) {
+  const uint8_t * data = NULL;
+  size_t length = 0;
+  if (gpdf_stream_data(stream, &data, &length) != GPDF_OK || length < 8 ||
+      big32(data) != 12) {
+    return;
+  }
+  Jpx jpx = {0, 0, false, 0, 0};
+  jpx_boxes(c, data, length, &jpx, 0);
+  if (jpx.channels && jpx.channels != 1 && jpx.channels != 3 &&
+      jpx.channels != 4) {
+    found(c, "6.2.8.3", 1);
+  }
+  if (jpx.specs > 1 && jpx.best != 1) {
+    found(c, "6.2.8.3", 2);
+  }
+  if (jpx.mixed || jpx.depth > 38) {
+    found(c, "6.2.8.3", 5);
+  }
+}
+
+static bool filtered_by(Check * c, const GPDF_Object * stream,
+    const char * filter) {
+  const GPDF_Object * filters = get(c, stream, "Filter");
+  if (gpdf_object_type(filters) == GPDF_OBJECT_ARRAY) {
+    for (size_t i = 0; i < gpdf_array_count(filters); i++) {
+      if (is_name(resolve(c, gpdf_array_get(filters, i)), filter)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return is_name(filters, filter);
+}
+
+static void walk_image(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  const GPDF_Object * image = resolve(c, object);
+  bool flag = false;
+  if (get(c, image, "SMask")) {
+    c->transparent = true;
+  }
+  GPDF_Ref before;
+  if (!enter(c, object, AS_IMAGE, &before)) {
+    return;
+  }
+  if (entry(image, "Alternates")) {
+    found(c, "6.2.8", 1);
+  }
+  if (entry(image, "OPI")) {
+    found(c, "6.2.8", 2);
+  }
+  if (gpdf_object_boolean(get(c, image, "Interpolate"), &flag) == GPDF_OK &&
+      flag) {
+    found(c, "6.2.8", 3);
+  }
+  rendering_intent(c, get(c, image, "Intent"));
+  const bool stencil =
+      gpdf_object_boolean(get(c, image, "ImageMask"), &flag) == GPDF_OK && flag;
+  int64_t bits = 1;
+  if (stencil && get(c, image, "BitsPerComponent") &&
+      gpdf_object_integer(get(c, image, "BitsPerComponent"), &bits) ==
+          GPDF_OK &&
+      bits != 1) {
+    found(c, "6.2.8", 4);
+  }
+  if (filtered_by(c, image, "JPXDecode")) {
+    walk_jpx(c, image);
+  }
+  if (!stencil) {
+    walk_space(c, entry(image, "ColorSpace"), resources, 0);
+  }
+  const GPDF_Object * soft = entry(image, "SMask");
+  if (soft) {
+    c->masking++;
+    walk_image(c, soft, resources);
+    c->masking--;
+  }
+  c->at = before;
+}
+
+static void walk_xobject(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  const GPDF_Object * xobject = resolve(c, object);
+  const GPDF_Object * subtype = get(c, xobject, "Subtype");
+  if (is_name(subtype, "Image")) {
+    walk_image(c, object, resources);
+  }
+  else if (is_name(subtype, "Form")) {
+    walk_form(c, object, resources);
+  }
+  else if (is_name(subtype, "PS")) {
+    GPDF_Ref before;
+    if (enter(c, object, AS_OTHER, &before)) {
+      found(c, "6.2.9", 3);
+      c->at = before;
+    }
+  }
+}
+
+/* ---- Fonts: what can be said without reading a program ------------------ */
+
+static void walk_content(Check * c, const void * data, size_t length,
+    const GPDF_Object * resources, bool own, bool initial);
+
+/* Whether a CMap's program maps a code past CID 65535. */
+static bool beyond_cids(const char * program) {
+  for (const char * at = program; (at = strstr(at, "begincidrange")); at++) {
+    const char * end = strstr(at, "endcidrange");
+    for (const char * p = at + 13; p && end && p < end;) {
+      const char * low = strchr(p, '<');
+      if (!low || low >= end) {
+        break;
+      }
+      char * after = NULL;
+      const unsigned long first = strtoul(low + 1, &after, 16);
+      const char * high = strchr(after, '<');
+      if (!high) {
+        break;
+      }
+      const unsigned long last = strtoul(high + 1, &after, 16);
+      if (*after != '>') {
+        break;
+      }
+      const unsigned long cid = strtoul(after + 1, &after, 10);
+      if (cid > 65535 || (last >= first && last - first > 65535 - cid)) {
+        return true;
+      }
+      p = after;
+    }
+  }
+  return false;
+}
+
+static void walk_cmap(Check * c, const GPDF_Object * font) {
+  static const char * const predefined[] = {"Identity-H", "Identity-V",
+      "GB-EUC-H", "GB-EUC-V", "GBpc-EUC-H", "GBpc-EUC-V", "GBK-EUC-H",
+      "GBK-EUC-V", "GBKp-EUC-H", "GBKp-EUC-V", "GBK2K-H", "GBK2K-V",
+      "UniGB-UCS2-H", "UniGB-UCS2-V", "UniGB-UTF16-H", "UniGB-UTF16-V",
+      "B5pc-H", "B5pc-V", "HKscs-B5-H", "HKscs-B5-V", "ETen-B5-H",
+      "ETen-B5-V", "ETenms-B5-H", "ETenms-B5-V", "CNS-EUC-H", "CNS-EUC-V",
+      "UniCNS-UCS2-H", "UniCNS-UCS2-V", "UniCNS-UTF16-H", "UniCNS-UTF16-V",
+      "83pv-RKSJ-H", "90ms-RKSJ-H", "90ms-RKSJ-V", "90msp-RKSJ-H",
+      "90msp-RKSJ-V", "90pv-RKSJ-H", "Add-RKSJ-H", "Add-RKSJ-V", "EUC-H",
+      "EUC-V", "Ext-RKSJ-H", "Ext-RKSJ-V", "H", "V", "UniJIS-UCS2-H",
+      "UniJIS-UCS2-V", "UniJIS-UCS2-HW-H", "UniJIS-UCS2-HW-V",
+      "UniJIS-UTF16-H", "UniJIS-UTF16-V", "KSC-EUC-H", "KSC-EUC-V",
+      "KSCms-UHC-H", "KSCms-UHC-V", "KSCms-UHC-HW-H", "KSCms-UHC-HW-V",
+      "KSCpc-EUC-H", "UniKS-UCS2-H", "UniKS-UCS2-V", "UniKS-UTF16-H",
+      "UniKS-UTF16-V", NULL};
+  const GPDF_Object * encoding = get(c, font, "Encoding");
+  if (gpdf_object_type(encoding) == GPDF_OBJECT_NAME) {
+    if (!one_of(encoding, predefined)) {
+      found(c, "6.2.11.3.3", 1);
+    }
+    return;
+  }
+  if (gpdf_object_type(encoding) != GPDF_OBJECT_STREAM) {
+    return;
+  }
+  const GPDF_Object * use = get(c, encoding, "UseCMap");
+  if (gpdf_object_type(use) == GPDF_OBJECT_STREAM) {
+    use = get(c, use, "CMapName");
+  }
+  if (use && !one_of(use, predefined)) {
+    found(c, "6.2.11.3.3", 3);
+  }
+  int64_t mode = 0;
+  (void)gpdf_object_integer(get(c, encoding, "WMode"), &mode);
+  GPDF_Decoded decoded;
+  memset(&decoded, 0, sizeof decoded);
+  if (!failed(c, gpdf_doc_stream_decode(c->doc, encoding, &decoded))) {
+    /* `/WMode n def` in the program itself. */
+    const char * at = (const char *)decoded.data;
+    const char * found_at = at ? strstr(at, "/WMode") : NULL;
+    int64_t inside = 0;
+    if (found_at) {
+      found_at += 6;
+      while (*found_at == ' ') {
+        found_at++;
+      }
+      inside = *found_at == '1';
+    }
+    if (inside != mode) {
+      found(c, "6.2.11.3.3", 2);
+    }
+    if (at && beyond_cids(at)) {
+      found(c, "6.1.13", 10);
+    }
+  }
+  gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+}
+
+static void walk_font(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  GPDF_Ref before;
+  if (!object || !enter(c, object, AS_FONT, &before)) {
+    return;
+  }
+  const GPDF_Object * font = resolve(c, object);
+  const GPDF_Object * subtype = get(c, font, "Subtype");
+  check_utf8_name(c, get(c, font, "BaseFont"));
+  if (is_name(subtype, "Type0")) {
+    walk_cmap(c, font);
+    const GPDF_Object * child =
+        resolve(c, gpdf_array_get(get(c, font, "DescendantFonts"), 0));
+    const GPDF_Object * map = get(c, child, "CIDToGIDMap");
+    if (is_name(get(c, child, "Subtype"), "CIDFontType2") &&
+        get(c, get(c, child, "FontDescriptor"), "FontFile2") &&
+        gpdf_object_type(map) != GPDF_OBJECT_STREAM &&
+        !is_name(map, "Identity")) {
+      found(c, "6.2.11.3.2", 1);
+    }
+  }
+  else if (is_name(subtype, "TrueType")) {
+    int64_t flags = 0;
+    (void)gpdf_object_integer(
+        get(c, get(c, font, "FontDescriptor"), "Flags"), &flags);
+    const GPDF_Object * encoding = get(c, font, "Encoding");
+    if (flags & 4) {
+      if (encoding) {
+        found(c, "6.2.11.6", 3);
+      }
+    }
+    else {
+      const GPDF_Object * base = gpdf_object_type(encoding) ==
+              GPDF_OBJECT_DICTIONARY
+          ? get(c, encoding, "BaseEncoding")
+          : encoding;
+      if (!is_name(base, "MacRomanEncoding") &&
+          !is_name(base, "WinAnsiEncoding")) {
+        found(c, "6.2.11.6", 2);
+      }
+    }
+  }
+  else if (is_name(subtype, "Type3")) {
+    const bool transparent = c->transparent;
+    const GPDF_Object * own = get(c, font, "Resources");
+    const GPDF_Object * glyphs = get(c, font, "CharProcs");
+    for (size_t i = 0; i < gpdf_dictionary_count(glyphs); i++) {
+      const GPDF_Object * glyph =
+          resolve(c, gpdf_dictionary_value(glyphs, i));
+      GPDF_Decoded decoded;
+      memset(&decoded, 0, sizeof decoded);
+      if (gpdf_object_type(glyph) == GPDF_OBJECT_STREAM &&
+          !failed(c, gpdf_doc_stream_decode(c->doc, glyph, &decoded))) {
+        walk_content(c, decoded.data, decoded.length, own ? own : resources,
+            own != NULL, false);
+      }
+      gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+    }
+    GPDF_Ref number = {0, 0};
+    if (c->transparent && !transparent &&
+        gpdf_object_reference(object, &number) == GPDF_OK &&
+        number.number < c->limit) {
+      c->seen[number.number] |= AS_SHEER;
+    }
+    c->transparent = transparent;
+  }
+  c->at = before;
+}
+
+/* ---- Content ----------------------------------------------------------- */
+
+static const GPDF_Object * resource(Check * c, const GPDF_Object * resources,
+    const char * category, const GPDF_Object * name) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  if (gpdf_object_name(name, &bytes, &length) != GPDF_OK) {
+    return NULL;
+  }
+  const GPDF_Object * named = gpdf_dictionary_find_bytes(
+      get(c, resources, category), bytes, length);
+  if (!named) {
+    found(c, "6.2.2", 2);
+  }
+  return named;
+}
+
+static void walk_pattern(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  const GPDF_Object * pattern = resolve(c, object);
+  if (gpdf_object_type(pattern) == GPDF_OBJECT_STREAM) {
+    int64_t paint = 0;
+    (void)gpdf_object_integer(get(c, pattern, "PaintType"), &paint);
+    c->fresh = paint == 1;
+    walk_form(c, object, resources);
+    return;
+  }
+  walk_space(c, entry(get(c, pattern, "Shading"), "ColorSpace"), resources, 0);
+  walk_state(c, entry(pattern, "ExtGState"), resources);
+}
+
+static const char * const OPERATORS[] = {"b", "B", "b*", "B*", "BDC", "BI",
+    "BMC", "BT", "BX", "c", "cm", "CS", "cs", "d", "d0", "d1", "Do", "DP",
+    "EI", "EMC", "ET", "EX", "f", "F", "f*", "G", "g", "gs", "h", "i", "ID",
+    "j", "J", "K", "k", "l", "m", "M", "MP", "n", "q", "Q", "re", "RG", "rg",
+    "ri", "s", "S", "SC", "sc", "SCN", "scn", "sh", "T*", "Tc", "Td", "TD",
+    "Tf", "Tj", "TJ", "TL", "Tm", "Tr", "Ts", "Tw", "Tz", "v", "w", "W", "W*",
+    "y", "'", "\"", NULL};
+
+typedef struct {
+  bool stroke_icc_cmyk;
+  bool fill_icc_cmyk;
+  bool stroke_overprint;
+  bool fill_overprint;
+  int64_t mode;
+  bool stroke_set;
+  bool fill_set;
+  int64_t render; /* The text rendering mode. */
+  bool sheer;     /* The font's glyphs draw with transparency. */
+} Paint;
+
+static void walk_content(Check * c, const void * data, size_t length,
+    const GPDF_Object * resources, bool own, bool initial) {
+  GPDF_Content * content = NULL;
+  if (c->result != GPDF_OK ||
+      failed(c, gpdf_content_create(gpdf_doc_allocator(c->doc), NULL, NULL,
+                    data, length, &content))) {
+    return;
+  }
+  Paint stack[29];
+  memset(stack, 0, sizeof stack);
+  /* A page starts painting in DeviceGray; other streams take what their
+   * caller had, which is not followed. */
+  stack[0].stroke_set = stack[0].fill_set = !initial;
+  size_t deep = 0;
+  if (failed(c, gpdf_pdfa_check_tokens(
+                    c->doc, c->report, data, length, c->at, c->page))) {
+    return;
+  }
+  GPDF_Operation op;
+  while (c->result == GPDF_OK &&
+      !failed(c, gpdf_content_next(content, &op)) && op.name) {
+    Paint * paint = &stack[deep < 28 ? deep : 28];
+    const GPDF_Object * first = op.count ? op.operands[0] : NULL;
+    const GPDF_Object * last = op.count ? op.operands[op.count - 1] : NULL;
+    size_t i = 0;
+    while (OPERATORS[i] &&
+        (strlen(OPERATORS[i]) != op.name_length ||
+            memcmp(OPERATORS[i], op.name, op.name_length))) {
+      i++;
+    }
+    if (!OPERATORS[i]) {
+      found(c, "6.2.2", 1);
+      continue;
+    }
+    const char * name = OPERATORS[i];
+    bool uses = false;
+    if (!strcmp(name, "q")) {
+      if (++deep > 28) {
+        found(c, "6.1.13", 8);
+      }
+      else {
+        stack[deep] = stack[deep - 1];
+      }
+    }
+    else if (!strcmp(name, "Q")) {
+      deep -= deep > 0;
+    }
+    else if (!strcmp(name, "g") || !strcmp(name, "G")) {
+      *(name[0] == 'G' ? &paint->stroke_set : &paint->fill_set) = true;
+      use_device(c, GRAY, resources);
+    }
+    else if (!strcmp(name, "rg") || !strcmp(name, "RG")) {
+      *(name[0] == 'R' ? &paint->stroke_set : &paint->fill_set) = true;
+      use_device(c, RGB, resources);
+    }
+    else if (!strcmp(name, "k") || !strcmp(name, "K")) {
+      *(name[0] == 'K' ? &paint->stroke_set : &paint->fill_set) = true;
+      use_device(c, CMYK, resources);
+    }
+    else if (!strcmp(name, "cs") || !strcmp(name, "CS")) {
+      uses = !device_of(first) && !is_name(first, "Pattern");
+      walk_space(c, first, resources, 0);
+      *(name[0] == 'C' ? &paint->stroke_set : &paint->fill_set) = true;
+      const bool icc = is_icc_cmyk(c, first, resources);
+      if (name[0] == 'C') {
+        paint->stroke_icc_cmyk = icc;
+      }
+      else {
+        paint->fill_icc_cmyk = icc;
+      }
+    }
+    else if (!strcmp(name, "scn") || !strcmp(name, "SCN")) {
+      if (gpdf_object_type(last) == GPDF_OBJECT_NAME) {
+        uses = true;
+        walk_pattern(
+            c, resource(c, resources, "Pattern", last), resources);
+      }
+    }
+    else if (!strcmp(name, "ri")) {
+      rendering_intent(c, first);
+    }
+    else if (!strcmp(name, "gs")) {
+      uses = true;
+      const GPDF_Object * state = resource(c, resources, "ExtGState", first);
+      walk_state(c, state, resources);
+      const GPDF_Object * dictionary = resolve(c, state);
+      bool on = false;
+      if (gpdf_object_boolean(get(c, dictionary, "OP"), &on) == GPDF_OK) {
+        paint->stroke_overprint = paint->fill_overprint = on;
+      }
+      if (gpdf_object_boolean(get(c, dictionary, "op"), &on) == GPDF_OK) {
+        paint->fill_overprint = on;
+      }
+      (void)gpdf_object_integer(get(c, dictionary, "OPM"), &paint->mode);
+    }
+    else if (!strcmp(name, "Do")) {
+      uses = true;
+      walk_xobject(c, resource(c, resources, "XObject", first), resources);
+    }
+    else if (!strcmp(name, "sh")) {
+      uses = true;
+      const GPDF_Object * shading =
+          resolve(c, resource(c, resources, "Shading", first));
+      walk_space(c, entry(shading, "ColorSpace"), resources, 0);
+    }
+    else if (!strcmp(name, "Tf")) {
+      uses = true;
+      const GPDF_Object * font = resource(c, resources, "Font", first);
+      walk_font(c, font, resources);
+      GPDF_Ref number = {0, 0};
+      paint->sheer = gpdf_object_reference(font, &number) == GPDF_OK &&
+          number.number < c->limit && (c->seen[number.number] & AS_SHEER);
+    }
+    else if ((!strcmp(name, "BDC") || !strcmp(name, "DP")) &&
+        gpdf_object_type(last) == GPDF_OBJECT_NAME) {
+      uses = true;
+    }
+    else if (op.image) {
+      /* The inline image's dictionary is its one operand. */
+      const GPDF_Object * d = first;
+      bool flag = false;
+      const GPDF_Object * smooth = gpdf_dictionary_find(d, "I");
+      if (!smooth) {
+        smooth = gpdf_dictionary_find(d, "Interpolate");
+      }
+      if (gpdf_object_boolean(smooth, &flag) == GPDF_OK && flag) {
+        found(c, "6.2.8", 3);
+      }
+      rendering_intent(c, gpdf_dictionary_find(d, "Intent"));
+      const GPDF_Object * filters = gpdf_dictionary_find(d, "F");
+      if (!filters) {
+        filters = gpdf_dictionary_find(d, "Filter");
+      }
+      static const char * const allowed[] = {"ASCIIHexDecode",
+          "ASCII85Decode", "FlateDecode", "RunLengthDecode", "CCITTFaxDecode",
+          "DCTDecode", "AHx", "A85", "Fl", "RL", "CCF", "DCT", NULL};
+      const size_t count = gpdf_object_type(filters) == GPDF_OBJECT_ARRAY
+          ? gpdf_array_count(filters)
+          : filters != NULL;
+      for (size_t k = 0; k < count; k++) {
+        if (!one_of(gpdf_object_type(filters) == GPDF_OBJECT_ARRAY
+                        ? gpdf_array_get(filters, k)
+                        : filters,
+                allowed)) {
+          found(c, "6.1.10", 1);
+        }
+      }
+      const GPDF_Object * space = gpdf_dictionary_find(d, "CS");
+      if (!space) {
+        space = gpdf_dictionary_find(d, "ColorSpace");
+      }
+      uses = gpdf_object_type(space) == GPDF_OBJECT_NAME && !device_of(space);
+      walk_space(c, space, resources, 0);
+    }
+    const bool strokes = !strcmp(name, "S") || !strcmp(name, "s") ||
+        !strcmp(name, "B") || !strcmp(name, "B*") || !strcmp(name, "b") ||
+        !strcmp(name, "b*");
+    const bool shows = !strcmp(name, "Tj") || !strcmp(name, "TJ") ||
+        !strcmp(name, "'") || !strcmp(name, "\"");
+    if (!strcmp(name, "Tr")) {
+      (void)gpdf_object_integer(first, &paint->render);
+    }
+    if (shows && paint->sheer && paint->render != 3) {
+      c->transparent = true;
+    }
+    const bool filled_text = shows &&
+        (paint->render == 0 || paint->render == 2 || paint->render == 4 ||
+            paint->render == 6);
+    const bool fills = filled_text || !strcmp(name, "f") || !strcmp(name, "F") ||
+        !strcmp(name, "f*") || !strcmp(name, "B") || !strcmp(name, "B*") ||
+        !strcmp(name, "b") || !strcmp(name, "b*");
+    if ((strokes && !paint->stroke_set) || (fills && !paint->fill_set)) {
+      use_device(c, GRAY, resources);
+      paint->stroke_set = paint->stroke_set || strokes;
+      paint->fill_set = paint->fill_set || fills;
+    }
+    if (uses && !own) {
+      found(c, "6.2.2", 2);
+    }
+    if (paint->mode == 1 &&
+        ((strokes && paint->stroke_overprint && paint->stroke_icc_cmyk) ||
+            (fills && paint->fill_overprint && paint->fill_icc_cmyk))) {
+      found(c, "6.2.4.2", 2);
+    }
+  }
+  gpdf_content_destroy(content);
+}
+
+static void walk_form(
+    Check * c, const GPDF_Object * object, const GPDF_Object * outer) {
+  GPDF_Ref before;
+  const bool fresh = c->fresh;
+  c->fresh = false;
+  if (!object) {
+    return;
+  }
+  const GPDF_Object * form = resolve(c, object);
+  if (is_name(get(c, get(c, form, "Group"), "S"), "Transparency")) {
+    c->transparent = true;
+  }
+  if (!enter(c, object, AS_FORM, &before)) {
+    return;
+  }
+  if (entry(form, "OPI") || entry(form, "PS") ||
+      is_name(get(c, form, "Subtype2"), "PS")) {
+    found(c, "6.2.9", 1);
+  }
+  if (entry(form, "Ref")) {
+    found(c, "6.2.9", 2);
+  }
+  walk_space(c, entry(get(c, form, "Group"), "CS"), outer, 0);
+  const GPDF_Object * own = get(c, form, "Resources");
+  GPDF_Decoded decoded;
+  memset(&decoded, 0, sizeof decoded);
+  if (gpdf_object_type(form) == GPDF_OBJECT_STREAM &&
+      !failed(c, gpdf_doc_stream_decode(c->doc, form, &decoded))) {
+    walk_content(c, decoded.data, decoded.length, own ? own : outer,
+        own != NULL, fresh);
+  }
+  gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+  c->at = before;
+}
+
+/* ---- Annotations and fields -------------------------------------------- */
+
+static void appearances(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  const GPDF_Object * appearance = resolve(c, object);
+  if (gpdf_object_type(appearance) == GPDF_OBJECT_STREAM) {
+    walk_form(c, object, resources);
+    return;
+  }
+  for (size_t i = 0; i < gpdf_dictionary_count(appearance); i++) {
+    walk_form(c, gpdf_dictionary_value(appearance, i), resources);
+  }
+}
+
+static void walk_annotation(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  GPDF_Ref before;
+  if (!enter(c, object, AS_ANNOTATION, &before)) {
+    return;
+  }
+  const GPDF_Object * a = resolve(c, object);
+  const GPDF_Object * subtype = get(c, a, "Subtype");
+  static const char * const types[] = {"Text", "Link", "FreeText", "Line",
+      "Square", "Circle", "Polygon", "PolyLine", "Highlight", "Underline",
+      "Squiggly", "StrikeOut", "Stamp", "Caret", "Ink", "Popup",
+      "FileAttachment", "Widget", "PrinterMark", "TrapNet", "Watermark",
+      "Redact", NULL};
+  if (!dictionary_of(a)) {
+    c->at = before;
+    return;
+  }
+  if (!one_of(subtype, types)) {
+    found(c, "6.3.1", 1);
+  }
+  const bool popup = is_name(subtype, "Popup");
+  int64_t flags = 0;
+  if (gpdf_object_integer(get(c, a, "F"), &flags) != GPDF_OK) {
+    if (!popup) {
+      found(c, "6.3.2", 1);
+    }
+  }
+  /* Printed; not invisible, hidden, unviewable or toggled. */
+  else if (!(flags & 4) || (flags & (1 | 2 | 32 | 256))) {
+    found(c, "6.3.2", 2);
+  }
+  const GPDF_Object * box = get(c, a, "Rect");
+  double r[4] = {0};
+  for (size_t i = 0; i < 4; i++) {
+    (void)gpdf_object_number(resolve(c, gpdf_array_get(box, i)), &r[i]);
+  }
+  const GPDF_Object * ap = get(c, a, "AP");
+  if (!ap) {
+    if (!popup && !is_name(subtype, "Link") &&
+        !(r[0] == r[2] && r[1] == r[3])) {
+      found(c, "6.3.3", 1);
+    }
+  }
+  else {
+    const GPDF_Object * d = dictionary_of(ap);
+    for (size_t i = 0; i < gpdf_dictionary_count(d); i++) {
+      if (!is_name(gpdf_dictionary_key(d, i), "N")) {
+        found(c, "6.3.3", 2);
+      }
+    }
+    const GPDF_Object * normal = get(c, ap, "N");
+    const GPDF_Object * field = get(c, a, "FT");
+    if (!field) {
+      field = get(c, get(c, a, "Parent"), "FT");
+    }
+    if (is_name(subtype, "Widget") && is_name(field, "Btn") &&
+        gpdf_object_type(normal) != GPDF_OBJECT_DICTIONARY) {
+      found(c, "6.3.3", 3);
+    }
+    for (size_t i = 0; i < gpdf_dictionary_count(d); i++) {
+      appearances(c, gpdf_dictionary_value(d, i), resources);
+    }
+  }
+  if (is_name(subtype, "Widget")) {
+    if (entry(a, "A") || entry(a, "AA")) {
+      found(c, "6.4.1", 1);
+    }
+  }
+  walk_action(c, entry(a, "A"), 0);
+  const GPDF_Object * additional = get(c, a, "AA");
+  for (size_t i = 0; i < gpdf_dictionary_count(additional); i++) {
+    walk_action(c, gpdf_dictionary_value(additional, i), 0);
+  }
+  c->at = before;
+}
+
+static void walk_field(Check * c, const GPDF_Object * object, int depth) {
+  GPDF_Ref before;
+  if (depth > MOST_DEPTH || !enter(c, object, AS_FIELD, &before)) {
+    return;
+  }
+  const GPDF_Object * field = resolve(c, object);
+  /* A field that is also its widget has its `A` told of as the widget's. */
+  if (entry(field, "AA") ||
+      (entry(field, "A") &&
+          !is_name(get(c, field, "Subtype"), "Widget"))) {
+    found(c, "6.4.1", 2);
+  }
+  walk_action(c, entry(field, "A"), 0);
+  const GPDF_Object * additional = get(c, field, "AA");
+  for (size_t i = 0; i < gpdf_dictionary_count(additional); i++) {
+    walk_action(c, gpdf_dictionary_value(additional, i), 0);
+  }
+  const GPDF_Object * kids = get(c, field, "Kids");
+  for (size_t i = 0; i < gpdf_array_count(kids); i++) {
+    walk_field(c, gpdf_array_get(kids, i), depth + 1);
+  }
+  c->at = before;
+}
+
+/* ---- The document ------------------------------------------------------ */
+
+static void output_intents(Check * c, const GPDF_Object * catalog) {
+  const GPDF_Object * intents = get(c, catalog, "OutputIntents");
+  GPDF_Ref profile = {0, 0};
+  bool have = false;
+  for (size_t i = 0; i < gpdf_array_count(intents); i++) {
+    const GPDF_Object * intent = resolve(c, gpdf_array_get(intents, i));
+    const GPDF_Object * written = entry(intent, "DestOutputProfile");
+    const GPDF_Object * stream = resolve(c, written);
+    const bool pdfa = is_name(get(c, intent, "S"), "GTS_PDFA1");
+    GPDF_Ref ref = {0, 0};
+    if (gpdf_object_type(stream) != GPDF_OBJECT_STREAM) {
+      continue;
+    }
+    (void)gpdf_object_reference(written, &ref);
+    if (have && ref.number != profile.number) {
+      found(c, "6.2.3", 2);
+    }
+    have = true;
+    profile = ref;
+    GPDF_Decoded decoded;
+    memset(&decoded, 0, sizeof decoded);
+    const bool read =
+        !failed(c, gpdf_doc_stream_decode(c->doc, stream, &decoded)) &&
+        decoded.length >= 128;
+    if (!read) {
+      found(c, "6.2.3", 1);
+    }
+    if (read) {
+      const uint8_t * p = decoded.data;
+      const unsigned color = !memcmp(p + 16, "GRAY", 4) ? GRAY
+          : !memcmp(p + 16, "RGB ", 4)                  ? RGB
+          : !memcmp(p + 16, "CMYK", 4)                  ? CMYK
+                                                        : 0;
+      if ((memcmp(p + 12, "prtr", 4) && memcmp(p + 12, "mntr", 4)) ||
+          (!color && memcmp(p + 16, "Lab ", 4)) || p[8] > 4) {
+        found(c, "6.2.3", 1);
+      }
+      if (pdfa) {
+        c->has_intent = true;
+        c->intent = color;
+      }
+    }
+    gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+  }
+}
+
+static void additional_actions(Check * c, const GPDF_Object * object) {
+  const GPDF_Object * actions = get(c, object, "AA");
+  for (size_t i = 0; i < gpdf_dictionary_count(actions); i++) {
+    walk_action(c, gpdf_dictionary_value(actions, i), 0);
+  }
+}
+
+/* An entry the page has or inherits. */
+static const GPDF_Object * inherited(
+    Check * c, const GPDF_Object * page, const char * key) {
+  for (int i = 0; page && i < MOST_DEPTH; i++) {
+    const GPDF_Object * value = get(c, page, key);
+    if (value) {
+      return value;
+    }
+    page = get(c, page, "Parent");
+  }
+  return NULL;
+}
+
+static void walk_page(Check * c, size_t index) {
+  GPDF_Page page;
+  if (failed(c, gpdf_doc_page(c->doc, index, &page))) {
+    return;
+  }
+  c->page = index;
+  c->at = page.ref;
+  c->transparent = false;
+  const GPDF_Object * d = page.dictionary;
+  const GPDF_Object * resources = resolve(c, page.resources);
+  if (entry(d, "AA")) {
+    found(c, "6.5.2", 2);
+    additional_actions(c, d);
+  }
+  static const char * const boxes[] = {
+      "MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"};
+  for (size_t b = 0; b < 5; b++) {
+    const GPDF_Object * box = inherited(c, d, boxes[b]);
+    double r[4] = {0};
+    if (gpdf_array_count(box) != 4) {
+      continue;
+    }
+    for (size_t i = 0; i < 4; i++) {
+      (void)gpdf_object_number(resolve(c, gpdf_array_get(box, i)), &r[i]);
+    }
+    const double w = r[2] > r[0] ? r[2] - r[0] : r[0] - r[2];
+    const double h = r[3] > r[1] ? r[3] - r[1] : r[1] - r[3];
+    if (w < 3 || h < 3 || w > 14400 || h > 14400) {
+      found(c, "6.1.13", 11);
+    }
+  }
+  const GPDF_Object * group = get(c, d, "Group");
+  const bool grouped = is_name(get(c, group, "S"), "Transparency");
+  if (grouped) {
+    walk_space(c, entry(group, "CS"), resources, 0);
+  }
+  GPDF_Decoded decoded;
+  memset(&decoded, 0, sizeof decoded);
+  if (!failed(c,
+          gpdf_doc_page_content(
+              c->doc, &page, gpdf_doc_allocator(c->doc), &decoded))) {
+    walk_content(
+        c, decoded.data, decoded.length, resources, entry(d, "Resources"), true);
+  }
+  gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+  const GPDF_Object * annotations = get(c, d, "Annots");
+  for (size_t i = 0; i < gpdf_array_count(annotations); i++) {
+    walk_annotation(c, gpdf_array_get(annotations, i), resources);
+  }
+  if ((c->transparent || grouped) && !c->has_intent &&
+      !(grouped && entry(group, "CS"))) {
+    found(c, "6.2.10", 2);
+  }
+}
+
+static void identification(Check * c, const GPDF_Object * catalog,
+    GPDF_PdfaLevel level) {
+  const GPDF_Object * metadata = get(c, catalog, "Metadata");
+  if (gpdf_object_type(metadata) != GPDF_OBJECT_STREAM) {
+    found(c, "6.6.2.1", 1);
+    return;
+  }
+  size_t count = 0;
+  if (failed(c, gpdf_doc_xmp_property_count(c->doc, &count))) {
+    return;
+  }
+  const char * part = NULL;
+  const char * conformance = NULL;
+  for (size_t i = 0; i < count; i++) {
+    GPDF_XmpProperty p;
+    if (failed(c, gpdf_doc_xmp_property(c->doc, i, &p)) ||
+        strcmp(p.ns, "http://www.aiim.org/pdfa/ns/id/") || !p.item_count) {
+      continue;
+    }
+    if (!strcmp(p.name, "part")) {
+      part = p.items[0];
+    }
+    else if (!strcmp(p.name, "conformance")) {
+      conformance = p.items[0];
+    }
+  }
+  GPDF_Decoded decoded;
+  memset(&decoded, 0, sizeof decoded);
+  if (!failed(c, gpdf_doc_stream_decode(c->doc, metadata, &decoded)) &&
+      decoded.data) {
+    static const char uri[] = "http://www.aiim.org/pdfa/ns/id/";
+    const char * text = (const char *)decoded.data;
+    for (const char * at = text; (at = strstr(at, "xmlns:")); at += 6) {
+      const char * name = at + 6;
+      const char * equals = strchr(name, '=');
+      if (!equals || (equals[1] != '"' && equals[1] != '\'') ||
+          strncmp(equals + 2, uri, sizeof uri - 1) ||
+          (equals - name == 6 && !memcmp(name, "pdfaid", 6))) {
+        continue;
+      }
+      if (part) {
+        found(c, "6.6.4", 4);
+      }
+      if (conformance) {
+        found(c, "6.6.4", 5);
+      }
+    }
+  }
+  gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+  if (!part && !conformance) {
+    found(c, "6.6.4", 1);
+    return;
+  }
+  if (!part || strcmp(part, "2")) {
+    found(c, "6.6.4", 2);
+  }
+  /* A higher level claims this one too. */
+  if (!conformance ||
+      (strcmp(conformance, "A") && strcmp(conformance, "U") &&
+          (level == GPDF_PDFA_2U || strcmp(conformance, "B")))) {
+    found(c, "6.6.4", 3);
+  }
+}
+
+static void walk_document(Check * c, GPDF_PdfaLevel level) {
+  const GPDF_Object * trailer = gpdf_doc_trailer(c->doc);
+  const GPDF_Object * root = gpdf_dictionary_find(trailer, "Root");
+  const GPDF_Object * catalog = resolve(c, root);
+  (void)gpdf_object_reference(root, &c->at);
+  identification(c, catalog, level);
+  output_intents(c, catalog);
+  if (entry(catalog, "AA")) {
+    found(c, "6.5.2", 1);
+    additional_actions(c, catalog);
+  }
+  if (entry(catalog, "NeedsRendering")) {
+    found(c, "6.4.2", 2);
+  }
+  const GPDF_Object * permissions = get(c, catalog, "Perms");
+  bool certified = false;
+  const GPDF_Object * d = dictionary_of(permissions);
+  for (size_t i = 0; i < gpdf_dictionary_count(d); i++) {
+    const GPDF_Object * key = gpdf_dictionary_key(d, i);
+    certified = certified || is_name(key, "DocMDP");
+    if (!is_name(key, "DocMDP") && !is_name(key, "UR3")) {
+      found(c, "6.1.12", 1);
+    }
+  }
+  if (certified) {
+    const GPDF_Object * references =
+        get(c, get(c, permissions, "DocMDP"), "Reference");
+    for (size_t i = 0; i < gpdf_array_count(references); i++) {
+      const GPDF_Object * one = resolve(c, gpdf_array_get(references, i));
+      if (entry(one, "DigestLocation") || entry(one, "DigestMethod") ||
+          entry(one, "DigestValue")) {
+        found(c, "6.1.12", 2);
+      }
+    }
+  }
+  const GPDF_Object * form = get(c, catalog, "AcroForm");
+  bool flag = false;
+  if (entry(form, "XFA")) {
+    found(c, "6.4.2", 1);
+  }
+  if (gpdf_object_boolean(get(c, form, "NeedAppearances"), &flag) ==
+          GPDF_OK &&
+      flag) {
+    found(c, "6.4.1", 3);
+  }
+  const GPDF_Object * fields = get(c, form, "Fields");
+  for (size_t i = 0; i < gpdf_array_count(fields); i++) {
+    walk_field(c, gpdf_array_get(fields, i), 0);
+  }
+  const GPDF_Object * open = entry(catalog, "OpenAction");
+  if (gpdf_object_type(resolve(c, open)) == GPDF_OBJECT_DICTIONARY) {
+    walk_action(c, open, 0);
+  }
+  /* The outline's actions, however its entries are linked. */
+  const GPDF_Object * next[MOST_DEPTH + 1];
+  size_t depth = 0;
+  size_t steps = 0;
+  next[0] = entry(get(c, catalog, "Outlines"), "First");
+  while (c->result == GPDF_OK && steps < 100000) {
+    if (!next[depth]) {
+      if (!depth--) {
+        break;
+      }
+      continue;
+    }
+    GPDF_Ref before;
+    if (!enter(c, next[depth], AS_OTHER, &before)) {
+      next[depth] = NULL;
+      continue;
+    }
+    const GPDF_Object * item = resolve(c, next[depth]);
+    steps++;
+    walk_action(c, entry(item, "A"), 0);
+    next[depth] = entry(item, "Next");
+    if (entry(item, "First") && depth < MOST_DEPTH) {
+      next[++depth] = entry(item, "First");
+    }
+    c->at = before;
+  }
+  size_t pages = 0;
+  if (!failed(c, gpdf_doc_page_count(c->doc, &pages))) {
+    for (size_t i = 0; i < pages && c->result == GPDF_OK; i++) {
+      walk_page(c, i);
+    }
+  }
+}
+
+GPDF_Result gpdf_pdfa_check(
+    GPDF_Doc * doc, GPDF_PdfaLevel level, GPDF_PdfaReport ** out) {
+  if (out) {
+    *out = NULL;
+  }
+  if (!doc || !out || (unsigned)level >= GPDF_PDFA_LEVEL_COUNT) {
+    return GPDF_ERR_INVALID;
+  }
+  GPDF_Result result = gpdf_doc_check_open(doc);
+  if (result != GPDF_OK) {
+    return result;
+  }
+  const GPDF_Allocator * a = gpdf_doc_allocator(doc);
+  GPDF_PdfaReport * report = a->calloc_fn(a->ctx, 1, sizeof *report);
+  Check * c = a->calloc_fn(a->ctx, 1, sizeof *c);
+  if (report) {
+    report->allocator = *a;
+  }
+  const uint32_t limit = gpdf_doc_object_limit(doc);
+  unsigned * seen = a->calloc_fn(a->ctx, limit ? limit : 1, sizeof *seen);
+  if (!report || !c || !seen) {
+    result = GPDF_ERR_OOM;
+  }
+  else {
+    c->doc = doc;
+    c->report = report;
+    c->result = GPDF_OK;
+    c->seen = seen;
+    c->limit = limit;
+    c->page = GPDF_NO_PAGE;
+    result = gpdf_pdfa_check_file(doc, report);
+    if (result == GPDF_OK) {
+      walk_document(c, level);
+      result = report->oom ? GPDF_ERR_OOM : c->result;
+    }
+  }
+  a->free_fn(a->ctx, seen);
+  a->free_fn(a->ctx, c);
+  if (result == GPDF_OK) {
+    *out = report;
+  }
+  else {
+    gpdf_pdfa_report_destroy(report);
+  }
+  return result;
+}

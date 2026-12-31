@@ -781,3 +781,29 @@ that way, so "separate" means no sharing was seen.
 For the PDF 2.0 extensions ISO/TS 32003 (AES-GCM) and 32004 (integrity
 protection), pyHanko states support for both. No other implementation was found
 to state it.
+
+## Checking against PDF/A
+
+`gpdf_pdfa_check()` (pdfa.h) reads a document and lists what breaks which
+clause of ISO 19005-2, at level B or U. It does not say that a document
+conforms: the report's rules say which requirements it looks at, which need a
+library that reads font programs (`gpdf_pdfa_report_add()` is how one adds what
+it finds), and which nothing here looks at.
+
+The text of the standard is not at hand, so each rule was established by
+behavior: veraPDF's verdicts on its own test files, and the description it
+gives of each rule, restated here in other words. Where the two read a file
+differently:
+
+- A font's glyph procedures are all read, so a transparent glyph no text shows
+  still counts.
+- A `colr` box's method is taken from the box. veraPDF reports a method of 0
+  for one test file whose boxes say 1.
+- Colors painted inside a soft mask are not held to the output intent, being
+  never shown. veraPDF does the same.
+
+Objects inside object streams have no header or `endobj` of their own, so the
+rules about how those are written do not apply to them. A document made or
+changed in memory is checked as to what it holds; the rules about bytes apply
+only to the file it was loaded from.
+
