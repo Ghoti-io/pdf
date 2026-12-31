@@ -289,8 +289,15 @@ TEST(Metadata, ThePdfaClaimIsStated) {
 TEST(Metadata, ThePdfuaClaimIsStated) {
   Loaded l(document("/Title (Kept)", packet("<dc:rights>mine</dc:rights>", "")));
   EXPECT_EQ(gpdf_doc_set_pdfua(nullptr, 1), GPDF_ERR_INVALID);
-  EXPECT_EQ(gpdf_doc_set_pdfua(l.doc, 2), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfua(l.doc, 3), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_pdfua(l.doc, 0), GPDF_ERR_INVALID);
+  /* Part 2 states its revision, which part 1 has none of. */
+  ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 2), GPDF_OK);
+  const string two = saved(l);
+  EXPECT_TRUE(holds(two, ">2</pdfuaid:part>"));
+  EXPECT_TRUE(holds(two, ">2024</pdfuaid:rev>"));
   ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 1), GPDF_OK);
+  EXPECT_FALSE(holds(saved(l), "pdfuaid:rev>"));
   ASSERT_EQ(gpdf_doc_set_pdfa(l.doc, 2, 'B'), GPDF_OK);
   ASSERT_EQ(gpdf_doc_set_pdfua(l.doc, 1), GPDF_OK);
   const string out = saved(l);

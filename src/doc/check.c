@@ -46,14 +46,33 @@ static const GPDF_CheckRule UA_RULES[] = {
 };
 #define UA_COUNT (sizeof UA_RULES / sizeof UA_RULES[0])
 
+static const GPDF_CheckRule UA2_OWN[] = {
+#include "check_ua2_rules.inc"
+};
+#define UA2_OWN_COUNT (sizeof UA2_OWN / sizeof UA2_OWN[0])
+
+/* The containment rules, which follow those in PDF/UA-2's list. */
+static const GPDF_CheckRule UA2_PAIRS[] = {
+#include "check_ua2_table.inc"
+};
+#define UA2_PAIR_COUNT (sizeof UA2_PAIRS / sizeof UA2_PAIRS[0])
+
+/* The findings kept of one rule of the level's table: how many, and the
+ * latest, as one past its place. */
+typedef struct {
+  uint32_t latest;
+  uint8_t count;
+} Kept;
+
 struct GPDF_CheckReport {
   GPDF_Allocator allocator;
   GPDF_CheckLevel level;
   GPDF_CheckFinding * findings;
+  uint32_t * before; /* For each finding, the one before of its rule. */
   size_t count;
   size_t capacity;
   bool oom;
-  uint8_t each[]; /* Findings kept of each rule of the level's table. */
+  Kept kept[];
 };
 
 int gpdf_pdfa_part(GPDF_CheckLevel level) {
@@ -105,6 +124,9 @@ static size_t table_size(GPDF_CheckLevel level) {
   if (level == GPDF_CHECK_PDFUA_1) {
     return UA_COUNT;
   }
+  if (level == GPDF_CHECK_PDFUA_2) {
+    return UA2_OWN_COUNT + UA2_PAIR_COUNT;
+  }
   const int part = gpdf_pdfa_part(level);
   return !part     ? 0
       : part == 1 ? PDFA1_COUNT
@@ -116,6 +138,9 @@ static size_t table_size(GPDF_CheckLevel level) {
 static const GPDF_CheckRule * table_rule(GPDF_CheckLevel level, size_t at) {
   if (level == GPDF_CHECK_PDFUA_1) {
     return &UA_RULES[at];
+  }
+  if (level == GPDF_CHECK_PDFUA_2) {
+    return at < UA2_OWN_COUNT ? &UA2_OWN[at] : &UA2_PAIRS[at - UA2_OWN_COUNT];
   }
   const int part = gpdf_pdfa_part(level);
   const gpdf_LevelRule * table = part == 1 ? PDFA1_RULES
@@ -149,7 +174,8 @@ GPDF_CheckLevel gpdf_check_report_level(const GPDF_CheckReport * report) {
 GPDF_CheckReport * gpdf_check_report_new(
     const GPDF_Allocator * allocator, GPDF_CheckLevel level) {
   GPDF_CheckReport * report = allocator->calloc_fn(
-      allocator->ctx, 1, sizeof *report + table_size(level));
+      allocator->ctx, 1,
+      sizeof *report + table_size(level) * sizeof report->kept[0]);
   if (report) {
     report->allocator = *allocator;
     report->level = level;
@@ -165,6 +191,7 @@ void gpdf_check_report_destroy(GPDF_CheckReport * report) {
   if (report) {
     const GPDF_Allocator a = report->allocator;
     a.free_fn(a.ctx, report->findings);
+    a.free_fn(a.ctx, report->before);
     a.free_fn(a.ctx, report);
   }
 }
@@ -182,29 +209,16 @@ GPDF_Result gpdf_check_finding(
   return GPDF_OK;
 }
 
-GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
-    const char * clause, int test, GPDF_Ref object, size_t page) {
-  if (!report || !clause) {
-    return GPDF_ERR_INVALID;
-  }
-  const size_t count = table_size(report->level);
-  const GPDF_CheckRule * asked = NULL;
-  size_t rule = 0;
-  for (; rule < count; rule++) {
-    asked = table_rule(report->level, rule);
-    if (asked && asked->test == test && !strcmp(asked->clause, clause)) {
-      break;
-    }
-  }
-  if (rule == count) {
-    return GPDF_ERR_INVALID;
-  }
-  if (report->each[rule] >= MOST_EACH) {
+/* Keep a finding of the rule at `rule` of the level's table. */
+static GPDF_Result keep(GPDF_CheckReport * report, size_t rule,
+    const GPDF_CheckRule * asked, GPDF_Ref object, size_t page) {
+  Kept * kept = &report->kept[rule];
+  if (kept->count >= MOST_EACH) {
     return GPDF_OK;
   }
-  for (size_t i = 0; i < report->count; i++) {
-    const GPDF_CheckFinding * had = &report->findings[i];
-    if (had->rule == asked && had->object.number == object.number &&
+  for (uint32_t i = kept->latest; i; i = report->before[i - 1]) {
+    const GPDF_CheckFinding * had = &report->findings[i - 1];
+    if (had->object.number == object.number &&
         had->object.generation == object.generation && had->page == page) {
       return GPDF_OK;
     }
@@ -213,19 +227,50 @@ GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
     const size_t capacity = report->capacity ? 2 * report->capacity : 16;
     GPDF_CheckFinding * grown = report->allocator.realloc_fn(
         report->allocator.ctx, report->findings, capacity * sizeof *grown);
-    if (!grown) {
+    if (grown) {
+      report->findings = grown;
+    }
+    uint32_t * before = report->allocator.realloc_fn(
+        report->allocator.ctx, report->before, capacity * sizeof *before);
+    if (before) {
+      report->before = before;
+    }
+    if (!grown || !before) {
       report->oom = true;
       return GPDF_ERR_OOM;
     }
-    report->findings = grown;
     report->capacity = capacity;
   }
-  GPDF_CheckFinding * finding = &report->findings[report->count++];
+  GPDF_CheckFinding * finding = &report->findings[report->count];
   finding->rule = asked;
   finding->object = object;
   finding->page = page;
-  report->each[rule]++;
+  report->before[report->count] = kept->latest;
+  kept->latest = (uint32_t)++report->count;
+  kept->count++;
   return GPDF_OK;
+}
+
+GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
+    const char * clause, int test, GPDF_Ref object, size_t page) {
+  if (!report || !clause) {
+    return GPDF_ERR_INVALID;
+  }
+  const size_t count = table_size(report->level);
+  for (size_t rule = 0; rule < count; rule++) {
+    const GPDF_CheckRule * asked = table_rule(report->level, rule);
+    if (asked && asked->test == test && !strcmp(asked->clause, clause)) {
+      return keep(report, rule, asked, object, page);
+    }
+  }
+  return GPDF_ERR_INVALID;
+}
+
+bool gpdf_check_found_ua2(
+    GPDF_CheckReport * report, size_t pair, GPDF_Ref object, size_t page) {
+  return pair >= UA2_PAIR_COUNT ||
+      keep(report, UA2_OWN_COUNT + pair, &UA2_PAIRS[pair], object, page) !=
+      GPDF_ERR_OOM;
 }
 
 bool gpdf_pdfa_found(GPDF_CheckReport * report, const char * clause, int test,
@@ -243,7 +288,7 @@ bool gpdf_pdfa_own(GPDF_CheckReport * report, const char * clause, int test,
 
 GPDF_Result gpdf_check(
     GPDF_Doc * doc, GPDF_CheckLevel level, GPDF_CheckReport ** out) {
-  return level == GPDF_CHECK_PDFUA_1
-      ? gpdf_ua_check(doc, out)
-      : gpdf_pdfa_check_nested(doc, level, 0, out);
+  return level == GPDF_CHECK_PDFUA_1 ? gpdf_ua_check(doc, out)
+      : level == GPDF_CHECK_PDFUA_2  ? gpdf_ua2_check(doc, out)
+                                     : gpdf_pdfa_check_nested(doc, level, 0, out);
 }

@@ -18,7 +18,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-/* Shared between the parts of the PDF/UA-1 check. */
+/* Shared between the parts of the PDF/UA checks. */
 
 #ifndef GHOTI_IO_GPDF_SRC_DOC_CHECK_UA_INTERNAL_H
 #define GHOTI_IO_GPDF_SRC_DOC_CHECK_UA_INTERNAL_H
@@ -37,7 +37,11 @@ typedef enum {
   UA_QUOTE, UA_NOTE, UA_REFERENCE, UA_BIBENTRY, UA_CODE, UA_LINK, UA_ANNOT,
   UA_RUBY, UA_RB, UA_RT, UA_RP, UA_WARICHU, UA_WT, UA_WP, UA_FIGURE,
   UA_FORMULA, UA_FORM,
-  UA_ROOT /* The structure tree root, as a parent. */
+  UA_ROOT, /* The structure tree root, as a parent. */
+  /* Types only PDF/UA-2's check gives: those of PDF 2.0, a numbered heading
+   * past H6 and an element of MathML. */
+  UA_EM, UA_FENOTE, UA_STRONG, UA_SUB, UA_TITLE, UA_ASIDE,
+  UA_DOCUMENTFRAGMENT, UA_ARTIFACT, UA_HN, UA_MATHML, UA2_TYPES
 } gpdf_UaType;
 
 /* A structure type as the role map leaves it. */
@@ -64,6 +68,7 @@ typedef struct {
 typedef struct {
   GPDF_Doc * doc;
   GPDF_CheckReport * report;
+  bool two; /* Checking PDF/UA-2, not PDF/UA-1. */
   GPDF_Result result; /* The first failure that ends the check. */
   const GPDF_Object * catalog;
   const GPDF_Object * root; /* The structure tree root, or NULL. */
@@ -124,6 +129,19 @@ bool gpdf_ua_element(
 
 /* The parent tree's entry for a key, as written, or NULL. */
 const GPDF_Object * gpdf_ua_parent(gpdf_Ua * ua, int64_t key);
+
+/* Ready `ua` for a check of `level`: the report, the findings it shares with
+ * PDF/A-2, the catalog and the parent tree.  `ua->result` says whether to go
+ * on; gpdf_ua_end() is owed whatever it says, and gives the report. */
+void gpdf_ua_begin(gpdf_Ua * ua, GPDF_Doc * doc, GPDF_CheckLevel level);
+GPDF_Result gpdf_ua_end(gpdf_Ua * ua, GPDF_CheckReport ** out);
+
+typedef void (*gpdf_UaVisit)(
+    gpdf_Ua * ua, const GPDF_Object * object, GPDF_Ref at);
+
+/* Every action of the document, and every item of its outline. */
+void gpdf_ua_each_action(
+    gpdf_Ua * ua, gpdf_UaVisit action, gpdf_UaVisit item);
 
 /* The rules about the structure tree itself. */
 void gpdf_ua_check_tree(gpdf_Ua * ua);

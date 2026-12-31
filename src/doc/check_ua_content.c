@@ -24,9 +24,13 @@
  * text has a language.  A form is read where it is painted, so what it draws
  * takes from there whether it is tagged or an artifact; the language of the
  * painting content does not reach into it.
+ *
+ * PDF/UA-2's check reads the pages the same way and asks less of them: that
+ * everything drawn is tagged or an artifact, and what a property list says.
  */
 
 #include "check_ua_internal.h"
+#include "pdfa_internal.h"
 #include <ghoti.io/pdf/content.h>
 #include <ghoti.io/pdf/filter.h>
 #include <ghoti.io/pdf/page.h>
@@ -68,8 +72,11 @@ typedef struct {
 static void read_content(Pages * p, const Stream * s, const void * data,
     size_t length, Mark outer);
 
+/* A rule of PDF/UA-1's; PDF/UA-2's check is not asked it. */
 static void found(Pages * p, const Stream * s, const char * clause, int test) {
-  gpdf_ua_found(p->ua, clause, test, s->at, p->page);
+  if (!p->ua->two) {
+    gpdf_ua_found(p->ua, clause, test, s->at, p->page);
+  }
 }
 
 /* The parent tree's array for a stream that has StructParents. */
@@ -133,6 +140,11 @@ static Mark open_sequence(Pages * p, const Stream * s,
     found(p, s, "7.1", 2);
   }
   static const char * const texts[] = {"ActualText", "Alt", "E"};
+  for (int i = 0; p->ua->two && i < 2; i++) {
+    if (gpdf_pdfa_private_use(gpdf_ua_get(p->ua, properties, texts[i]))) {
+      gpdf_ua_found(p->ua, "8.4.3", 2 + i, s->at, p->page);
+    }
+  }
   for (int i = 0; span && i < 3; i++) {
     if (gpdf_object_type(gpdf_ua_get(p->ua, properties, texts[i])) ==
             GPDF_OBJECT_STRING &&
@@ -146,7 +158,8 @@ static Mark open_sequence(Pages * p, const Stream * s,
 /* Something is drawn. */
 static void drawn(Pages * p, const Stream * s, Mark mark) {
   if (!mark.tagged && !mark.artifact) {
-    found(p, s, "7.1", 3);
+    gpdf_ua_found(p->ua, p->ua->two ? "8.2.2" : "7.1", p->ua->two ? 1 : 3,
+        s->at, p->page);
   }
 }
 
@@ -169,7 +182,7 @@ static void paint_form(Pages * p, const Stream * s,
   }
   Form * had = &p->forms[ref.number];
   /* 7.20: its MCIDs can stand for one place only. */
-  if (had->paints < 2 && ++had->paints == 2 &&
+  if (!p->ua->two && had->paints < 2 && ++had->paints == 2 &&
       gpdf_ua_entry(form, "StructParents")) {
     gpdf_ua_found(p->ua, "7.20", 2, ref, p->page);
   }

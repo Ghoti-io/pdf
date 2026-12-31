@@ -963,11 +963,10 @@ annotation's element is.
 
 Where this reads a file differently from veraPDF, or looks at less:
 
-- A table whose cells do not make a rectangle is found so by both, on every
-  generated table tried; which of the four requirements (7.2-15, 41, 42, 43)
-  is reported differs for about one malformed table in eight, those with empty
-  rows or overlapping cells. A table is laid out to about a million places; a
-  larger one is not judged.
+- A table whose cells do not make a rectangle gets one finding, that of the
+  first cell or row found wrong, taken in the order written; which it is was
+  settled on 3,000 generated tables, two of which veraPDF judges otherwise. A
+  table is laid out to about a million places; a larger one is not judged.
 - An annotation's rectangle is read with its corners in either order, as ISO
   32000-1 asks. veraPDF takes a reversed one to be off the page.
 - A marked-content sequence that is never closed still has its effect.
@@ -975,3 +974,42 @@ Where this reads a file differently from veraPDF, or looks at less:
   the Adobe Glyph List, which is not carried here.
 - A structure element or annotation written inside another object, with no
   number of its own, is reported at the nearest numbered one.
+
+### PDF/UA-2
+
+`GPDF_CHECK_PDFUA_2` lists what breaks which clause of ISO 14289-2, numbered
+as veraPDF numbers them, and which of the pairs of ISO/TS 32005's table of
+containment: those have the clause `Table 5. Parent-Child`, or `-content` for a
+parent that holds content of its own. Neither text is at hand. The document
+is in `src/doc/check_ua2.c`, the structure tree in `check_ua2_tree.c`; the
+pages are read by `check_ua_content.c`. The containment table is written by
+`tools/ua2/containment.py`, which holds what was seen of each pair of types.
+
+How it reads a file:
+
+- An element's type is that of its namespace: the default and PDF 1.7's have
+  ISO 32000-1's types, PDF 2.0's its own, and every name is standard in
+  MathML's. A namespace's `RoleMapNS` is followed; the structure tree's
+  `RoleMap` serves the default and PDF 1.7 namespaces. The type is the first
+  standard one reached.
+- `Div`, `Part` and `NonStruct` show what they hold to what holds them, and
+  are still held themselves. An element of no standard type is not counted,
+  nor is what it holds.
+- A table's headers are asked only where some `TH` states no `Scope`, and of
+  the first `TD` not connected to one.
+- An annotation is an artifact when the element it belongs to, or one above,
+  is `Artifact`.
+
+Differences from veraPDF, and what is left:
+
+- What needs a font program is listed as ::GPDF_CHECK_GLYPHS: 8.4.3-1,
+  8.4.5.5.1-1 and 2, 8.4.5.6-1, 8.4.5.7-1 and 4, 8.4.5.8-1 and 2, and
+  8.4.5.9-1. 8.4.5.7-2 also asks that `Differences` hold listed names only,
+  which needs that list.
+- 8.10.3.5-1, a description of a signature's appearance, is not checked: no
+  file tried makes veraPDF report it.
+- Five pairs veraPDF describes as refused only beside content (`Annot-Part`,
+  `Form-Part`, `Link-Part`, `Reference-Part`, `Quote-Div`) it was not seen to
+  report, and they are not listed.
+- A dictionary among an element's kids that has an `MCID` and no `Type`, and a
+  reference to an `RC` object that is not there, are read otherwise.

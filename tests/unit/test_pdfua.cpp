@@ -21,7 +21,7 @@
 /**
  * @file
  *
- * Checking a document against PDF/UA-1.  Each rule is shown a document that
+ * Checking a document against PDF/UA-1 and PDF/UA-2.  Each rule is shown a document that
  * breaks it and, where the difference is narrow, one that does not.
  */
 
@@ -109,11 +109,12 @@ string marked(const string & inside, const string & properties = "") {
   return "/P <</MCID 0 " + properties + ">> BDC " + inside + " EMC";
 }
 
-std::set<string> broken(const string & bytes) {
+std::set<string> broken(
+    const string & bytes, GPDF_CheckLevel level = GPDF_CHECK_PDFUA_1) {
   Loaded l(bytes);
   std::set<string> out;
   GPDF_CheckReport * report = nullptr;
-  EXPECT_EQ(gpdf_check(l.doc, GPDF_CHECK_PDFUA_1, &report), GPDF_OK);
+  EXPECT_EQ(gpdf_check(l.doc, level, &report), GPDF_OK);
   for (size_t i = 0; i < gpdf_check_finding_count(report); i++) {
     GPDF_CheckFinding f = {};
     EXPECT_EQ(gpdf_check_finding(report, i, &f), GPDF_OK);
@@ -720,6 +721,539 @@ TEST(Pdfua, RunningOutOfMemoryIsSaid) {
       GPDF_CheckReport * report = nullptr;
       const GPDF_Result result =
           gpdf_check(l.doc, GPDF_CHECK_PDFUA_1, &report);
+      finished = !failing.failed;
+      EXPECT_EQ(result, finished ? GPDF_OK : GPDF_ERR_OOM) << i;
+      gpdf_check_report_destroy(report);
+      failing.left = SIZE_MAX;
+    }
+    ASSERT_EQ(failing.live, 0u) << i;
+  }
+}
+
+/* ---- PDF/UA-2 ---------------------------------------------------------- */
+
+const string PART2 =
+    "<pdfuaid:part>2</pdfuaid:part><pdfuaid:rev>2024</pdfuaid:rev>";
+
+/** A PDF/UA-2 document: a Document element of PDF 2.0's namespace, object 8,
+ * holds `kids`; object 9 is that namespace, and `more` gives objects from 10
+ * on. */
+struct Ua2 {
+  string content;
+  string resources = FONT;
+  string lang = "/Lang (en)";
+  string version = "/Version /2.0";
+  string catalog;
+  string xmp = TITLE + PART2;
+  string page = "/StructParents 0 /Tabs /S";
+  string kids;    // The kids of the Document element.
+  string roots = "8 0 R";
+  string role;    // The root's role map.
+  string parents; // The parent tree's entries.
+  std::vector<string> more;
+
+  string build() const {
+    Ua d;
+    d.content = content;
+    d.resources = resources;
+    d.lang = lang;
+    d.catalog = version + " " + catalog;
+    d.xmp = xmp;
+    d.page = page;
+    d.roots = roots;
+    d.role = role;
+    d.parents = parents;
+    d.more = {"<</Type /StructElem /P 6 0 R /S /Document /NS 9 0 R /K [" +
+            kids + "]>>",
+        "<</Type /Namespace /NS (http://iso.org/pdf2/ssn)>>"};
+    d.more.insert(d.more.end(), more.begin(), more.end());
+    return d.build();
+  }
+};
+
+Ua2 tagged2(const string & content, const string & extra = "") {
+  Ua2 d;
+  d.content = content;
+  d.kids = "10 0 R";
+  d.parents = "0 [10 0 R]";
+  d.more = {element("P", "0", extra)};
+  return d;
+}
+
+Rules broken2(const Ua2 & d) {
+  return broken(d.build(), GPDF_CHECK_PDFUA_2);
+}
+
+void add2(Ua2 & d, const Node & node, string & refs) {
+  const size_t index = d.more.size();
+  d.more.push_back("");
+  refs += std::to_string(10 + index) + " 0 R ";
+  string kids;
+  for (const Node & kid : node.kids) {
+    add2(d, kid, kids);
+  }
+  d.more[index] = element(
+      node.type, kids.empty() ? "" : "[" + kids + "]", node.extra);
+}
+
+/** What the elements under a Document break. */
+Rules tree2(const std::vector<Node> & nodes, const string & role = "") {
+  Ua2 d;
+  d.role = role;
+  for (const Node & node : nodes) {
+    add2(d, node, d.kids);
+  }
+  return broken2(d);
+}
+
+/** What one annotation breaks, held in an element of type `holder`, or in none
+ * for "". */
+Rules annotated(const string & annotation, const string & holder = "Annot",
+    const string & extra = "", const string & catalog = "") {
+  Ua2 d;
+  d.catalog = catalog;
+  string held;
+  if (!holder.empty()) {
+    d.kids = "11 0 R";
+    d.parents = "1 11 0 R";
+    held = " /StructParent 1";
+  }
+  d.page = "/Tabs /S /Annots [10 0 R]";
+  d.more = {"<</Type /Annot /Rect [0 0 9 9] " + annotation + held + ">>",
+      element(holder.empty() ? "P" : holder,
+          holder.empty() ? "" : "<</Type /OBJR /Obj 10 0 R>>", extra)};
+  return broken2(d);
+}
+
+Node td(const string & attributes = "") {
+  return cell("TD", attributes);
+}
+
+Node th(const string & attributes = "", const string & id = "") {
+  return cell("TH", attributes, id.empty() ? "" : "/ID (" + id + ")");
+}
+
+TEST(Pdfua2, TheRulesAreListed) {
+  const size_t count = gpdf_check_rule_count(GPDF_CHECK_PDFUA_2);
+  EXPECT_EQ(gpdf_check_rule(GPDF_CHECK_PDFUA_2, count), nullptr);
+  std::set<string> names;
+  std::map<GPDF_CheckCoverage, size_t> coverage;
+  size_t containment = 0;
+  for (size_t i = 0; i < count; i++) {
+    const GPDF_CheckRule * r = gpdf_check_rule(GPDF_CHECK_PDFUA_2, i);
+    ASSERT_NE(r, nullptr);
+    EXPECT_TRUE(
+        names.insert(string(r->clause) + "-" + std::to_string(r->test)).second)
+        << r->clause << " " << r->test;
+    if (!string(r->clause).rfind("Table 5. ", 0)) {
+      containment++;
+      EXPECT_EQ(r->coverage, GPDF_CHECK_CHECKED);
+    }
+    else {
+      coverage[r->coverage]++;
+      EXPECT_EQ(r->coverage == GPDF_CHECK_HUMAN, r->test > 100) << r->clause;
+    }
+  }
+  EXPECT_EQ(coverage[GPDF_CHECK_CHECKED], 82u);
+  EXPECT_EQ(coverage[GPDF_CHECK_GLYPHS], 9u);
+  EXPECT_EQ(coverage[GPDF_CHECK_NOT_CHECKED], 1u);
+  EXPECT_EQ(coverage[GPDF_CHECK_HUMAN], 6u);
+  EXPECT_EQ(containment, 1631u);
+}
+
+TEST(Pdfua2, AConformingDocument) {
+  EXPECT_EQ(broken2(tagged2(marked(RECT))), Rules{});
+  EXPECT_EQ(broken2(tagged2(marked(TEXT))), Rules{});
+}
+
+TEST(Pdfua2, TheDocument) {
+  Ua2 d = tagged2(marked(RECT));
+  d.xmp = TITLE + PART + "<pdfuaid:rev>2024</pdfuaid:rev>";
+  EXPECT_EQ(broken2(d), Rules{"5-2"});
+  d.xmp = TITLE + "<pdfuaid:part>2</pdfuaid:part>";
+  EXPECT_EQ(broken2(d), Rules{"5-5"});
+  d.xmp = TITLE + "<other:part>2</other:part><other:rev>2025</other:rev>";
+  EXPECT_EQ(broken2(d), (Rules{"5-3", "5-4", "5-5"}));
+  d.xmp = "";
+  EXPECT_EQ(broken2(d), (Rules{"5-1", "8.11.1-1"}));
+  d.xmp = TITLE + PART2;
+  // The header says 1.7; the catalog may say 2.0 instead.
+  d.version = "";
+  EXPECT_EQ(broken2(d), Rules{"6.1-1"});
+  string bytes = d.build();
+  bytes.replace(0, 8, "%PDF-2.0");
+  EXPECT_EQ(broken(bytes, GPDF_CHECK_PDFUA_2), Rules{});
+  d.version = "/Version /2.0";
+  d.lang = "";
+  EXPECT_EQ(broken2(d), Rules{"8.4.4-1"});
+  d.lang = "/Lang (english language)";
+  EXPECT_EQ(broken2(d), Rules{"8.4.4-2"});
+  d.lang = "/Lang <FEFFE000>";
+  EXPECT_EQ(broken2(d), (Rules{"8.4.4-2", "8.6-1"}));
+  d.lang = "/Lang (en)";
+  d.catalog = "/AcroForm <</Fields [] /XFA (x)>>";
+  EXPECT_EQ(broken2(d), Rules{"8.10.1-3"});
+  d.catalog = "/OCProperties <</OCGs [] /D <</Name (D)>>>>";
+  EXPECT_EQ(broken2(d), Rules{});
+  d.catalog = "/OCProperties <</OCGs [] /D <<>> /Configs [<</Name (a) /AS "
+              "[]>>]>>";
+  EXPECT_EQ(broken2(d), (Rules{"8.7-1", "8.7-2"}));
+  d.catalog = "/Outlines <</First 11 0 R>>";
+  d.more.push_back("<</Title <FEFFE000> /Parent 1 0 R>>");
+  EXPECT_EQ(broken2(d), Rules{"8.6-1"});
+  d.catalog = "/Names <</EmbeddedFiles <</Names [(a) 11 0 R]>>>>";
+  d.more.back() = "<</Type /Filespec /F (a) /UF (a)>>";
+  EXPECT_EQ(broken2(d), Rules{"8.14.1-1"});
+  d.more.back() = "<</Type /Filespec /F (a) /UF (a) /Desc ()>>";
+  EXPECT_EQ(broken2(d), Rules{});
+}
+
+TEST(Pdfua2, WhatAPageDraws) {
+  EXPECT_EQ(broken2(tagged2(RECT)), Rules{"8.2.2-1"});
+  EXPECT_EQ(broken2(tagged2("/Artifact BMC " + RECT + " EMC")), Rules{});
+  // PDF/UA-1's rules about nesting are not PDF/UA-2's.
+  EXPECT_EQ(broken2(tagged2("/Artifact BMC " + marked(RECT) + " EMC")),
+      Rules{});
+  EXPECT_EQ(broken2(tagged2(
+                marked(RECT, "/ActualText <FEFFE000> /Alt <FEFFE000>"))),
+      (Rules{"8.4.3-2", "8.4.3-3"}));
+  EXPECT_EQ(broken2(tagged2(marked(RECT), "/Alt <FEFFE000>")),
+      Rules{"8.4.3-3"});
+  EXPECT_EQ(broken2(tagged2(marked(RECT, "/Lang (1)"))), Rules{"8.4.4-2"});
+}
+
+TEST(Pdfua2, TypesAndNamespaces) {
+  EXPECT_EQ(tree2({{"Foo", {}, ""}}), Rules{"8.2.4-1"});
+  EXPECT_EQ(tree2({{"Foo", {}, ""}}, "/Foo /P"), Rules{});
+  EXPECT_EQ(tree2({{"Foo", {}, ""}}, "/Foo /Bar /Bar /Foo"), Rules{"8.2.4-2"});
+  // A standard name mapped away from the standard ones.
+  EXPECT_EQ(tree2({{"P", {}, ""}}, "/P /Bar"), Rules{"8.2.4-4"});
+  // It is then no type: a P holding it is not holding a heading.
+  EXPECT_EQ(tree2({{"P", {{"H1", {}, ""}}, ""}}, "/H1 /Bar"),
+      Rules{"8.2.4-4"});
+  // PDF 2.0 has no Art, PDF 1.7 no Title; MathML has every name.
+  Ua2 d;
+  d.kids = "10 0 R 11 0 R";
+  d.more = {element("Art", "", "/NS 9 0 R"), element("Title")};
+  EXPECT_EQ(broken2(d), Rules{"8.2.4-1"});
+  d.kids = "10 0 R";
+  d.more = {element("mi", "", "/NS 11 0 R"),
+      "<</Type /Namespace /NS (http://www.w3.org/1998/Math/MathML)>>"};
+  EXPECT_EQ(broken2(d), Rules{"8.2.5.29-1"});
+  d.more = {element("Formula", "12 0 R"),
+      "<</Type /Namespace /NS (http://www.w3.org/1998/Math/MathML)>>",
+      element("math", "", "/NS 11 0 R")};
+  EXPECT_EQ(broken2(d), Rules{});
+  // A namespace whose role map leads back into it.
+  d.more = {element("Foo", "", "/NS 11 0 R"),
+      "<</Type /Namespace /NS (urn:a) /RoleMapNS <</Foo [/Bar 11 0 R] /Bar "
+      "/P>>>>"};
+  EXPECT_EQ(broken2(d), Rules{"8.2.4-3"});
+  d.more[1] = "<</Type /Namespace /NS (urn:a) /RoleMapNS <</Foo /P>>>>";
+  EXPECT_EQ(broken2(d), Rules{});
+}
+
+TEST(Pdfua2, TheRoot) {
+  Ua2 d;
+  d.roots = "8 0 R 10 0 R";
+  d.more = {element("P")};
+  EXPECT_EQ(broken2(d),
+      (Rules{"8.2.5.2-1", "Table 5. StructTreeRoot-P-1"}));
+  d.roots = "";
+  d.more.clear();
+  EXPECT_EQ(broken2(d),
+      (Rules{"8.2.5.2-1", "Table 5. StructTreeRoot-Document-1"}));
+  d.roots = "10 0 R";
+  d.more = {element("Document")};
+  EXPECT_EQ(broken2(d), Rules{"8.2.5.2-2"});
+}
+
+TEST(Pdfua2, WhatHoldsWhat) {
+  EXPECT_EQ(tree2({{"P", {{"P", {}, ""}}, ""}}), Rules{"Table 5. P-P-1"});
+  // Div shows what it holds, and is itself held.
+  EXPECT_EQ(tree2({{"P", {{"Div", {{"P", {}, ""}}, ""}}, ""}}),
+      (Rules{"Table 5. P-Div-1", "Table 5. P-P-1"}));
+  EXPECT_EQ(tree2({{"Sect", {{"H1", {}, ""}, {"H2", {}, ""}}, ""}}), Rules{});
+  EXPECT_EQ(tree2({{"H1", {{"Sect", {}, ""}, {"Sect", {}, ""}}, ""}}),
+      Rules{"Table 5. Hn-Sect-1"});
+  EXPECT_EQ(tree2({{"Sect", {}, "/K 0"}}),
+      Rules{"Table 5. Sect-content-1"});
+  // A Link may hold one Caption while it only groups, none beside its own
+  // content.
+  const Node caption = {"Caption", {}, ""};
+  EXPECT_EQ(tree2({{"Link", {caption}, ""}}), Rules{});
+  EXPECT_EQ(tree2({{"Link", {caption, caption}, ""}}),
+      Rules{"Table 5. Link-Caption-1"});
+  EXPECT_EQ(tree2({{"Link", {caption, {"Span", {}, ""}}, ""}}),
+      Rules{"Table 5. Link-Caption-2"});
+}
+
+TEST(Pdfua2, Elements) {
+  EXPECT_EQ(tree2({{"H", {}, ""}}), Rules{"8.2.5.12-1"});
+  Ua2 n;
+  n.kids = "10 0 R";
+  n.more = {element("Note")};
+  EXPECT_EQ(broken2(n), Rules{"8.2.5.14-1"});
+  n.more = {"<</Type /StructElem /S /P>>"};
+  EXPECT_EQ(broken2(n), Rules{"8.2.1-2"});
+  // FENote and what refers to it refer to each other.
+  n.kids = "10 0 R 11 0 R";
+  n.more = {element("P", "", "/Ref [11 0 R]"),
+      element("FENote", "", "/NS 9 0 R /Ref [10 0 R]")};
+  EXPECT_EQ(broken2(n), Rules{});
+  n.more[0] = element("P");
+  EXPECT_EQ(broken2(n), Rules{"8.2.5.14-3"});
+  n.more[0] = element("P", "", "/Ref [11 0 R]");
+  n.more[1] = element("FENote", "", "/NS 9 0 R /A <</O /FENote /NoteType "
+                                    "/Margin>>");
+  EXPECT_EQ(broken2(n), (Rules{"8.2.5.14-2", "8.2.5.14-4"}));
+
+  const Node toci = {"TOCI", {{"Reference", {}, ""}}, ""};
+  EXPECT_EQ(tree2({{"TOC", {toci}, ""}}), Rules{"8.2.5.8-1"});
+  EXPECT_EQ(
+      tree2({{"TOC", {{"TOCI", {{"Reference", {}, "/Ref []"}}, ""}}, ""}}),
+      Rules{});
+
+  const Node rb = {"RB", {}, ""}, rt = {"RT", {}, ""}, rp = {"RP", {}, ""};
+  const Node wt = {"WT", {}, ""}, wp = {"WP", {}, ""};
+  EXPECT_EQ(tree2({{"P", {{"Ruby", {rb, rt}, ""}}, ""}}), Rules{});
+  EXPECT_EQ(tree2({{"P", {{"Ruby", {rb, rp, rt, rp}, ""}}, ""}}), Rules{});
+  EXPECT_EQ(tree2({{"P", {{"Ruby", {rt, rb}, ""}}, ""}}), Rules{"8.2.5.23-1"});
+  EXPECT_EQ(tree2({{"P", {{"Warichu", {wp, wt, wp}, ""}}, ""}}), Rules{});
+  EXPECT_EQ(tree2({{"P", {{"Warichu", {wt}, ""}}, ""}}), Rules{"8.2.5.24-1"});
+
+  const Node labeled = {"LI", {{"Lbl", {}, ""}, {"LBody", {}, ""}}, ""};
+  EXPECT_EQ(tree2({{"L", {labeled}, ""}}), Rules{"8.2.5.25-1"});
+  EXPECT_EQ(
+      tree2({{"L", {labeled}, "/A <</O /List /ListNumbering /Disc>>"}}),
+      Rules{});
+  EXPECT_EQ(
+      tree2({{"L", {labeled}, "/A <</O /List /ListNumbering /None>>"}}),
+      Rules{"8.2.5.25-1"});
+  EXPECT_EQ(tree2({{"L", {{"LI", {}, "/K 0"}}, ""}}), Rules{"8.2.5.25-2"});
+
+  const Node caption = {"Caption", {}, ""}, p = {"P", {}, ""};
+  EXPECT_EQ(tree2({{"Sect", {p, caption}, ""}}), Rules{});
+  EXPECT_EQ(tree2({{"Sect", {p, caption, p}, ""}}), Rules{"8.2.5.27-1"});
+  EXPECT_EQ(tree2({{"Figure", {}, ""}}), Rules{"8.2.5.28.2-1"});
+  EXPECT_EQ(tree2({{"Figure", {}, "/Alt ()"}}), Rules{});
+}
+
+TEST(Pdfua2, Tables) {
+  EXPECT_EQ(tree2({table({row({th(), th()}), row({td(), td()})})}), Rules{});
+  EXPECT_EQ(tree2({table({row({th(), th()}), row({td()})})}),
+      Rules{"8.2.5.26-4"});
+  EXPECT_EQ(tree2({table({row({th()}), row({td(), td()})})}),
+      Rules{"8.2.5.26-3"});
+  EXPECT_EQ(tree2({table({row({th(), th()}), row({td("/RowSpan 2"), td()}),
+                row({td()})})}),
+      Rules{});
+  EXPECT_EQ(tree2({table({row({th(), th()}), row({td(), td("/RowSpan 2")})})}),
+      Rules{"8.2.5.26-2"});
+  EXPECT_EQ(tree2({table({row({th(), th("/RowSpan 2")}),
+                row({td("/ColSpan 3")})})}),
+      Rules{"8.2.5.26-3"});
+  EXPECT_EQ(tree2({table({row({th(), th("/RowSpan 2"), th()}),
+                row({td("/ColSpan 2"), td()})})}),
+      Rules{"8.2.5.26-1"});
+  // A row with no cell is short where it stands, before what follows it.
+  EXPECT_EQ(tree2({table({row({th()}), row({}), row({td(), td()})})}),
+      Rules{"8.2.5.26-4"});
+  // A cell may not leave its row group.
+  const Node head = {"THead", {row({th("/RowSpan 2"), th()})}, ""};
+  const Node body = {"TBody", {row({td()})}, ""};
+  EXPECT_EQ(tree2({table({head, body})}), Rules{"8.2.5.26-2"});
+  // Cells and their headers.
+  const string row_scope = "/Scope /Row";
+  EXPECT_EQ(tree2({table({row({td(), th(row_scope)}),
+                row({td(), td()})})}),
+      Rules{});
+  EXPECT_EQ(tree2({table({row({td(), th(row_scope)}), row({td(), th()})})}),
+      Rules{"8.2.5.26-5"});
+  EXPECT_EQ(tree2({table({row({td(), th("", "b")}),
+                row({td("/Headers [(a)]"), td()})})}),
+      Rules{"8.2.5.26-6"});
+}
+
+TEST(Pdfua2, Annotations) {
+  const string square = "/Subtype /Square";
+  EXPECT_EQ(annotated(square), Rules{});
+  EXPECT_EQ(annotated(square, "P"), Rules{"8.9.2.3-1"});
+  EXPECT_EQ(annotated(square, ""), Rules{});
+  EXPECT_EQ(annotated(square + " /F 1"), Rules{"8.9.2.2-1"});
+  EXPECT_EQ(annotated(square + " /F 32"), Rules{"8.9.2.2-2"});
+  EXPECT_EQ(annotated(square + " /F 288"), Rules{});
+  // An artifact is asked none of that.
+  EXPECT_EQ(annotated(square + " /F 1", "Artifact", "/NS 9 0 R"), Rules{});
+  EXPECT_EQ(annotated(square + " /Contents (a) /RC (<p>a</p>)"), Rules{});
+  EXPECT_EQ(annotated(square + " /Contents (a) /RC (<p>b</p>)"),
+      Rules{"8.9.2.3-2"});
+  EXPECT_EQ(annotated(square + " /Contents (a) /RC (a)"),
+      Rules{"8.9.2.3-2"});
+  EXPECT_EQ(annotated(square + " /Contents (a)", "Annot", "/Alt (b)"),
+      Rules{"8.9.4.2-1"});
+  EXPECT_EQ(annotated("/Subtype /Stamp"), Rules{"8.9.2.4.7-1"});
+  EXPECT_EQ(annotated("/Subtype /Stamp /Name /Draft"), Rules{});
+  EXPECT_EQ(annotated("/Subtype /Ink"), Rules{"8.9.2.4.8-1"});
+  EXPECT_EQ(annotated("/Subtype /Popup"), Rules{"8.9.2.4.9-1"});
+  EXPECT_EQ(annotated("/Subtype /FileAttachment /FS <<>>"),
+      Rules{"8.9.2.4.10-1"});
+  EXPECT_EQ(annotated("/Subtype /Sound"), Rules{"8.9.2.4.11-1"});
+  EXPECT_EQ(annotated("/Subtype /Movie"), Rules{"8.9.2.4.11-2"});
+  EXPECT_EQ(annotated("/Subtype /Screen"), Rules{"8.9.2.4.12-1"});
+  EXPECT_EQ(annotated("/Subtype /PrinterMark"), Rules{"8.9.2.4.14-1"});
+  EXPECT_EQ(annotated("/Subtype /TrapNet"), Rules{"8.9.2.4.15-1"});
+  EXPECT_EQ(annotated("/Subtype /Watermark", "P"), Rules{"8.9.2.4.16-1"});
+  EXPECT_EQ(annotated("/Subtype /Watermark"), Rules{});
+  EXPECT_EQ(annotated("/Subtype /3D"), Rules{"8.9.2.4.19-1"});
+  EXPECT_EQ(annotated("/Subtype /RichMedia"), Rules{"8.9.2.4.19-2"});
+  EXPECT_EQ(annotated("/Subtype /Link", "Link"), Rules{});
+  EXPECT_EQ(annotated("/Subtype /Link", "P"), Rules{"8.2.5.20-1"});
+  Ua2 d;
+  d.page = "/Annots [<</Subtype /Popup>>]";
+  EXPECT_EQ(broken2(d), Rules{"8.9.3.3-1"});
+}
+
+TEST(Pdfua2, Destinations) {
+  Ua2 d;
+  d.kids = "10 0 R 11 0 R";
+  d.parents = "1 10 0 R 2 10 0 R";
+  d.page = "/Tabs /S /Annots [12 0 R 13 0 R]";
+  const string link = "<</Type /Annot /Subtype /Link /Rect [0 0 9 9] ";
+  d.more = {element("Link",
+                "[<</Type /OBJR /Obj 12 0 R>> <</Type /OBJR /Obj 13 0 R>>]"),
+      element("P"), link + "/StructParent 1 /Dest [10 0 R /Fit]>>",
+      link + "/StructParent 2 /A <</S /GoTo /SD [10 0 R /Fit] /D [3 0 R "
+             "/Fit]>>>>"};
+  EXPECT_EQ(broken2(d), Rules{});
+  d.more[3] = link + "/StructParent 2 /Dest [11 0 R /Fit]>>";
+  EXPECT_EQ(broken2(d), Rules{"8.2.5.20-2"});
+  d.more[3] = link + "/StructParent 2 /Dest [3 0 R /Fit]>>";
+  EXPECT_EQ(broken2(d), Rules{"8.8-1"});
+  d.more[3] = link + "/StructParent 2 /A <</S /GoTo /D [10 0 R /Fit]>>>>";
+  EXPECT_EQ(broken2(d), Rules{"8.8-2"});
+  // Names, in the catalog's dictionary and in its tree.
+  d.more[3] = link + "/StructParent 2 /Dest /here>>";
+  d.catalog = "/Dests <</here <</SD [10 0 R /Fit]>>>>";
+  EXPECT_EQ(broken2(d), Rules{});
+  d.catalog = "/Dests <</here [3 0 R /Fit]>>";
+  EXPECT_EQ(broken2(d), Rules{"8.8-1"});
+  d.more[3] = link + "/StructParent 2 /Dest (there)>>";
+  d.catalog = "/Names <</Dests <</Names [(there) <</SD [10 0 R /Fit]>>]>>>>";
+  EXPECT_EQ(broken2(d), Rules{});
+  d.more[3] = link + "/StructParent 2>>";
+  d.catalog = "/OpenAction [3 0 R /Fit] /Outlines <</First <</Title (t) "
+              "/Dest [3 0 R /Fit]>>>>";
+  EXPECT_EQ(broken2(d), Rules{"8.8-1"});
+  // An action of the catalog counts where it is a trigger of the catalog's.
+  d.catalog = "/AA <</WC <</S /GoTo /D [3 0 R /Fit]>>>>";
+  EXPECT_EQ(broken2(d), Rules{"8.8-2"});
+  d.catalog = "/AA <</E <</S /GoTo /D [3 0 R /Fit]>>>>";
+  EXPECT_EQ(broken2(d), Rules{});
+}
+
+TEST(Pdfua2, Forms) {
+  const string field = "/Subtype /Widget /FT /Tx";
+  EXPECT_EQ(annotated(field + " /Contents (a)", "Form"), Rules{});
+  EXPECT_EQ(annotated(field + " /Contents (a)", "P"), Rules{"8.10.1-1"});
+  EXPECT_EQ(annotated(field, "Form"), Rules{"8.10.2.3-1"});
+  EXPECT_EQ(annotated(field + " /AA <<>>", "Form"),
+      (Rules{"8.10.2.3-1", "8.10.2.3-2"}));
+  EXPECT_EQ(annotated("/Subtype /Widget /FT /Tx /Contents () /Rect [1 1 1 1]",
+                "Form"),
+      Rules{"8.9.2.4.13-1"});
+  Ua2 d;
+  d.kids = "10 0 R";
+  d.parents = "1 10 0 R 2 10 0 R";
+  d.page = "/Tabs /S /Annots [11 0 R 12 0 R]";
+  const string widget = "<</Type /Annot /Subtype /Widget /FT /Btn /Contents "
+                        "(a) /Rect [0 0 9 9] ";
+  d.more = {element("Form",
+                "[<</Type /OBJR /Obj 11 0 R>> <</Type /OBJR /Obj 12 0 R>>]"),
+      widget + "/StructParent 1>>", widget + "/StructParent 2>>"};
+  EXPECT_EQ(broken2(d), Rules{"8.10.1-2"});
+  // A label among what the Form holds, with something in it.
+  d.page = "/Tabs /S /Annots [11 0 R]";
+  d.more = {element("Form", "[12 0 R <</Type /OBJR /Obj 11 0 R>>]"),
+      "<</Type /Annot /Subtype /Widget /FT /Btn /Rect [0 0 9 9] "
+      "/StructParent 1>>",
+      element("Lbl", "<</Type /MCR /MCID 9 /Pg 3 0 R>>")};
+  EXPECT_EQ(broken2(d), Rules{});
+  d.more[2] = element("Lbl");
+  EXPECT_EQ(broken2(d), Rules{"8.10.2.3-1"});
+  // Rich text says what the value says.
+  Ua2 r;
+  r.catalog = "/AcroForm <</Fields [10 0 R]>>";
+  r.more = {"<</FT /Tx /T (a) /V (b) /RV (<p>b</p>)>>"};
+  EXPECT_EQ(broken2(r), Rules{});
+  r.more = {"<</FT /Tx /T (a) /V (b) /RV (<p>c</p>)>>"};
+  EXPECT_EQ(broken2(r), Rules{"8.10.3.3-1"});
+}
+
+TEST(Pdfua2, FontsSharedWithPdfa) {
+  Ua2 d = tagged2(marked("BT /F2 12 Tf (a) Tj ET"));
+  d.resources = "/Font <</F2 <</Type /Font /Subtype /TrueType /BaseFont /A "
+                "/FontDescriptor <</Flags 4>> /Encoding /WinAnsiEncoding>>>>";
+  EXPECT_EQ(broken2(d), Rules{"8.4.5.7-3"});
+  Ua2 c = tagged2(marked("BT /F2 12 Tf <0001> Tj ET"));
+  c.resources = "/Font <</F2 11 0 R>>";
+  const string system = "/CIDSystemInfo <</Registry (Adobe) /Ordering "
+                        "(Identity) /Supplement 0>>";
+  c.more.push_back("<</Type /Font /Subtype /Type0 /BaseFont /F /Encoding 12 "
+                   "0 R /DescendantFonts [13 0 R]>>");
+  c.more.push_back(stream("/Type /CMap /CMapName /Mine " + system +
+          " /UseCMap /Other",
+      ""));
+  c.more.push_back("<</Type /Font /Subtype /CIDFontType2 /BaseFont /F " +
+      system + " /CIDToGIDMap /Identity>>");
+  EXPECT_EQ(broken2(c), (Rules{"8.4.5.4-1", "8.4.5.4-3"}));
+}
+
+TEST(Pdfua2, ManyFindingsOfOneRule) {
+  Ua2 d;
+  for (int i = 0; i < 150; i++) {
+    d.kids += std::to_string(10 + i) + " 0 R ";
+    d.more.push_back(element("H"));
+  }
+  Loaded l(d.build());
+  GPDF_CheckReport * report = nullptr;
+  ASSERT_EQ(gpdf_check(l.doc, GPDF_CHECK_PDFUA_2, &report), GPDF_OK);
+  // A hundred of the one rule, and that Document holds one H at most.
+  EXPECT_EQ(gpdf_check_finding_count(report), 101u);
+  // A finding there already, and one past the hundred, are not kept again.
+  EXPECT_EQ(gpdf_check_report_add(report, "8.2.5.14", 1, GPDF_Ref{}, 0),
+      GPDF_OK);
+  EXPECT_EQ(gpdf_check_report_add(report, "8.2.5.14", 1, GPDF_Ref{}, 0),
+      GPDF_OK);
+  EXPECT_EQ(gpdf_check_report_add(report, "8.2.5.12", 1, GPDF_Ref{}, 0),
+      GPDF_OK);
+  EXPECT_EQ(gpdf_check_finding_count(report), 102u);
+  gpdf_check_report_destroy(report);
+}
+
+TEST(Pdfua2, RunningOutOfMemoryIsSaid) {
+  Ua2 d = tagged2(marked(TEXT));
+  d.page = "/StructParents 0 /Annots [<</Subtype /Square /StructParent 1 "
+           "/Contents (a) /RC (<p>a</p>)>>]";
+  d.parents = "0 [10 0 R] 1 10 0 R";
+  d.kids = "10 0 R 11 0 R 12 0 R";
+  d.catalog = "/AcroForm <</Fields [<</FT /Tx /V (b) /RV (<p>b</p>)>>]>> "
+              "/Names <</EmbeddedFiles <</Names [(a) <<>>]>>>> /Outlines "
+              "<</First <</Title (t) /Dest (n)>>>>";
+  d.more.push_back(element("Table", "13 0 R", "/Ref [11 0 R]"));
+  d.more.push_back(element("FENote", "", "/NS 9 0 R /Ref [10 0 R]"));
+  d.more.push_back("<</S /TR /P 10 0 R /K <</S /TH /P 13 0 R /ID (a)>>>>");
+  const string bytes = d.build();
+  bool finished = false;
+  for (size_t i = 0; !finished; i++) {
+    Failing failing;
+    {
+      Loaded l(bytes, &failing.allocator);
+      ASSERT_EQ(l.result, GPDF_OK);
+      failing.left = i;
+      GPDF_CheckReport * report = nullptr;
+      const GPDF_Result result =
+          gpdf_check(l.doc, GPDF_CHECK_PDFUA_2, &report);
       finished = !failing.failed;
       EXPECT_EQ(result, finished ? GPDF_OK : GPDF_ERR_OOM) << i;
       gpdf_check_report_destroy(report);

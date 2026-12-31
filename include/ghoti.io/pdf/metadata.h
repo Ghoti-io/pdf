@@ -132,11 +132,13 @@ GPDF_API GPDF_Result gpdf_doc_set_pdfa(
 
 /**
  * State in the XMP metadata that the document follows PDF/UA-1 (ISO 14289-1),
- * as `pdfuaid:part`, keeping everything else there.  As
- * gpdf_doc_set_pdfa(), the claim only.
+ * as `pdfuaid:part`, or PDF/UA-2 (ISO 14289-2), as `pdfuaid:part` and
+ * `pdfuaid:rev` 2024, keeping everything else there.  As
+ * gpdf_doc_set_pdfa(), the claim only: the version of the file, which PDF/UA-2
+ * asks to be 2.0, is the writer's to set.
  *
  * @param doc The document.
- * @param part The part of the standard: 1.
+ * @param part The part of the standard: 1 or 2.
  * @return As gpdf_doc_set_pdfa().
  */
 GPDF_API GPDF_Result gpdf_doc_set_pdfua(GPDF_Doc * doc, int part);

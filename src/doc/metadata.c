@@ -1034,12 +1034,14 @@ GPDF_Result gpdf_doc_set_pdfa(GPDF_Doc * doc, int part, char conformance) {
 }
 
 GPDF_Result gpdf_doc_set_pdfua(GPDF_Doc * doc, int part) {
-  if (!doc || part != 1) {
+  if (!doc || (part != 1 && part != 2)) {
     return GPDF_ERR_INVALID;
   }
-  const char * const locals[] = {"part"};
-  const char * const values[] = {"1"};
-  return claim(doc, PDFUAID, "pdfuaid", locals, values, 1);
+  /* Part 2 states the year of its revision; part 1 has none. */
+  const char * const locals[] = {"part", "rev"};
+  const char * const values[] = {
+      part == 2 ? "2" : "1", part == 2 ? "2024" : NULL};
+  return claim(doc, PDFUAID, "pdfuaid", locals, values, 2);
 }
 
 /* ---- Viewer preferences ------------------------------------------------ */

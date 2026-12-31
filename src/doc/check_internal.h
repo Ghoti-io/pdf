@@ -65,7 +65,13 @@ bool gpdf_check_report_oom(const GPDF_CheckReport * report);
 GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
     unsigned nesting, GPDF_CheckReport ** out);
 
-/* gpdf_check() of PDF/UA-1. */
+/* gpdf_check() of PDF/UA-1 and of PDF/UA-2. */
 GPDF_Result gpdf_ua_check(GPDF_Doc * doc, GPDF_CheckReport ** out);
+GPDF_Result gpdf_ua2_check(GPDF_Doc * doc, GPDF_CheckReport ** out);
+
+/* Add a finding of the containment rule at `pair` of PDF/UA-2's table to a
+ * report of that level; false when memory has run out. */
+bool gpdf_check_found_ua2(
+    GPDF_CheckReport * report, size_t pair, GPDF_Ref object, size_t page);
 
 #endif // GHOTI_IO_GPDF_SRC_DOC_CHECK_INTERNAL_H

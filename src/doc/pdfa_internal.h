@@ -53,6 +53,9 @@ typedef struct {
   bool wrong_prefix[3]; /* Of part, amd and corr. */
   bool title;           /* It has a dc:title, as alternatives by language. */
   bool default_only;    /* A property's only value is marked `x-default`. */
+  bool part_is_two;
+  bool revised;          /* pdfuaid:rev is 2024. */
+  bool wrong_rev_prefix;
 } gpdf_XmpUa;
 
 /* Read what the metadata stream `stream` says; a packet that cannot be read

@@ -162,7 +162,11 @@ bool gpdf_ua_language(gpdf_Ua * ua, const GPDF_Object * dictionary,
   }
   const uint8_t * s = text_of(lang, &length, &wide);
   if (!language_tag(s, length, wide, false)) {
-    gpdf_ua_found(ua, "7.2", 29, at, page);
+    gpdf_ua_found(
+        ua, ua->two ? "8.4.4" : "7.2", ua->two ? 2 : 29, at, page);
+  }
+  if (ua->two && gpdf_pdfa_private_use(lang)) {
+    gpdf_ua_found(ua, "8.6", 1, at, page);
   }
   return true;
 }
@@ -504,6 +508,8 @@ typedef struct {
   gpdf_Visited visited;
   Waiting * items;
   size_t count, capacity;
+  /* What PDF/UA-2's check asks of each action and each outline item. */
+  gpdf_UaVisit action, item;
 } Queue;
 
 static void push(Queue * q, const GPDF_Object * object, GPDF_Ref at) {
@@ -557,13 +563,16 @@ static void act(Queue * q, Waiting item) {
     return;
   }
   const GPDF_Object * kind = gpdf_ua_get(ua, node, "S");
+  if (q->action) {
+    q->action(ua, node, item.at);
+  }
   if (gpdf_name_is(kind, "Rendition")) {
     push(q, gpdf_ua_entry(node, "R"), item.at);
   }
   else if (gpdf_name_is(kind, "SR")) {
     push(q, gpdf_ua_entry(node, "R"), item.at);
   }
-  else if (gpdf_name_is(kind, "MR")) {
+  else if (gpdf_name_is(kind, "MR") && !ua->two) {
     clip(ua, gpdf_ua_get(ua, node, "C"), item.at);
   }
   push(q, gpdf_ua_entry(node, "Next"), item.at);
@@ -588,7 +597,7 @@ static void run(Queue * q) {
 /* The actions of the outline, however its entries are linked. */
 static void outline(Queue * q) {
   gpdf_Ua * ua = q->ua;
-  Queue items = {ua, {NULL, 0}, NULL, 0, 0};
+  Queue items = {ua, {NULL, 0}, NULL, 0, 0, NULL, NULL};
   if (gpdf_ua_failed(ua, gpdf_visited_start(ua->doc, &items.visited))) {
     return;
   }
@@ -601,6 +610,11 @@ static void outline(Queue * q) {
       continue;
     }
     const GPDF_Object * item = gpdf_ua_resolve(ua, one.object);
+    if (q->item) {
+      GPDF_Ref at = {0, 0};
+      (void)gpdf_object_reference(one.object, &at);
+      q->item(ua, item, at);
+    }
     push(q, gpdf_ua_entry(item, "A"), none);
     push(&items, gpdf_ua_entry(item, "Next"), none);
     push(&items, gpdf_ua_entry(item, "First"), none);
@@ -725,7 +739,7 @@ static void pages(gpdf_Ua * ua, Queue * q) {
 }
 
 static void annotations_and_actions(gpdf_Ua * ua) {
-  Queue q = {ua, {NULL, 0}, NULL, 0, 0};
+  Queue q = {ua, {NULL, 0}, NULL, 0, 0, NULL, NULL};
   if (gpdf_ua_failed(ua, gpdf_visited_start(ua->doc, &q.visited))) {
     return;
   }
@@ -739,12 +753,95 @@ static void annotations_and_actions(gpdf_Ua * ua) {
   ua->doc->allocator->free_fn(ua->doc->allocator->ctx, q.items);
 }
 
+/* The actions of a dictionary's `A`, and of those entries of its `AA` that
+ * are triggers of what it is. */
+static void triggered(Queue * q, const GPDF_Object * dictionary, GPDF_Ref at,
+    const char * const * triggers) {
+  push(q, gpdf_ua_entry(dictionary, "A"), at);
+  const GPDF_Object * more = gpdf_ua_get(q->ua, dictionary, "AA");
+  for (; *triggers; triggers++) {
+    push(q, gpdf_ua_entry(more, *triggers), at);
+  }
+}
+
+/* The catalog's triggers are closing, saving and printing; a page's, opening
+ * and closing it; an annotation's, what the pointer, the focus and the page
+ * do; a field's, what is typed, shown, checked and computed. */
+static const char * const CATALOG_TRIGGERS[] = {
+    "WC", "WS", "DS", "WP", "DP", NULL};
+static const char * const PAGE_TRIGGERS[] = {"O", "C", NULL};
+static const char * const ANNOTATION_TRIGGERS[] = {
+    "E", "X", "D", "U", "Fo", "Bl", "PO", "PC", "PV", "PI", NULL};
+static const char * const FIELD_TRIGGERS[] = {"K", "F", "V", "C", NULL};
+
+/* The additional actions of the form's fields. */
+static void field_actions(Queue * q) {
+  gpdf_Ua * ua = q->ua;
+  Queue fields = {ua, {NULL, 0}, NULL, 0, 0, NULL, NULL};
+  if (gpdf_ua_failed(ua, gpdf_visited_start(ua->doc, &fields.visited))) {
+    return;
+  }
+  const GPDF_Ref none = {0, 0};
+  push(&fields,
+      gpdf_ua_entry(gpdf_ua_get(ua, ua->catalog, "AcroForm"), "Fields"), none);
+  while (fields.count && ua->result == GPDF_OK) {
+    const Waiting one = fields.items[--fields.count];
+    if (gpdf_visited(&fields.visited, one.object)) {
+      continue;
+    }
+    GPDF_Ref at = one.at;
+    (void)gpdf_object_reference(one.object, &at);
+    const GPDF_Object * node = gpdf_ua_resolve(ua, one.object);
+    if (gpdf_object_type(node) == GPDF_OBJECT_ARRAY) {
+      for (size_t i = 0; i < gpdf_array_count(node); i++) {
+        push(&fields, gpdf_array_get(node, i), at);
+      }
+    }
+    else {
+      triggered(q, node, at, FIELD_TRIGGERS);
+      push(&fields, gpdf_ua_entry(node, "Kids"), at);
+    }
+  }
+  gpdf_visited_end(ua->doc, &fields.visited);
+  ua->doc->allocator->free_fn(ua->doc->allocator->ctx, fields.items);
+}
+
+void gpdf_ua_each_action(
+    gpdf_Ua * ua, gpdf_UaVisit action, gpdf_UaVisit item) {
+  Queue q = {ua, {NULL, 0}, NULL, 0, 0, action, item};
+  if (gpdf_ua_failed(ua, gpdf_visited_start(ua->doc, &q.visited))) {
+    return;
+  }
+  const GPDF_Ref at = catalog_ref(ua);
+  push(&q, gpdf_ua_entry(ua->catalog, "OpenAction"), at);
+  triggered(&q, ua->catalog, at, CATALOG_TRIGGERS);
+  outline(&q);
+  field_actions(&q);
+  size_t count = 0;
+  (void)gpdf_ua_failed(ua, gpdf_doc_page_count(ua->doc, &count));
+  for (size_t i = 0; i < count && ua->result == GPDF_OK; i++) {
+    GPDF_Page page;
+    if (gpdf_ua_failed(ua, gpdf_doc_page(ua->doc, i, &page))) {
+      continue;
+    }
+    triggered(&q, page.dictionary, page.ref, PAGE_TRIGGERS);
+    const GPDF_Object * list = gpdf_ua_get(ua, page.dictionary, "Annots");
+    for (size_t k = 0; k < gpdf_array_count(list); k++) {
+      triggered(&q, gpdf_ua_resolve(ua, gpdf_array_get(list, k)), page.ref,
+          ANNOTATION_TRIGGERS);
+    }
+  }
+  run(&q);
+  gpdf_visited_end(ua->doc, &q.visited);
+  ua->doc->allocator->free_fn(ua->doc->allocator->ctx, q.items);
+}
+
 /* ---- Embedded files ---------------------------------------------------- */
 
 /* 7.11: every object the trailer reaches, for file specifications that hold a
  * file. */
 static void embedded_files(gpdf_Ua * ua) {
-  Queue q = {ua, {NULL, 0}, NULL, 0, 0};
+  Queue q = {ua, {NULL, 0}, NULL, 0, 0, NULL, NULL};
   if (gpdf_ua_failed(ua, gpdf_visited_start(ua->doc, &q.visited))) {
     return;
   }
@@ -809,17 +906,25 @@ static void header(gpdf_Ua * ua) {
 
 /* ---- What PDF/A-2 asks in the same way --------------------------------- */
 
+/* A rule of PDF/A-2, and what it is in PDF/UA-1 and in PDF/UA-2; a test of
+ * 0 for one the standard does not have. */
 static const struct {
   const char * from;
   int from_test;
-  const char * to;
-  int to_test;
-} SHARED[] = {{"6.2.9", 2, "7.20", 1},
-    {"6.9", 1, "7.10", 1}, {"6.9", 4, "7.10", 2},
-    {"6.2.11.3.1", 1, "7.21.3.1", 1}, {"6.2.11.3.2", 1, "7.21.3.2", 1},
-    {"6.2.11.3.3", 1, "7.21.3.3", 1}, {"6.2.11.3.3", 2, "7.21.3.3", 2},
-    {"6.2.11.3.3", 3, "7.21.3.3", 3}, {"6.2.11.6", 2, "7.21.6", 2},
-    {"6.2.11.6", 3, "7.21.6", 3}};
+  const char * to[2];
+  int to_test[2];
+} SHARED[] = {
+    {"6.2.9", 2, {"7.20", ""}, {1, 0}},
+    {"6.9", 1, {"7.10", ""}, {1, 0}},
+    {"6.9", 4, {"7.10", ""}, {2, 0}},
+    {"6.2.11.3.1", 1, {"7.21.3.1", "8.4.5.3.1"}, {1, 1}},
+    {"6.2.11.3.2", 1, {"7.21.3.2", "8.4.5.3.2"}, {1, 1}},
+    {"6.2.11.3.3", 1, {"7.21.3.3", "8.4.5.4"}, {1, 1}},
+    {"6.2.11.3.3", 2, {"7.21.3.3", "8.4.5.4"}, {2, 2}},
+    {"6.2.11.3.3", 3, {"7.21.3.3", "8.4.5.4"}, {3, 3}},
+    {"6.2.11.6", 2, {"7.21.6", "8.4.5.7"}, {2, 2}},
+    {"6.2.11.6", 3, {"7.21.6", "8.4.5.7"}, {3, 3}},
+};
 
 /* A CMap used by another and only named is not embedded either: the second
  * thing to say of it. */
@@ -830,7 +935,7 @@ static void named_cmap(gpdf_Ua * ua, GPDF_Ref at, size_t page) {
       gpdf_object_type(gpdf_ua_get(
           ua, gpdf_ua_get(ua, font, "Encoding"), "UseCMap")) ==
           GPDF_OBJECT_NAME) {
-    gpdf_ua_found(ua, "7.21.3.3", 1, at, page);
+    gpdf_ua_found(ua, ua->two ? "8.4.5.4" : "7.21.3.3", 1, at, page);
   }
 }
 
@@ -843,14 +948,15 @@ static void shared_rules(gpdf_Ua * ua) {
     ua->result = result;
     return;
   }
+  const int which = ua->two;
   for (size_t i = 0; i < gpdf_check_finding_count(report); i++) {
     GPDF_CheckFinding f;
     (void)gpdf_check_finding(report, i, &f);
     for (size_t k = 0; k < sizeof SHARED / sizeof SHARED[0]; k++) {
-      if (f.rule->test == SHARED[k].from_test &&
+      if (f.rule->test == SHARED[k].from_test && SHARED[k].to_test[which] &&
           !strcmp(f.rule->clause, SHARED[k].from)) {
-        gpdf_ua_found(
-            ua, SHARED[k].to, SHARED[k].to_test, f.object, f.page);
+        gpdf_ua_found(ua, SHARED[k].to[which], SHARED[k].to_test[which],
+            f.object, f.page);
         if (!strcmp(f.rule->clause, "6.2.11.3.3") && f.rule->test == 3) {
           named_cmap(ua, f.object, f.page);
         }
@@ -860,6 +966,58 @@ static void shared_rules(gpdf_Ua * ua) {
   gpdf_check_report_destroy(report);
 }
 
+void gpdf_ua_begin(gpdf_Ua * ua, GPDF_Doc * doc, GPDF_CheckLevel level) {
+  memset(ua, 0, sizeof *ua);
+  ua->doc = doc;
+  ua->two = level == GPDF_CHECK_PDFUA_2;
+  ua->result = gpdf_doc_check_open(doc);
+  if (ua->result != GPDF_OK) {
+    return;
+  }
+  ua->report = gpdf_check_report_new(gpdf_doc_allocator(doc), level);
+  if (!ua->report) {
+    ua->result = GPDF_ERR_OOM;
+    return;
+  }
+  shared_rules(ua);
+  if (ua->result != GPDF_OK) {
+    return;
+  }
+  ua->catalog = gpdf_ua_resolve(
+      ua, gpdf_dictionary_find(gpdf_doc_trailer(doc), "Root"));
+  const GPDF_Object * root = gpdf_ua_get(ua, ua->catalog, "StructTreeRoot");
+  ua->root = gpdf_object_type(root) == GPDF_OBJECT_DICTIONARY ? root : NULL;
+  ua->role_map = gpdf_ua_get(ua, ua->root, "RoleMap");
+  ua->catalog_lang = gpdf_object_type(gpdf_ua_get(ua, ua->catalog, "Lang")) ==
+      GPDF_OBJECT_STRING;
+  const GPDF_Object * parents = gpdf_ua_get(ua, ua->root, "ParentTree");
+  if (parents) {
+    (void)gpdf_ua_failed(
+        ua, gpdf_doc_tree(doc, parents, "Nums", parent_entry, ua));
+  }
+  if (ua->parent_count) {
+    qsort(ua->parents, ua->parent_count, sizeof *ua->parents, by_key);
+  }
+}
+
+GPDF_Result gpdf_ua_end(gpdf_Ua * ua, GPDF_CheckReport ** out) {
+  GPDF_Result result = ua->result;
+  if (ua->report) {
+    const GPDF_Allocator * a = gpdf_doc_allocator(ua->doc);
+    a->free_fn(a->ctx, ua->parents);
+    if (gpdf_check_report_oom(ua->report)) {
+      result = GPDF_ERR_OOM;
+    }
+  }
+  if (result == GPDF_OK) {
+    *out = ua->report;
+  }
+  else {
+    gpdf_check_report_destroy(ua->report);
+  }
+  return result;
+}
+
 GPDF_Result gpdf_ua_check(GPDF_Doc * doc, GPDF_CheckReport ** out) {
   if (out) {
     *out = NULL;
@@ -867,38 +1025,8 @@ GPDF_Result gpdf_ua_check(GPDF_Doc * doc, GPDF_CheckReport ** out) {
   if (!doc || !out) {
     return GPDF_ERR_INVALID;
   }
-  GPDF_Result result = gpdf_doc_check_open(doc);
-  if (result != GPDF_OK) {
-    return result;
-  }
-  const GPDF_Allocator * a = gpdf_doc_allocator(doc);
   gpdf_Ua ua;
-  memset(&ua, 0, sizeof ua);
-  ua.doc = doc;
-  ua.result = GPDF_OK;
-  ua.report = gpdf_check_report_new(a, GPDF_CHECK_PDFUA_1);
-  if (!ua.report) {
-    return GPDF_ERR_OOM;
-  }
-  shared_rules(&ua);
-  if (ua.result == GPDF_OK) {
-    ua.catalog = gpdf_ua_resolve(
-        &ua, gpdf_dictionary_find(gpdf_doc_trailer(doc), "Root"));
-    const GPDF_Object * root =
-        gpdf_ua_get(&ua, ua.catalog, "StructTreeRoot");
-    ua.root = gpdf_object_type(root) == GPDF_OBJECT_DICTIONARY ? root : NULL;
-    ua.role_map = gpdf_ua_get(&ua, ua.root, "RoleMap");
-    ua.catalog_lang = gpdf_object_type(gpdf_ua_get(
-                          &ua, ua.catalog, "Lang")) == GPDF_OBJECT_STRING;
-    const GPDF_Object * parents = gpdf_ua_get(&ua, ua.root, "ParentTree");
-    if (parents) {
-      (void)gpdf_ua_failed(
-          &ua, gpdf_doc_tree(doc, parents, "Nums", parent_entry, &ua));
-    }
-    if (ua.parent_count) {
-      qsort(ua.parents, ua.parent_count, sizeof *ua.parents, by_key);
-    }
-  }
+  gpdf_ua_begin(&ua, doc, GPDF_CHECK_PDFUA_1);
   if (ua.result == GPDF_OK) {
     header(&ua);
   }
@@ -917,13 +1045,5 @@ GPDF_Result gpdf_ua_check(GPDF_Doc * doc, GPDF_CheckReport ** out) {
   if (ua.result == GPDF_OK) {
     embedded_files(&ua);
   }
-  a->free_fn(a->ctx, ua.parents);
-  result = gpdf_check_report_oom(ua.report) ? GPDF_ERR_OOM : ua.result;
-  if (result == GPDF_OK) {
-    *out = ua.report;
-  }
-  else {
-    gpdf_check_report_destroy(ua.report);
-  }
-  return result;
+  return gpdf_ua_end(&ua, out);
 }

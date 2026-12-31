@@ -1874,7 +1874,12 @@ static void ua_facts(const Value * all, gpdf_XmpUa * out) {
       digit++;
     }
     out->part_is_one = !strcmp(digit, "1");
+    out->part_is_two = !strcmp(digit, "2");
   }
+  const Named * rev = field(all, PDFUAID, "rev");
+  out->revised = rev && rev->value->kind == SIMPLE &&
+      !strcmp(rev->value->text, "2024");
+  out->wrong_rev_prefix = rev && strcmp(rev->prefix, "pdfuaid");
   static const char * const names[] = {"part", "amd", "corr"};
   for (int i = 0; i < 3; i++) {
     const Named * named = field(all, PDFUAID, names[i]);
