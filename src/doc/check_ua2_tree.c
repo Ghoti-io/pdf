@@ -308,8 +308,9 @@ static void count_kid(
  * column of the table refuses. */
 static void holds(gpdf_UaTree * t, size_t parent) {
   const bool root = parent == SIZE_MAX;
-  const unsigned column =
-      COLUMN[root ? UA_ROOT : t->elements[parent].type];
+  const gpdf_UaType type = root ? UA_ROOT : t->elements[parent].type;
+  /* An element of no standard type has no column. */
+  const unsigned column = type >= 0 ? COLUMN[type] : 0;
   if (!column) {
     return;
   }
