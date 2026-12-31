@@ -41,6 +41,14 @@
 /* Device color spaces, as bits. */
 enum { GRAY = 1, RGB = 2, CMYK = 4 };
 
+/* What of the graphics state makes paint transparent. */
+typedef struct {
+  bool fill;   /* `ca` below 1. */
+  bool stroke; /* `CA` below 1. */
+  bool blend;
+  bool mask;
+} Sheer;
+
 typedef struct {
   GPDF_Doc * doc;
   GPDF_CheckReport * report;
@@ -74,6 +82,9 @@ typedef struct {
   /* The text font a form XObject about to be walked inherits. */
   const GPDF_Object * font;
   const GPDF_Object * font_resources;
+  Sheer sheer; /* And what of the state it inherits makes paint transparent, */
+  bool unset_stroke; /* and whether no color has been set, so that it paints */
+  bool unset_fill;   /* in DeviceGray. */
   /* The last Type 3 font shown with, and which of its codes draw with
    * transparency. */
   const GPDF_Object * sheer_font;
@@ -435,11 +446,23 @@ static void icc_based(Check * c, const GPDF_Object * object) {
   c->at = before;
 }
 
+static uint32_t big32(const uint8_t * p) {
+  return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 |
+      p[3];
+}
+
 /* Whether two profiles are one: the same bytes, but for the identifier a
  * profile's header may hold of itself (bytes 84 to 99) where one of them
  * gives none. */
 static bool alike(
     const uint8_t * a, size_t n, const uint8_t * b, size_t m) {
+  /* What follows the size a profile states is not part of it. */
+  if (n >= 4 && big32(a) >= 100 && big32(a) < n) {
+    n = big32(a);
+  }
+  if (m >= 4 && big32(b) >= 100 && big32(b) < m) {
+    m = big32(b);
+  }
   if (n != m || n < 100 || memcmp(a, b, 84) ||
       memcmp(a + 100, b + 100, n - 100)) {
     return false;
@@ -713,29 +736,34 @@ static void first_state(Check * c, const GPDF_Object * state) {
   }
 }
 
+/* Set what a graphics state says about transparency. */
+static void sheer_of(Check * c, const GPDF_Object * state, Sheer * sheer) {
+  double alpha = 1.0;
+  if (gpdf_object_number(get(c, state, "ca"), &alpha) == GPDF_OK) {
+    sheer->fill = alpha < 1.0;
+  }
+  if (gpdf_object_number(get(c, state, "CA"), &alpha) == GPDF_OK) {
+    sheer->stroke = alpha < 1.0;
+  }
+  const GPDF_Object * blend = get(c, state, "BM");
+  if (blend) {
+    sheer->blend = one_of(blend, BLENDS) && !is_name(blend, "Normal") &&
+        !is_name(blend, "Compatible");
+  }
+  const GPDF_Object * soft = get(c, state, "SMask");
+  if (soft) {
+    sheer->mask = dictionary_of(soft);
+  }
+}
+
 static void walk_state(
     Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
   const GPDF_Object * state = resolve(c, object);
   if (!dictionary_of(state)) {
     return;
   }
-  /* Whether a page is transparent is asked each time; findings once. */
-  double alpha = 1.0;
   const GPDF_Object * blend = get(c, state, "BM");
   const GPDF_Object * soft = get(c, state, "SMask");
-  if (gpdf_object_number(get(c, state, "ca"), &alpha) == GPDF_OK &&
-      alpha < 1.0) {
-    c->transparent = true;
-  }
-  if (gpdf_object_number(get(c, state, "CA"), &alpha) == GPDF_OK &&
-      alpha < 1.0) {
-    c->transparent = true;
-  }
-  if (dictionary_of(soft) ||
-      (one_of(blend, BLENDS) && !is_name(blend, "Normal") &&
-          !is_name(blend, "Compatible"))) {
-    c->transparent = true;
-  }
   GPDF_Ref before;
   if (!enter(c, object, AS_STATE, &before)) {
     return;
@@ -766,17 +794,15 @@ static void walk_state(
     }
   }
   c->masking++;
+  const bool transparent = c->transparent;
   walk_form(c, entry(soft, "G"), resources);
   c->masking--;
+  /* What the mask itself paints is not what makes a page transparent. */
+  c->transparent = transparent;
   c->at = before;
 }
 
 /* ---- Images and XObjects ----------------------------------------------- */
-
-static uint32_t big32(const uint8_t * p) {
-  return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 |
-      p[3];
-}
 
 typedef struct {
   unsigned channels;
@@ -1375,6 +1401,11 @@ static void walk_pattern(
   }
   walk_space(c, entry(get(c, pattern, "Shading"), "ColorSpace"), resources, 0);
   walk_state(c, entry(pattern, "ExtGState"), resources);
+  Sheer sheer = {0};
+  sheer_of(c, resolve(c, entry(pattern, "ExtGState")), &sheer);
+  if (sheer.fill || sheer.stroke || sheer.blend || sheer.mask) {
+    c->transparent = true;
+  }
 }
 
 static const char * const OPERATORS[] = {"b", "B", "b*", "B*", "BDC", "BI",
@@ -1397,6 +1428,7 @@ typedef struct {
   const GPDF_Object * font; /* The text font, as the resources give it, */
   const GPDF_Object * font_resources; /* and the resources around it. */
   bool font_read;                     /* Something was shown with it. */
+  Sheer sheer;
 } Paint;
 
 static void walk_content(Check * c, const void * data, size_t length,
@@ -1410,12 +1442,16 @@ static void walk_content(Check * c, const void * data, size_t length,
   }
   Paint stack[29];
   memset(stack, 0, sizeof stack);
-  /* A page starts painting in DeviceGray; other streams take what their
-   * caller had, which is not followed. */
-  stack[0].stroke_set = stack[0].fill_set = !initial;
+  /* A page, a tiling pattern and an appearance start painting in DeviceGray;
+   * a form XObject takes what its caller had. */
+  stack[0].stroke_set = !(initial || c->unset_stroke);
+  stack[0].fill_set = !(initial || c->unset_fill);
+  c->unset_stroke = c->unset_fill = false;
   stack[0].font = c->font;
   stack[0].font_resources = c->font_resources;
   c->font = NULL;
+  stack[0].sheer = c->sheer;
+  memset(&c->sheer, 0, sizeof c->sheer);
   bool colorless = false; /* A `d1` glyph sets no color of its own. */
   size_t deep = 0;
   if (failed(c, gpdf_pdfa_check_tokens(
@@ -1512,8 +1548,12 @@ static void walk_content(Check * c, const void * data, size_t length,
       }
       if (gpdf_object_type(last) == GPDF_OBJECT_NAME) {
         uses = true;
-        walk_pattern(
-            c, resource(c, resources, "Pattern", last), resources);
+        const GPDF_Object * pattern = resource(c, resources, "Pattern", last);
+        /* One defined nowhere leaves DeviceGray. */
+        if (!pattern) {
+          use_device(c, GRAY, resources);
+        }
+        walk_pattern(c, pattern, resources);
       }
     }
     else if ((!strcmp(name, "sc") && !paint->fill_set) ||
@@ -1537,6 +1577,7 @@ static void walk_content(Check * c, const void * data, size_t length,
         paint->fill_overprint = on;
       }
       (void)gpdf_object_integer(get(c, dictionary, "OPM"), &paint->mode);
+      sheer_of(c, dictionary, &paint->sheer);
       const GPDF_Object * set = get(c, dictionary, "Font");
       if (set) {
         paint->font = gpdf_array_get(set, 0);
@@ -1549,8 +1590,13 @@ static void walk_content(Check * c, const void * data, size_t length,
       const GPDF_Object * xobject = resource(c, resources, "XObject", first);
       c->font = paint->font;
       c->font_resources = paint->font_resources;
+      c->sheer = paint->sheer;
+      c->unset_stroke = !paint->stroke_set;
+      c->unset_fill = !paint->fill_set;
       walk_xobject(c, xobject, resources);
       c->font = NULL;
+      memset(&c->sheer, 0, sizeof c->sheer);
+      c->unset_stroke = c->unset_fill = false;
     }
     else if (!strcmp(name, "sh")) {
       uses = true;
@@ -1643,9 +1689,22 @@ static void walk_content(Check * c, const void * data, size_t length,
     const bool fills = filled_text || !strcmp(name, "f") || !strcmp(name, "F") ||
         !strcmp(name, "f*") || !strcmp(name, "B") || !strcmp(name, "B*") ||
         !strcmp(name, "b") || !strcmp(name, "b*");
-    if ((strokes && !paint->stroke_set) || (fills && !paint->fill_set)) {
+    /* Transparency is that of what is painted: an XObject and a shading are
+     * painted as fills are. */
+    const Sheer sheer = paint->sheer;
+    const bool stroked_text =
+        shows && (paint->render == 1 || paint->render == 2 ||
+                     paint->render == 5 || paint->render == 6);
+    const bool filled = fills || op.image || !strcmp(name, "sh") ||
+        !strcmp(name, "Do");
+    const bool stroked = strokes || stroked_text;
+    if (((filled || stroked) && (sheer.blend || sheer.mask)) ||
+        (filled && sheer.fill) || (stroked && sheer.stroke)) {
+      c->transparent = true;
+    }
+    if ((stroked && !paint->stroke_set) || (fills && !paint->fill_set)) {
       use_device(c, GRAY, resources);
-      paint->stroke_set = paint->stroke_set || strokes;
+      paint->stroke_set = paint->stroke_set || stroked;
       paint->fill_set = paint->fill_set || fills;
     }
     if (uses && !own && !c->unresolved) {
@@ -1732,10 +1791,12 @@ static void appearances(
     Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
   const GPDF_Object * appearance = resolve(c, object);
   if (gpdf_object_type(appearance) == GPDF_OBJECT_STREAM) {
+    c->fresh = true;
     walk_form(c, object, resources);
     return;
   }
   for (size_t i = 0; i < gpdf_dictionary_count(appearance); i++) {
+    c->fresh = true;
     walk_form(c, gpdf_dictionary_value(appearance, i), resources);
   }
 }

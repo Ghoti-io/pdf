@@ -877,6 +877,18 @@ text's. Part 1 asks the CIDToGIDMap rule only of text that is rendered.
 
 Each of these was settled on generated files that vary one thing.
 
+Under parts 2 and 4 a page is transparent for what it paints: a fill, a
+shading, an XObject or a glyph under a `ca` below 1, a stroke under such a
+`CA`, or either under a blend mode or a soft mask; a transparency group and an
+image with a soft mask count wherever they are painted. Setting the state and
+painting nothing does not. A form takes its caller's state and color, so one
+that sets no color paints in DeviceGray when its caller set none. veraPDF
+differs in three cases, and what is reported here follows ISO 32000: it does
+not count an inline image drawn under a `ca` below 1, a form's stroke under
+its caller's `CA`, or the graphics state of a shading pattern.
+
+Two ICC profiles are compared as far as the size each states.
+
 A file specification with an embedded file is a dictionary with `EF` whose
 `Type` says so, or whose `EF` holds a stream under `F` or `UF`. veraPDF instead
 takes those of type `Filespec` and those the name tree of embedded files lists:
@@ -906,8 +918,9 @@ Level A adds that the document says it is tagged, has a structure tree, that
 its structure types are standard or role mapped to standard ones, and that its
 `/Lang` entries are empty or language tags. That is all veraPDF asks of the
 tree; whether the content is tagged as it should be is not asked. The role map
-is read as veraPDF reads it, which differs from PDF/UA's reading: a type that
-is not standard stops at the first standard type reached.
+is read as veraPDF reads it, which differs from PDF/UA's reading: it is
+followed no further than the first standard type reached, and part 1 does not
+report a circle that starts from a standard type.
 
 Part 4 is numbered differently and is built on PDF 2.0. Its rules have their
 own table (`pdfa4_rules.inc`); where one is a rule of part 2 under another

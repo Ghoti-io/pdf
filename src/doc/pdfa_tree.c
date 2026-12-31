@@ -98,8 +98,8 @@ static bool standard_type(
 }
 
 /* The role map's rules for one element's type.  The map is followed until it
- * ends, returns to a name, or leads a type that is not standard to one that
- * is. */
+ * ends, returns to a name, or leads to a standard type.  Part 1 does not look
+ * for a circle from a type that is standard itself. */
 static void role(gpdf_Ua * ua, const GPDF_Object * name, GPDF_Ref at,
     size_t page) {
   const uint8_t * names[MOST_MAPPED + 1];
@@ -132,12 +132,13 @@ static void role(gpdf_Ua * ua, const GPDF_Object * name, GPDF_Ref at,
     }
     names[++end] = next;
     lengths[end] = size;
-    if (!own && standard_type(ua, next, size)) {
+    if (standard_type(ua, next, size)) {
       break;
     }
   }
   const bool reached = standard_type(ua, names[end], lengths[end]);
-  if (circular) {
+  if (circular &&
+      !(own && gpdf_pdfa_part(gpdf_check_report_level(ua->report)) == 1)) {
     gpdf_ua_found(ua, "6.7.3.4", 2, at, page);
   }
   if (!own && !reached && !circular) {

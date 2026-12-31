@@ -380,12 +380,62 @@ TEST(Pdfa, XObjects) {
 
 TEST(Pdfa, TransparencyWithoutAnIntent) {
   const string faded = "/ExtGState <</G <</ca 0.5>>>>";
-  BREAKS(page_of("/G gs", faded), "6.2.10-2");
-  KEEPS(page_of("/G gs", faded, {},
+  const string painted = "/G gs 0 0 1 1 re f";
+  BREAKS(page_of(painted, faded), "6.2.10-2");
+  KEEPS(page_of(painted, faded, {},
             "/Group <</S /Transparency /CS /DeviceRGB>>"),
       "6.2.10-2");
-  KEEPS(intent("/G gs", "mntr", "RGB ", faded), "6.2.10-2");
+  KEEPS(intent(painted, "mntr", "RGB ", faded), "6.2.10-2");
   KEEPS(page_of("", ""), "6.2.10-2");
+}
+
+TEST(Pdfa, TransparencyIsThatOfWhatIsPainted) {
+  const string states = "/ExtGState <</ca <</ca 0.5>> /CA <</CA 0.5>> "
+                        "/bm <</BM /Multiply>> /one <</ca 1>> "
+                        "/sm <</SMask <</S /Alpha /G 6 0 R>>>> "
+                        "/no <</SMask /None>>>> /XObject <</E 5 0 R /S 7 0 R>>";
+  const std::vector<string> forms = {
+      stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", ""),
+      stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] "
+             "/Group <</S /Transparency>>",
+          ""),
+      stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources <<>>",
+          "0 0 1 1 re S")};
+  const auto sheer = [&](const string & content) {
+    return has(broken(page_of(content, states, forms)), "6.2.10-2");
+  };
+  for (const char * content : {"/ca gs", "/CA gs", "/bm gs", "/sm gs",
+           "/ca gs 0 0 1 1 re S", "/CA gs 0 0 1 1 re f",
+           "/ca gs 0 0 1 1 re n", "/ca gs /one gs 0 0 1 1 re f",
+           "/sm gs /no gs 0 0 1 1 re f", "q /ca gs Q 0 0 1 1 re f",
+           "/ca gs BT ET", "/ca gs BT 3 Tr () Tj ET",
+           "/CA gs BT () Tj ET"}) {
+    EXPECT_FALSE(sheer(content)) << content;
+  }
+  for (const char * content : {"/ca gs 0 0 1 1 re f", "/CA gs 0 0 1 1 re S",
+           "/bm gs 0 0 1 1 re f", "/sm gs 0 0 1 1 re S",
+           "/ca gs 0 0 1 1 re B", "/ca gs /E Do", "/CA gs /S Do",
+           "/ca gs /X sh", "/ca gs BI /W 1 /H 1 /CS /G /BPC 8 ID a EI",
+           "/ca gs BT () Tj ET", "/CA gs BT 1 Tr () Tj ET"}) {
+    EXPECT_TRUE(sheer(content)) << content;
+  }
+}
+
+TEST(Pdfa, TheColorPaintedWithUnset) {
+  const std::vector<string> forms = {
+      stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "0 0 1 1 re f")};
+  const auto gray = [&](const string & content, const string & page = "") {
+    return has(broken(page_of(content, "/XObject <</F 5 0 R>>", forms, page)),
+        "6.2.4.3-4");
+  };
+  EXPECT_TRUE(gray("/F Do"));
+  EXPECT_TRUE(gray("0 0 0 RG /F Do"));
+  EXPECT_FALSE(gray("0 0 0 rg /F Do"));
+  EXPECT_TRUE(gray("0 0 0 rg BT 1 Tr () Tj ET"));
+  EXPECT_TRUE(gray("0 0 0 rg 0 0 1 1 re f",
+      "/Annots [<</Subtype /Stamp /F 4 /Rect [0 0 1 1] /AP <</N 5 0 R>>>>]"));
+  /* A pattern defined nowhere leaves DeviceGray too. */
+  EXPECT_TRUE(gray("/Pattern cs /P scn"));
 }
 
 TEST(Pdfa, Fonts) {
@@ -1352,8 +1402,11 @@ TEST(Pdfa, LevelAWantsStandardTypes) {
   EXPECT_EQ(rules("Foo", "/Foo /Bar /Bar /P"), S{});
   EXPECT_EQ(rules("Foo", "/Foo /Bar /Bar /Foo"), S{"2"});
   EXPECT_EQ(rules("Foo", "/Foo /Foo"), S{"2"});
-  /* A type that is not standard stops at the first that is. */
+  /* The map is followed no further than a standard type. */
   EXPECT_EQ(rules("Foo", "/Foo /P /P /Foo"), S{});
+  EXPECT_EQ(rules("P", "/P /H1 /H1 /P"), S{});
+  EXPECT_EQ(rules("P", "/P /H1 /H1 /Foo"), S{});
+  EXPECT_EQ(rules("P", "/P /Foo /Foo /P"), (S{"2", "3"}));
   EXPECT_EQ(rules("P", "/P /P"), S{});
   EXPECT_EQ(rules("P", "/P /H1"), S{});
   EXPECT_EQ(rules("P", "/P /Foo"), S{"3"});
@@ -1540,6 +1593,22 @@ TEST(Pdfa4, AProfileInForceIsNotRepeatedAsACmykSpace) {
   EXPECT_TRUE(has(of(1, 1), "6.2.4.2-3"));
   EXPECT_TRUE(has(of(0, 1), "6.2.4.2-3"));
   EXPECT_FALSE(has(of(1, 2), "6.2.4.2-3"));
+  /* What follows the size a profile states is not compared. */
+  const auto sized = [](const string & after) {
+    string p(128, '\0');
+    p.replace(3, 1, "\x80");
+    p.replace(8, 1, "\x02");
+    p.replace(12, 4, "prtr");
+    p.replace(16, 4, "CMYK");
+    p.replace(36, 4, "acsp");
+    return stream("/N 4", p + after);
+  };
+  EXPECT_TRUE(has(at4("/C cs 0 0 0 0 scn 0 0 1 1 re f",
+                      "/ColorSpace <</C [/ICCBased 5 0 R]>>",
+                      {sized("x"), sized("")}, "",
+                      "/OutputIntents [<</Type /OutputIntent /S /GTS_PDFA1 "
+                      "/DestOutputProfile 6 0 R>>]"),
+      "6.2.4.2-3"));
 }
 
 TEST(Pdfa4, AnnotationsAndActions) {
@@ -2037,6 +2106,9 @@ TEST(Pdfa1, LevelAHasTheTypesOfPdf14) {
   NOT1(of(tagged("P", "")), "6.8.3.4-1");
   AT1(of(tagged("Annot", "")), "6.8.3.4-1");
   NOT1(of(tagged("Annot", "/Annot /Span")), "6.8.3.4-1");
+  /* A standard type's own mapping is not looked round. */
+  NOT1(of(tagged("P", "/P /Foo /Foo /P")), "6.8.3.4-2");
+  AT1(of(tagged("A", "/A /B /B /A")), "6.8.3.4-2");
   NOT1(of(tagged("P", "", "", "/Lang (en-GB)")), "6.8.4-1");
   AT1(of(tagged("P", "", "", "/Lang (de-1996)")), "6.8.4-1");
   AT1(of(page_of("", "")), "6.8.3.3-1");
