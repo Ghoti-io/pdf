@@ -1151,8 +1151,13 @@ Differences from veraPDF, and what is left:
   8.4.5.5.1-1 and 2, 8.4.5.6-1, 8.4.5.7-1 and 4, 8.4.5.8-1 and 2, and
   8.4.5.9-1. 8.4.5.7-2 also asks that `Differences` hold listed names only,
   which needs that list.
-- 8.10.3.5-1, a description of a signature's appearance, is not checked: no
-  file tried makes veraPDF report it.
+- 8.10.3.5-1, a description for what a signature's appearance draws as a
+  graphic, is not checked. veraPDF asks it of what a page's content paints,
+  text included, and passed every one; it asks nothing of what an annotation's
+  appearance paints, marked, named by the structure tree or neither, in some
+  900 files with signature widgets. There is no verdict of its to follow, and
+  which part of an appearance is a graphic that needs words is not something a
+  file says.
 - Five pairs veraPDF describes as refused only beside content (`Annot-Part`,
   `Form-Part`, `Link-Part`, `Reference-Part`, `Quote-Div`) it was not seen to
   report, and they are not listed.
