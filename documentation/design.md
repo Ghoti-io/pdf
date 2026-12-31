@@ -1104,8 +1104,11 @@ Where this reads a file differently from veraPDF, or looks at less:
   with a gap, such as a column whose first cell spans no row.
 - A table whose cells do not make a rectangle gets one finding, that of the
   first cell or row found wrong, taken in the order written; which it is was
-  settled on 3,000 generated tables, two of which veraPDF judges otherwise. A
-  table is laid out to about a million places; a larger one is not judged.
+  settled on generated tables, all judged alike in one set of 3,000 and all but
+  one, with a `RowSpan` of 0, in another. A table's height is what the cells
+  starting in its first column span, as its width is what those starting in
+  its first row do. A table is laid out to about a million places; a larger one
+  is not judged.
 - `Headers` and `ID` are byte strings and are compared as bytes. veraPDF
   compares them as text, so that a name written in UTF-16 or with a UTF-8 mark
   finds an `ID` written without.

@@ -608,6 +608,19 @@ TEST(Pdfua, TableShape) {
   EXPECT_EQ(
       tree({table({row({cell("TD", "/RowSpan 0")}), row({d})})}),
       Rules{"7.2-43"});
+  // The height is what the cells of the first column span, so a row with
+  // nothing there adds nothing: a span over it goes too far, although a cell
+  // below still fills that column, and although a row is wider than the first.
+  const Node block = cell("TD", "/RowSpan 3 /ColSpan 2");
+  EXPECT_EQ(tree({table({row({d, d, d}), row({d, block, d}), row({}),
+                row({wide, d, d})})}),
+      Rules{"7.2-41"});
+  EXPECT_EQ(tree({table({row({d, wide}),
+                row({cell("TD", "/RowSpan 0"), cell("TD", "/RowSpan 3")}),
+                row({d, d}), row({d, d})})}),
+      Rules{"7.2-41"});
+  EXPECT_EQ(tree({table({row({d, tall}), row({}), row({d, d, d})})}),
+      Rules{"7.2-43"});
   // A span that is not an integer is not one.
   EXPECT_EQ(tree({table({row({cell("TD", "/ColSpan (2)")}), row({d, d})})}),
       Rules{"7.2-42"});

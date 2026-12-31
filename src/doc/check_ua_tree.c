@@ -526,9 +526,11 @@ static bool covers(
 
 /*
  * The width of the table is that of the cells that start in its first row, and
- * its height how far down the first column goes.  The cells are taken in the
- * order written, and the first wrong one decides; a row written with no cell
- * is short when it is passed; and rows left short are found at the end.
+ * its height that of the cells that start in its first column, so that a row
+ * with nothing there adds nothing; only a cell that spans rows goes further
+ * down than that.  The cells are taken in the order written, and the first
+ * wrong one decides; a row written with no cell is short when it is passed; and
+ * rows left short are found at the end.
  */
 static gpdf_UaFlaw flaw_of(const gpdf_UaTable * table, uint8_t * grid,
     size_t high, size_t wide, bool grouped) {
@@ -536,8 +538,8 @@ static gpdf_UaFlaw flaw_of(const gpdf_UaTable * table, uint8_t * grid,
   for (size_t i = 0; i < table->count && !table->cells[i].row; i++) {
     width += table->cells[i].columns;
   }
-  for (size_t r = 0; r < high; r++) {
-    height = grid[r * wide] ? r + 1 : height;
+  for (size_t i = 0; i < table->count; i++) {
+    height += table->cells[i].column ? 0 : table->cells[i].rows;
   }
   memset(grid, 0, high * wide);
   size_t passed = 0, group = 0;
@@ -554,7 +556,7 @@ static gpdf_UaFlaw flaw_of(const gpdf_UaTable * table, uint8_t * grid,
     if (c->column + c->columns > width) {
       return GPDF_UA_LONGER;
     }
-    if (c->row + c->rows > height ||
+    if ((c->rows > 1 && c->row + c->rows > height) ||
         (grouped && group < table->group_count &&
             c->row >= table->groups[group].start &&
             c->row + c->rows > table->groups[group].end)) {
