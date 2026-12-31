@@ -70,6 +70,14 @@ typedef struct {
   const GPDF_Object * compared[2]; /* The last two profiles compared, */
   bool same;                       /* and whether they are alike. */
   bool grouping; /* Walking a group's own color space. */
+  bool glyph;    /* Walking a Type 3 glyph procedure. */
+  /* The text font a form XObject about to be walked inherits. */
+  const GPDF_Object * font;
+  const GPDF_Object * font_resources;
+  /* The last Type 3 font shown with, and which of its codes draw with
+   * transparency. */
+  const GPDF_Object * sheer_font;
+  uint8_t sheer_codes[32];
 } Check;
 
 /* What an object was walked as, one bit each, so that it is looked at once in
@@ -85,7 +93,8 @@ enum {
   AS_FONT = 128,
   AS_OTHER = 256,
   AS_ANNOTATION = 512,
-  AS_SHEER = 1024 /* A font whose glyphs draw with transparency. */
+  AS_SHEER = 1024, /* A glyph procedure that draws with transparency. */
+  AS_CID_MAP = 2048
 };
 
 static void found(Check * c, const char * clause, int test) {
@@ -1192,15 +1201,6 @@ static void walk_font(
   if (is_name(subtype, "Type0")) {
     walk_cmap(c, font);
     character_collections(c, font);
-    const GPDF_Object * child =
-        resolve(c, gpdf_array_get(get(c, font, "DescendantFonts"), 0));
-    const GPDF_Object * map = get(c, child, "CIDToGIDMap");
-    if (is_name(get(c, child, "Subtype"), "CIDFontType2") &&
-        get(c, get(c, child, "FontDescriptor"), "FontFile2") &&
-        gpdf_object_type(map) != GPDF_OBJECT_STREAM &&
-        !is_name(map, "Identity")) {
-      found(c, "6.2.11.3.2", 1);
-    }
   }
   else if (is_name(subtype, "TrueType")) {
     int64_t flags = 0;
@@ -1227,9 +1227,12 @@ static void walk_font(
     const bool transparent = c->transparent;
     const GPDF_Object * own = get(c, font, "Resources");
     const GPDF_Object * glyphs = get(c, font, "CharProcs");
+    const bool in_glyph = c->glyph;
     for (size_t i = 0; i < gpdf_dictionary_count(glyphs); i++) {
       const GPDF_Object * glyph =
           resolve(c, gpdf_dictionary_value(glyphs, i));
+      c->glyph = true;
+      c->transparent = false;
       GPDF_Decoded decoded;
       memset(&decoded, 0, sizeof decoded);
       if (gpdf_object_type(glyph) == GPDF_OBJECT_STREAM &&
@@ -1243,16 +1246,91 @@ static void walk_font(
         c->outer = around;
       }
       gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
+      GPDF_Ref number = {0, 0};
+      if (c->transparent &&
+          gpdf_object_reference(gpdf_dictionary_value(glyphs, i), &number) ==
+              GPDF_OK &&
+          number.number < c->limit) {
+        c->seen[number.number] |= AS_SHEER;
+      }
     }
-    GPDF_Ref number = {0, 0};
-    if (c->transparent && !transparent &&
-        gpdf_object_reference(object, &number) == GPDF_OK &&
-        number.number < c->limit) {
-      c->seen[number.number] |= AS_SHEER;
-    }
+    c->glyph = in_glyph;
     c->transparent = transparent;
   }
   c->at = before;
+}
+
+/* An embedded TrueType CIDFont says how its CIDs find their glyphs. */
+static void cid_map(Check * c, const GPDF_Object * object) {
+  const GPDF_Object * font = resolve(c, object);
+  if (!is_name(get(c, font, "Subtype"), "Type0")) {
+    return;
+  }
+  const GPDF_Object * child =
+      resolve(c, gpdf_array_get(get(c, font, "DescendantFonts"), 0));
+  const GPDF_Object * map = get(c, child, "CIDToGIDMap");
+  GPDF_Ref before;
+  if (is_name(get(c, child, "Subtype"), "CIDFontType2") &&
+      get(c, get(c, child, "FontDescriptor"), "FontFile2") &&
+      gpdf_object_type(map) != GPDF_OBJECT_STREAM &&
+      !is_name(map, "Identity") && enter(c, object, AS_CID_MAP, &before)) {
+    found(c, "6.2.11.3.2", 1);
+    c->at = before;
+  }
+}
+
+/* Whether a string holds a code whose bit is set. */
+static bool any_code(const GPDF_Object * text, const uint8_t * codes) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  if (gpdf_object_string(text, &bytes, &length) == GPDF_OK) {
+    for (size_t i = 0; i < length; i++) {
+      if (codes[bytes[i] >> 3] & 1u << (bytes[i] & 7)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/* Whether what is shown with a Type 3 font draws a transparent glyph. */
+static bool shows_sheer(
+    Check * c, const GPDF_Object * object, const GPDF_Object * shown) {
+  const GPDF_Object * font = resolve(c, object);
+  if (!is_name(get(c, font, "Subtype"), "Type3")) {
+    return false;
+  }
+  if (font != c->sheer_font) {
+    const GPDF_Object * glyphs = get(c, font, "CharProcs");
+    const GPDF_Object * differences =
+        get(c, get(c, font, "Encoding"), "Differences");
+    int64_t code = 0;
+    memset(c->sheer_codes, 0, sizeof c->sheer_codes);
+    for (size_t i = 0; i < gpdf_array_count(differences); i++) {
+      const GPDF_Object * item = resolve(c, gpdf_array_get(differences, i));
+      const uint8_t * name = NULL;
+      size_t length = 0;
+      if (gpdf_object_name(item, &name, &length) != GPDF_OK) {
+        (void)gpdf_object_integer(item, &code);
+        continue;
+      }
+      GPDF_Ref glyph = {0, 0};
+      if (code >= 0 && code < 256 &&
+          gpdf_object_reference(gpdf_dictionary_find_bytes(
+                                    dictionary_of(glyphs), name, length),
+              &glyph) == GPDF_OK &&
+          glyph.number < c->limit && (c->seen[glyph.number] & AS_SHEER)) {
+        c->sheer_codes[code >> 3] |= (uint8_t)(1u << (code & 7));
+      }
+      code += code < 256;
+    }
+    c->sheer_font = font;
+  }
+  bool sheer = any_code(shown, c->sheer_codes);
+  for (size_t i = 0; i < gpdf_array_count(shown); i++) {
+    sheer = sheer || any_code(gpdf_array_get(shown, i), c->sheer_codes);
+  }
+  return sheer;
 }
 
 /* ---- Content ----------------------------------------------------------- */
@@ -1313,7 +1391,9 @@ typedef struct {
   bool stroke_set;
   bool fill_set;
   int64_t render; /* The text rendering mode. */
-  bool sheer;     /* The font's glyphs draw with transparency. */
+  const GPDF_Object * font; /* The text font, as the resources give it, */
+  const GPDF_Object * font_resources; /* and the resources around it. */
+  bool font_read;                     /* Something was shown with it. */
 } Paint;
 
 static void walk_content(Check * c, const void * data, size_t length,
@@ -1330,6 +1410,10 @@ static void walk_content(Check * c, const void * data, size_t length,
   /* A page starts painting in DeviceGray; other streams take what their
    * caller had, which is not followed. */
   stack[0].stroke_set = stack[0].fill_set = !initial;
+  stack[0].font = c->font;
+  stack[0].font_resources = c->font_resources;
+  c->font = NULL;
+  bool colorless = false; /* A `d1` glyph sets no color of its own. */
   size_t deep = 0;
   if (failed(c, gpdf_pdfa_check_tokens(
                     c->doc, c->report, data, length, c->at, c->page))) {
@@ -1353,6 +1437,20 @@ static void walk_content(Check * c, const void * data, size_t length,
       continue;
     }
     const char * name = OPERATORS[i];
+    static const char * const coloring[] = {"g", "G", "rg", "RG", "k", "K",
+        "cs", "CS", "sc", "SC", "scn", "SCN", "ri", "sh", NULL};
+    if (c->glyph && !strcmp(name, "d1")) {
+      colorless = true;
+    }
+    if (colorless) {
+      size_t k = 0;
+      while (coloring[k] && strcmp(coloring[k], name)) {
+        k++;
+      }
+      if (coloring[k]) {
+        continue;
+      }
+    }
     bool uses = false;
     for (size_t k = 0; c->part == 1 && k < op.count; k++) {
       if (gpdf_object_type(op.operands[k]) == GPDF_OBJECT_ARRAY &&
@@ -1436,10 +1534,20 @@ static void walk_content(Check * c, const void * data, size_t length,
         paint->fill_overprint = on;
       }
       (void)gpdf_object_integer(get(c, dictionary, "OPM"), &paint->mode);
+      const GPDF_Object * set = get(c, dictionary, "Font");
+      if (set) {
+        paint->font = gpdf_array_get(set, 0);
+        paint->font_resources = resources;
+        paint->font_read = false;
+      }
     }
     else if (!strcmp(name, "Do")) {
       uses = true;
-      walk_xobject(c, resource(c, resources, "XObject", first), resources);
+      const GPDF_Object * xobject = resource(c, resources, "XObject", first);
+      c->font = paint->font;
+      c->font_resources = paint->font_resources;
+      walk_xobject(c, xobject, resources);
+      c->font = NULL;
     }
     else if (!strcmp(name, "sh")) {
       uses = true;
@@ -1449,11 +1557,9 @@ static void walk_content(Check * c, const void * data, size_t length,
     }
     else if (!strcmp(name, "Tf")) {
       uses = true;
-      const GPDF_Object * font = resource(c, resources, "Font", first);
-      walk_font(c, font, resources);
-      GPDF_Ref number = {0, 0};
-      paint->sheer = gpdf_object_reference(font, &number) == GPDF_OK &&
-          number.number < c->limit && (c->seen[number.number] & AS_SHEER);
+      paint->font = resource(c, resources, "Font", first);
+      paint->font_resources = resources;
+      paint->font_read = false;
     }
     else if (!strcmp(name, "BDC") || !strcmp(name, "DP")) {
       uses = gpdf_object_type(last) == GPDF_OBJECT_NAME;
@@ -1498,10 +1604,13 @@ static void walk_content(Check * c, const void * data, size_t length,
         space = gpdf_dictionary_find(d, "ColorSpace");
       }
       uses = gpdf_object_type(space) == GPDF_OBJECT_NAME && !device_of(space);
-      if (uses && !resource(c, resources, "ColorSpace", space)) {
+      if (!colorless && uses &&
+          !resource(c, resources, "ColorSpace", space)) {
         use_device(c, GRAY, resources);
       }
-      walk_space(c, space, resources, 0);
+      if (!colorless) {
+        walk_space(c, space, resources, 0);
+      }
     }
     const bool strokes = !strcmp(name, "S") || !strcmp(name, "s") ||
         !strcmp(name, "B") || !strcmp(name, "B*") || !strcmp(name, "b") ||
@@ -1511,8 +1620,19 @@ static void walk_content(Check * c, const void * data, size_t length,
     if (!strcmp(name, "Tr")) {
       (void)gpdf_object_integer(first, &paint->render);
     }
-    if (shows && paint->sheer && paint->render != 3) {
-      c->transparent = true;
+    /* A font is read when something is shown with it, not when selected. */
+    if (shows && paint->font) {
+      if (!paint->font_read) {
+        walk_font(c, paint->font, paint->font_resources);
+        paint->font_read = true;
+      }
+      /* Part 1 does not count text that is never rendered. */
+      if (c->part != 1 || paint->render != 3) {
+        cid_map(c, paint->font);
+      }
+      if (paint->render != 3 && shows_sheer(c, paint->font, last)) {
+        c->transparent = true;
+      }
     }
     const bool filled_text = shows &&
         (paint->render == 0 || paint->render == 2 || paint->render == 4 ||
@@ -1826,7 +1946,10 @@ static void output_intents(Check * c, const GPDF_Object * of) {
     const GPDF_Object * written = entry(intent, "DestOutputProfile");
     const GPDF_Object * stream = resolve(c, written);
     const bool pdfa = is_name(get(c, intent, "S"), "GTS_PDFA1");
-    if (entry(intent, "DestOutputProfileRef")) {
+    /* Part 4 forbids the key in any output intent, parts 2 and 3 in a
+     * PDF/X one. */
+    if (entry(intent, "DestOutputProfileRef") &&
+        (c->part == 4 || is_name(get(c, intent, "S"), "GTS_PDFX"))) {
       found(c, "6.2.3", 3);
     }
     GPDF_Ref ref = {0, 0};

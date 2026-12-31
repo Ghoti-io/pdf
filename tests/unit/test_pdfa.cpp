@@ -34,6 +34,9 @@ using namespace files;
 
 namespace {
 
+/** Content that shows text with the font `F`. */
+const string SHOWN = "BT /F 1 Tf (a) Tj ET";
+
 /** A binary comment, which the file builder's header lacks. */
 const string BINARY = "%\xE2\xE3\xCF\xD3\n";
 
@@ -389,7 +392,7 @@ TEST(Pdfa, Fonts) {
   const auto with = [](const string & font, std::vector<string> more = {}) {
     std::vector<string> objects = {"<<" + font + ">>"};
     objects.insert(objects.end(), more.begin(), more.end());
-    return page_of("/F 1 Tf", "/Font <</F 5 0 R>>", objects);
+    return page_of(SHOWN, "/Font <</F 5 0 R>>", objects);
   };
   const string truetype = "/Type /Font /Subtype /TrueType /BaseFont /A "
                           "/FontDescriptor <</Flags 32>>";
@@ -421,6 +424,51 @@ TEST(Pdfa, Fonts) {
   KEEPS(with(composite + "6 0 R",
             {stream("", "1 begincidrange <0000> <00ff> 65280 endcidrange")}),
       "6.1.13-10");
+}
+
+TEST(Pdfa, AFontIsReadWhenShownWith) {
+  const string bare = "<</Type /Font /Subtype /Type1 /BaseFont /A>>";
+  const auto with = [&](const string & content, const string & more = "") {
+    return page_of(content, "/Font <</F 5 0 R>>" + more, {bare});
+  };
+  BREAKS(with("BT /F 1 Tf (a) Tj ET"), "6.2.11.2-4");
+  BREAKS(with("BT /F 1 Tf 3 Tr [(a)] TJ ET"), "6.2.11.2-4");
+  KEEPS(with("BT /F 1 Tf ET"), "6.2.11.2-4");
+  /* A form takes the font in force where it is painted. */
+  BREAKS(page_of("BT /F 1 Tf ET /X Do",
+             "/Font <</F 5 0 R>> /XObject <</X 6 0 R>>",
+             {bare, stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1]",
+                        "BT (a) Tj ET")}),
+      "6.2.11.2-4");
+  /* A graphics state may select the font. */
+  BREAKS(with("/G gs BT (a) Tj ET", " /ExtGState <</G <</Font [5 0 R 1]>>>>"),
+      "6.2.11.2-4");
+}
+
+TEST(Pdfa, TypeThreeGlyphs) {
+  /* `a` draws `first`, `b` paints a plain square. */
+  const auto with = [](const string & content, const string & first) {
+    return page_of(content, "/Font <</F 5 0 R>>",
+        {"<</Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] "
+         "/FontMatrix [1 0 0 1 0 0] /FirstChar 97 /LastChar 98 /Widths [1 1] "
+         "/CharProcs <</one 6 0 R /two 7 0 R>> "
+         "/Encoding <</Differences [97 /one /two]>> "
+         "/Resources <</ExtGState <</G <</ca 0.5>>>>>>>>",
+            stream("", first), stream("", "1 0 d0 0 0 1 1 re f")});
+  };
+  const string sheer = "1 0 d0 /G gs 0 0 1 1 re f";
+  BREAKS(with("BT /F 1 Tf (a) Tj ET", sheer), "6.2.10-2");
+  BREAKS(with("BT /F 1 Tf [(b) 1 (ba)] TJ ET", sheer), "6.2.10-2");
+  KEEPS(with("BT /F 1 Tf (b) Tj ET", sheer), "6.2.10-2");
+  KEEPS(with("BT /F 1 Tf 3 Tr (a) Tj ET", sheer), "6.2.10-2");
+  /* The colors of a glyph begun with `d1` are not its own. */
+  const string color = " 1 0 0 0 k 1 0 0 rg /Bad ri 0 0 1 1 re f";
+  const string shown = "BT /F 1 Tf (a) Tj ET";
+  BREAKS(with(shown, "1 0 d0" + color), "6.2.4.3-3");
+  KEEPS(with(shown, "1 0 0 0 1 1 d1" + color), "6.2.4.3-3");
+  KEEPS(with(shown, "1 0 0 0 1 1 d1" + color), "6.2.4.3-2");
+  KEEPS(with(shown, "1 0 0 0 1 1 d1" + color), "6.2.6-1");
+  BREAKS(with(shown, "1 0 0 0 1 1 d1 1 2 nonsense"), "6.2.2-1");
 }
 
 TEST(Pdfa, Annotations) {
@@ -848,6 +896,11 @@ TEST(Pdfa, FiltersAndProfiles) {
   BREAKS(page_of("", "", {profile("mntr", "RGB ")}, "",
              "/OutputIntents [<</S /GTS_PDFX /DestOutputProfileRef <<>>>>]"),
       "6.2.3-3");
+  /* Parts 2 and 3 forbid it in a PDF/X intent only, part 4 in every one. */
+  const string archival = page_of("", "", {profile("mntr", "RGB ")}, "",
+      "/OutputIntents [<</S /GTS_PDFA1 /DestOutputProfileRef <<>>>>]");
+  KEEPS(archival, "6.2.3-3");
+  EXPECT_TRUE(has(broken(archival, GPDF_CHECK_PDFA_4), "6.2.3-3"));
   string names = "[/DeviceN [";
   for (int i = 0; i < 33; i++) {
     names += "/None ";
@@ -861,7 +914,7 @@ TEST(Pdfa, FontDictionaries) {
   const auto with = [](const string & font, std::vector<string> more = {}) {
     std::vector<string> objects = {"<<" + font + ">>"};
     objects.insert(objects.end(), more.begin(), more.end());
-    return page_of("/F 1 Tf", "/Font <</F 5 0 R>>", objects);
+    return page_of(SHOWN, "/Font <</F 5 0 R>>", objects);
   };
   const string whole = "/Type /Font /Subtype /Type1 /BaseFont /A /FirstChar 1 "
                        "/LastChar 2 /Widths [5 5]";
@@ -1527,6 +1580,20 @@ TEST(Pdfa1, TheFileAndItsLimits) {
   const string good = page_of("", "");
   NOT1(broken(good, GPDF_CHECK_PDFA_1B), "6.1.2-1");
   NOT1(broken(good, GPDF_CHECK_PDFA_1B), "6.1.4-3");
+  /* Offsets may be counted from a header that does not start the file. */
+  NOT1(broken("junk\n" + good, GPDF_CHECK_PDFA_1B), "6.1.4-3");
+  /* Only part 1 asks for one space in a subsection header. */
+  string wide = "junk\n" + good;
+  wide.replace(wide.rfind("xref\n0 "), 7, "xref\n0  ");
+  AT1(broken(wide, GPDF_CHECK_PDFA_1B), "6.1.4-1");
+  KEEPS(wide, "6.1.4-1");
+  /* Part 1 asks for the ID entry, the later parts for strings in it. */
+  const string blank = "/ID [<> <>]";
+  string unnamed = good;
+  unnamed.replace(unnamed.find("/ID [<01> <02>]"), blank.size() + 4,
+      blank + "    ");
+  NOT1(broken(unnamed, GPDF_CHECK_PDFA_1B), "6.1.3-1");
+  BREAKS(unnamed, "6.1.3-1");
   string odd = good;
   odd.replace(0, 8, "%PDF-1.x");
   AT1(broken(odd, GPDF_CHECK_PDFA_1B), "6.1.2-1");
@@ -1702,7 +1769,7 @@ TEST(Pdfa1, Fonts) {
   const auto font = [](const string & dictionary,
                         std::vector<string> more = {}) {
     more.insert(more.begin(), dictionary);
-    return at1("BT /F 1 Tf ET", "/Font <</F 5 0 R>>", more);
+    return at1("BT /F 1 Tf (a) Tj ET", "/Font <</F 5 0 R>>", more);
   };
   const auto program = [&font](const string & subtype) {
     return font(
@@ -1736,6 +1803,22 @@ TEST(Pdfa1, Fonts) {
       "6.3.3.3-1");
   /* The supplement may be the later one. */
   NOT1(using_("/Identity-H"), "6.3.3.1-1");
+  /* The map of a TrueType CIDFont is asked where it is rendered; the later
+   * parts ask it of text shown in any mode. */
+  const auto hidden = [](const string & content, GPDF_CheckLevel level) {
+    return broken(page_of(content, "/Font <</F 5 0 R>>",
+                      {"<</Type /Font /Subtype /Type0 /DescendantFonts "
+                       "[<</Subtype /CIDFontType2 /FontDescriptor "
+                       "<</FontFile2 6 0 R>>>>] /Encoding /Identity-H>>",
+                          stream("", "")}),
+        level);
+  };
+  NOT1(hidden("BT /F 1 Tf 3 Tr (a) Tj ET", GPDF_CHECK_PDFA_1B), "6.3.3.2-1");
+  AT1(hidden("BT /F 1 Tf 3 Tr (a) Tj 0 Tr (a) Tj ET", GPDF_CHECK_PDFA_1B),
+      "6.3.3.2-1");
+  AT1(hidden("BT /F 1 Tf 3 Tr (a) Tj ET", GPDF_CHECK_PDFA_2B),
+      "6.2.11.3.2-1");
+  NOT1(hidden("BT /F 1 Tf ET", GPDF_CHECK_PDFA_2B), "6.2.11.3.2-1");
 }
 
 /** What a document with an information dictionary and XMP breaks. */

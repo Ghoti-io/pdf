@@ -853,8 +853,10 @@ behavior: veraPDF's verdicts on its own test files, and the description it
 gives of each rule, restated here in other words. Where the two read a file
 differently:
 
-- A font's glyph procedures are all read, so a transparent glyph no text shows
-  still counts.
+- A trailer's `ID` is asked, from part 2, to be two strings that are not
+  empty. veraPDF accepts an array of one string, and one whose first string is
+  empty; ISO 32000-1 14.4 defines the entry as two byte strings. Part 1 asks
+  only that the entry is there, as veraPDF reads it.
 - A `colr` box's method is taken from the box. veraPDF reports a method of 0
   for one test file whose boxes say 1.
 - Colors painted inside a soft mask are not held to the output intent, being
@@ -862,6 +864,18 @@ differently:
 - A metadata stream holding bytes that are not UTF-8, or a NUL, cannot be
   parsed. veraPDF reads past them.
 - A property of the XPath type may be any text. veraPDF compiles it.
+
+### What is read
+
+A font is read when text is shown with it, in any rendering mode, not when `Tf`
+or a graphics state selects it. Text in a form XObject may be shown with the
+font in force where the form is painted. All of a Type 3 font's glyph
+procedures are then read, but a glyph's transparency counts only for a page
+that shows its code. In a procedure begun with `d1` the operators that set a
+color or a rendering intent are passed over, the glyph's color being the
+text's. Part 1 asks the CIDToGIDMap rule only of text that is rendered.
+
+Each of these was settled on generated files that vary one thing.
 
 ### Levels and parts
 
@@ -899,6 +913,11 @@ leave out the information dictionary.
 A name that no resource dictionary defines, not even one around the stream, is
 no finding under parts 2 and 3: veraPDF reports only what the missing name
 leaves in use.
+
+Two rules differ by part where the numbering does not show it. Only part 1 asks
+for one space between the numbers of a cross-reference subsection header.
+Parts 2 and 3 refuse `DestOutputProfileRef` in a PDF/X output intent, part 4 in
+any.
 
 Part 1 is built on PDF 1.4 and has numbers of its own too
 (`pdfa1_rules.inc`, renamed the same way). It forbids what the later parts

@@ -540,7 +540,9 @@ GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report) {
   size_t second = 0;
   (void)gpdf_object_string(gpdf_array_get(id, 0), &bytes, &first);
   (void)gpdf_object_string(gpdf_array_get(id, 1), &bytes, &second);
-  if (!first || !second) {
+  /* Part 1 asks only that the entry is there. */
+  if (part_of(&f) == 1 ? gpdf_object_type(id) != GPDF_OBJECT_ARRAY
+                       : !first || !second) {
     found(&f, "6.1.3", 1);
   }
   if (part_of(&f) == 1 && gpdf_dictionary_find(trailer, "XRefStm")) {
@@ -559,7 +561,7 @@ GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report) {
   header(&f);
   tail(&f);
   for (size_t i = 0; i < doc->section_count; i++) {
-    table(&f, doc->base + doc->sections[i]);
+    table(&f, doc->sections[i]);
   }
   const GPDF_Allocator * a = doc->allocator;
   Placed * placed = a->malloc_fn(

@@ -28,7 +28,6 @@
 {{"6.1.3", 1, "The trailer has an ID", GPDF_CHECK_CHECKED}, LEVELS_23},
 {{"6.1.3", 2, "The trailer has no Encrypt", GPDF_CHECK_CHECKED}, LEVELS_23},
 {{"6.1.3", 3, "No data follows the last end-of-file marker", GPDF_CHECK_CHECKED}, LEVELS_23},
-{{"6.1.4", 1, "A cross-reference subsection header has one space between its numbers", GPDF_CHECK_CHECKED}, LEVELS_23},
 {{"6.1.4", 2, "One end of line separates xref and the subsection header", GPDF_CHECK_CHECKED}, LEVELS_23},
 {{"6.1.6", 1, "A hexadecimal string has an even number of digits", GPDF_CHECK_CHECKED}, LEVELS_23},
 {{"6.1.6", 2, "A hexadecimal string holds only hexadecimal digits", GPDF_CHECK_CHECKED}, LEVELS_23},
