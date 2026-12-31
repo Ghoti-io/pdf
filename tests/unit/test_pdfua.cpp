@@ -1037,6 +1037,12 @@ TEST(Pdfua2, WhatHoldsWhat) {
       Rules{"Table 5. Link-Caption-1"});
   EXPECT_EQ(tree2({{"Link", {caption, {"Span", {}, ""}}, ""}}),
       Rules{"Table 5. Link-Caption-2"});
+  // Part in these, and Div in a Quote, are not refused, beside an inline
+  // element or not.
+  for (const char * type : {"Annot", "Form", "Link", "Reference", "Quote"}) {
+    const Node inside = {string(type) == "Quote" ? "Div" : "Part", {}, ""};
+    EXPECT_EQ(tree2({{"P", {{type, {inside}, ""}}, ""}}), Rules{}) << type;
+  }
 }
 
 TEST(Pdfua2, Elements) {

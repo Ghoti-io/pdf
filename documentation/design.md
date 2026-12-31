@@ -1158,8 +1158,10 @@ Differences from veraPDF, and what is left:
   900 files with signature widgets. There is no verdict of its to follow, and
   which part of an appearance is a graphic that needs words is not something a
   file says.
-- Five pairs veraPDF describes as refused only beside content (`Annot-Part`,
-  `Form-Part`, `Link-Part`, `Reference-Part`, `Quote-Div`) it was not seen to
-  report, and they are not listed.
+- Five pairs veraPDF describes as refused (`Annot-Part`, `Form-Part`,
+  `Link-Part`, `Reference-Part`, `Quote-Div`) it was not seen to report, and
+  they are not listed. They were tried both ways round, with and without
+  content in either element, beside every type, through grouping elements, role
+  maps and either namespace, and about annotations.
 - A dictionary among an element's kids that has an `MCID` and no `Type`, and a
   reference to an `RC` object that is not there, are read otherwise.
