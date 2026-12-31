@@ -889,6 +889,10 @@ its caller's `CA`, or the graphics state of a shading pattern.
 
 Two ICC profiles are compared as far as the size each states.
 
+A date of the information dictionary that gives a zone and no seconds, such
+as `D:202001020304Z`, is the same as the XMP's `2020-01-02T03:04Z`. veraPDF
+reports the two as differing.
+
 A file specification with an embedded file is a dictionary with `EF` whose
 `Type` says so, or whose `EF` holds a stream under `F` or `UF`. veraPDF instead
 takes those of type `Filespec` and those the name tree of embedded files lists:
