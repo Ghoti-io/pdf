@@ -283,6 +283,17 @@ GPDF_Result gpdf_doc_set_info(GPDF_Doc * doc, const GPDF_Ref * info) {
   return doc ? gpdf_doc_set_trailer(doc, "Info", info) : GPDF_ERR_INVALID;
 }
 
+GPDF_Result gpdf_doc_set_header_version(
+    GPDF_Doc * doc, unsigned major, unsigned minor) {
+  if (!doc || !((major == 1 && minor <= 7) || (major == 2 && !minor))) {
+    return GPDF_ERR_INVALID;
+  }
+  changed(doc);
+  doc->major = major;
+  doc->minor = minor;
+  return GPDF_OK;
+}
+
 bool gpdf_doc_is_changed(const GPDF_Doc * doc) {
   return doc && doc->changed;
 }

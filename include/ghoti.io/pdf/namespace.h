@@ -122,6 +122,7 @@
 #define gpdf_doc_add_evidence GHOTIIO_PDF(gpdf_doc_add_evidence)
 #define gpdf_doc_delete GHOTIIO_PDF(gpdf_doc_delete)
 #define gpdf_doc_set_info GHOTIIO_PDF(gpdf_doc_set_info)
+#define gpdf_doc_set_header_version GHOTIIO_PDF(gpdf_doc_set_header_version)
 #define gpdf_doc_is_changed GHOTIIO_PDF(gpdf_doc_is_changed)
 #define gpdf_doc_create GHOTIIO_PDF(gpdf_doc_create)
 #define gpdf_doc_import_pages GHOTIIO_PDF(gpdf_doc_import_pages)

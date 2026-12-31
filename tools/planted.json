@@ -3316,5 +3316,6 @@
    "tests": [
      "testPubsec"
    ]
- }
+ },
+  {"id": "header-version-not-set", "file": "doc/edit.c", "find": "  doc->minor = minor;\n", "replace": "", "tests": ["testAssemble"]}
 ]

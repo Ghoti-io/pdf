@@ -98,6 +98,20 @@ GPDF_API GPDF_Result gpdf_doc_delete(GPDF_Doc * doc, GPDF_Ref ref);
  */
 GPDF_API GPDF_Result gpdf_doc_set_info(GPDF_Doc * doc, const GPDF_Ref * info);
 
+/**
+ * State the version in the file's header, which gpdf_doc_header_version()
+ * gives and a rewrite writes.  A rewrite states a later version where the
+ * catalog's `/Version` or the way it is saved asks for one; appending keeps
+ * the header as it was.  gpdf_doc_create() makes a document of 1.7.
+ *
+ * @param doc The document.
+ * @param major 1 or 2.
+ * @param minor 0 to 7, and 0 with a `major` of 2.
+ * @return ::GPDF_OK; ::GPDF_ERR_INVALID for any other version.
+ */
+GPDF_API GPDF_Result gpdf_doc_set_header_version(
+    GPDF_Doc * doc, unsigned major, unsigned minor);
+
 /** Whether anything has been changed since the document was loaded. */
 GPDF_API bool gpdf_doc_is_changed(const GPDF_Doc * doc);
 

@@ -1096,3 +1096,20 @@ int main(int argc, char ** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+TEST(Assemble, TheHeaderVersionIsStatedAndWritten) {
+  Made made;
+  EXPECT_EQ(gpdf_doc_set_header_version(made.doc, 1, 4), GPDF_OK);
+  unsigned major = 0;
+  unsigned minor = 0;
+  EXPECT_EQ(gpdf_doc_header_version(made.doc, &major, &minor), GPDF_OK);
+  EXPECT_EQ(major, 1u);
+  EXPECT_EQ(minor, 4u);
+  EXPECT_EQ(saved(made.doc).substr(0, 8), "%PDF-1.4");
+  EXPECT_EQ(gpdf_doc_set_header_version(made.doc, 2, 0), GPDF_OK);
+  EXPECT_EQ(saved(made.doc).substr(0, 8), "%PDF-2.0");
+  EXPECT_EQ(gpdf_doc_set_header_version(made.doc, 1, 8), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_header_version(made.doc, 2, 1), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_header_version(made.doc, 0, 4), GPDF_ERR_INVALID);
+  EXPECT_EQ(gpdf_doc_set_header_version(nullptr, 1, 4), GPDF_ERR_INVALID);
+}
