@@ -962,6 +962,14 @@ What it takes for content to be tagged, or to have a language:
 - Pattern cells, Type 3 glyph procedures and annotation appearances are not
   read.
 
+A table's cells are asked who heads them only where its cells make a rectangle
+and some `TH` states no `Scope`. Then every `TD` names, in `Headers`, the `ID`
+of one or more of the table's `TH` cells, and no other (7.5-1 when it names
+none, 7.5-2 when it names one that is not there), and the first that does not
+is the table's finding. A `TD` in the first place of the table, its first row
+and first column, needs none: that corner commonly heads nothing and has
+nothing over it. Where a `TH` stands does not otherwise excuse a `TD`.
+
 The structure types `Div`, `Part` and `NonStruct` are taken not to be there
 when the rules ask what may hold what, though not when they ask what type an
 annotation's element is.
@@ -972,6 +980,13 @@ Where this reads a file differently from veraPDF, or looks at less:
   first cell or row found wrong, taken in the order written; which it is was
   settled on 3,000 generated tables, two of which veraPDF judges otherwise. A
   table is laid out to about a million places; a larger one is not judged.
+- `Headers` and `ID` are byte strings and are compared as bytes. veraPDF
+  compares them as text, so that a name written in UTF-16 or with a UTF-8 mark
+  finds an `ID` written without.
+- An empty string is a string like another: a `Headers` that holds one names a
+  header, and a `TH` whose `ID` is empty is named by it. veraPDF does not let
+  it name an empty `ID`, and where it is the only name not found, reports that
+  the cell has no `Headers` (7.5-1) when it has one.
 - An annotation's rectangle is read with its corners in either order, as ISO
   32000-1 asks. veraPDF takes a reversed one to be off the page.
 - A marked-content sequence that is never closed still has its effect.

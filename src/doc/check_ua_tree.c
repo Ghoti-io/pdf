@@ -656,7 +656,8 @@ static int by_id(const void * a, const void * b) {
 }
 
 /* 7.5: where a TH does not say what it heads, each TD says which cells head
- * it, by the IDs of the table's TH cells. */
+ * it, by the IDs of the table's TH cells.  A TD in the table's first place, the
+ * corner of its first row and column, needs none. */
 static void headers(gpdf_UaTree * t, const gpdf_UaTable * table) {
   bool unscoped = false;
   Id * ids = NULL;
@@ -682,7 +683,8 @@ static void headers(gpdf_UaTree * t, const gpdf_UaTable * table) {
   }
   for (size_t i = 0; unscoped && i < table->count; i++) {
     const size_t cell = table->cells[i].element;
-    if (t->elements[cell].type != UA_TD) {
+    if (t->elements[cell].type != UA_TD ||
+        (!table->cells[i].row && !table->cells[i].column)) {
       continue;
     }
     const GPDF_Object * list = gpdf_ua_attribute(

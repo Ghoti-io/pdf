@@ -614,6 +614,25 @@ TEST(Pdfua, TableHeaders) {
   // A Scope is a name.
   EXPECT_EQ(tree({table({row({cell("TH", "/Scope (Column)")}), row({d})})}),
       Rules{"7.5-1"});
+  // The cell in the table's first place needs no header, even an unknown one;
+  // the rest of its row and of its column do.
+  EXPECT_EQ(tree({table({row({d, bare})})}), Rules{});
+  EXPECT_EQ(tree({table({row({names("z")}), row({bare})})}), Rules{});
+  EXPECT_EQ(tree({table({row({bare, d})})}), Rules{"7.5-1"});
+  EXPECT_EQ(tree({table({row({bare}), row({d})})}), Rules{"7.5-1"});
+  // It is a place, not the first cell written: a cell that spans no column
+  // leaves the next one there too.
+  const Node thin = cell("TD", "/ColSpan 0");
+  EXPECT_EQ(tree({table({row({thin, d}), row({bare})})}), Rules{});
+  // A header is named by the bytes of its ID, all of them, and an empty string
+  // names nothing that is not there.
+  EXPECT_EQ(tree({table({row({bare}), row({names("hh")})})}), Rules{"7.5-2"});
+  EXPECT_EQ(tree({table({row({bare}),
+                row({cell("TD", "/Headers [<FEFF0068>]")})})}),
+      Rules{"7.5-2"});
+  EXPECT_EQ(tree({table({row({bare}),
+                row({cell("TD", "/Headers [() (h)]")})})}),
+      Rules{"7.5-2"});
 }
 
 TEST(Pdfua, HeadingsFiguresAndNotes) {
