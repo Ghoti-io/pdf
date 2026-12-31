@@ -644,7 +644,7 @@ static void walk_signatures(GPDF_Doc * doc) {
      * gathered. */
     GCERT_TrustStore * anchors = NULL;
     if (gcert_trust_new(NULL, NULL, &anchors) == GCERT_OK) {
-      GPDF_TrustOptions options = {anchors, 0, NULL, 0, NULL, true};
+      GPDF_TrustOptions options = {anchors, 0, NULL, 0, NULL, true, NULL, 0};
       GPDF_TrustReport trust;
       if (gpdf_doc_signature_trust(doc, i, &options, &trust) == GPDF_OK) {
         if (trust.trust == GPDF_TRUST_TRUSTED) {

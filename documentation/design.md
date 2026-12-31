@@ -556,14 +556,60 @@ path and no usable evidence is not trust, unless the policy says to fail soft,
 and the report then says so. A time-stamp's time is not taken up as the time to
 judge at unless the caller asks (`at_stamp`): it says nothing until the
 authority is itself trusted. Asked, the authority's path is judged first, at the
-caller's time, and only if it is trusted and unrevoked is the signer's path
-judged as of the time-stamp, from the same evidence, by the certificate
-library's check of a past instant: a certificate that has since lapsed, or was
-revoked afterwards, is good, and one revoked by then is not. A time-stamp later
-than the caller's time, or resting on SHA-1 or MD5, is not used. Document
-time-stamps are not read as proof of when the evidence existed, so the
-certification authorities must still be in force at the caller's time, and a
-chain of document time-stamps is not followed.
+caller's time or at that of a document time-stamp over it (below), and only if
+it is trusted and unrevoked is the signer's path judged as of the time-stamp,
+from the same evidence, by the certificate library's check of a past instant: a
+certificate that has since lapsed, or was revoked afterwards, is good, and one
+revoked by then is not. A time-stamp later
+than the caller's time, or resting on SHA-1 or MD5, is not used.
+
+### Document time-stamps (B-LTA)
+
+With `at_stamp`, each document time-stamp is read as proof that the bytes it
+covers existed at its time. It counts only if the rules above accept its
+`/ByteRange` and gap, the token's imprint is of those bytes by SHA-256, SHA-384
+or SHA-512, the token verifies with no problem or weakness, its time is not
+later than the caller's, and its authority's path is trusted and unrevoked.
+
+The time-stamps are taken from the one that covers most inward. One that no
+accepted time-stamp covers is judged at the caller's time, as a signature is
+today. Each other is judged at the time of the earliest accepted one that
+covers it: its certificates must have been in force then and not revoked by
+then, and may have lapsed or been revoked since. "Covers" means that all of its
+revision, its own token included, ends before the later one's gap begins. So a
+time-stamp that fails, is not trusted or is weak is passed over, and the ones
+under it are judged at the next accepted one that covers them, which may be too
+late for them. One that claims a time after an accepted time-stamp over it, by
+more than the policy's clock skew, is refused.
+
+What an accepted time-stamp covers is then known to be that old: the signature
+(judged no later than the earliest such time, and its own time-stamp's
+authority at it), and the certificates, CRLs and OCSP responses in the `/DSS`
+of the file as it was when the stamp was made, and in the signature and tokens
+under it. The file is read again at that length to find them. Evidence appended
+afterwards, or given by the caller and not also held there, carries no such
+proof, and the certificate library then believes it only while the authority
+that signed it is in force at the caller's time.
+
+`document_stamps` and `document_stamps_refused` say how many were accepted and
+how many were not.
+
+Not done:
+
+- Algorithms are not aged. A digest or key that is acceptable today is accepted
+  for any time in the past, and a weak one (SHA-1, MD5, a short RSA key) is
+  refused in a time-stamp even where it was sound when made. The other weak
+  signature algorithms are the certificate library's to refuse.
+- Only SHA-256, SHA-384 and SHA-512 imprints prove anything; SHA-224 and SHA-3
+  time-stamps are refused.
+- A document time-stamp that is not a signature field's value is not seen.
+- `/VRI` is not read, and time-stamps held in CMS archive attributes (CAdES
+  archive time-stamps) are not followed.
+- The report does not say which time-stamp was refused or why;
+  `gpdf_doc_signature_trust()` on that time-stamp's own index, and
+  `gpdf_doc_signature_verify()`, do.
+- Nothing is fetched or added: extending a file's chain is the caller's, with
+  `gpdf_doc_add_evidence()` and a new document time-stamp.
 
 `gpdf_doc_signature_changes()` reads the file as signed beside the file as it
 is and finds every object that differs in what it says. The order of a

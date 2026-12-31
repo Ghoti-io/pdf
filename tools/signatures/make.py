@@ -13,6 +13,7 @@ thrown away: only the signed files are kept.  Run in the oracle image:
     python3 -I tools/signatures/make.py tests/data/signatures
     python3 -I tools/signatures/make.py tests/data/signatures trust
     python3 -I tools/signatures/make.py tests/data/signatures stamped
+    python3 -I tools/signatures/make.py tests/data/signatures lta
 """
 import datetime
 import hashlib
@@ -261,6 +262,174 @@ def stamped(out, work):
            "ca-revoked-after.crl")
 
 
+def lta(out, work):
+    """A signature kept by document time-stamps, at fixed dates: the signer
+    lapses in 2020, its CA and the first two authorities after it, and each
+    time-stamp is made while the one before is still in force."""
+    from asn1crypto import crl as asn1crl, keys, x509 as asn1x509
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+    from pyhanko.sign.timestamps.dummy_client import DummyTimeStamper
+    from pyhanko.sign.validation.dss import DocumentSecurityStore
+
+    def day(year, month=1, date=1):
+        return datetime.datetime(year, month, date,
+                                 tzinfo=datetime.timezone.utc)
+
+    certificates, private = {}, {}
+
+    def issue(name, issuer, start, end, kind):
+        key = (rsa.generate_private_key(65537, 2048) if kind == "tsa"
+               else ec.generate_private_key(ec.SECP256R1()))
+        subject = x509.Name([x509.NameAttribute(
+            NameOID.COMMON_NAME, "Ghoti test lta " + name)])
+        authority = certificates[issuer] if issuer else None
+        signing = private[issuer] if issuer else key
+        made = (x509.CertificateBuilder().subject_name(subject)
+                .issuer_name(authority.subject if authority else subject)
+                .public_key(key.public_key())
+                .serial_number(100 + len(certificates))
+                .not_valid_before(start).not_valid_after(end)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(
+                    key.public_key()), False)
+                .add_extension(x509.AuthorityKeyIdentifier
+                               .from_issuer_public_key(signing.public_key()),
+                               False))
+        is_ca = kind == "ca"
+        if is_ca:
+            made = made.add_extension(x509.BasicConstraints(True, None), True)
+        made = made.add_extension(x509.KeyUsage(
+            not is_ca, kind == "signer", False, False, False, is_ca, is_ca,
+            False, False), True)
+        if kind == "tsa":
+            made = made.add_extension(x509.ExtendedKeyUsage(
+                [ExtendedKeyUsageOID.TIME_STAMPING]), True)
+        certificates[name] = made.sign(signing, hashes.SHA256())
+        private[name] = key
+
+    for name, issuer, start, end, kind in (
+            ("root", None, day(2019), day(2119), "ca"),
+            ("ca", "root", day(2019), day(2022), "ca"),
+            ("signer", "ca", day(2020), day(2020, 4), "signer"),
+            ("tsa-root", None, day(2019), day(2119), "ca"),
+            ("tsa-ca", "tsa-root", day(2019), day(2119), "ca"),
+            ("tsa1", "tsa-ca", day(2019), day(2022), "tsa"),
+            ("tsa2", "tsa-ca", day(2019), day(2025), "tsa"),
+            ("tsa3", "tsa-ca", day(2019), day(2119), "tsa"),
+            ("mid-root", None, day(2019), day(2119), "ca"),
+            ("tsa-mid", "mid-root", day(2019), day(2119), "tsa")):
+        issue(name, issuer, start, end, kind)
+
+    def der(name):
+        return certificates[name].public_bytes(serialization.Encoding.DER)
+
+    for name in ("root", "tsa-root", "mid-root", "signer"):
+        (out / (name + ".der")).write_bytes(der(name))
+
+    def listed(issuer, name, revoked=None, when=None):
+        # A list that states a revocation is issued after it.
+        issued = when + datetime.timedelta(days=1) if when else day(2020, 3)
+        made = (x509.CertificateRevocationListBuilder()
+                .issuer_name(certificates[issuer].subject)
+                .last_update(issued).next_update(day(2119))
+                .add_extension(x509.CRLNumber(1), False)
+                .add_extension(x509.AuthorityKeyIdentifier
+                               .from_issuer_public_key(
+                                   private[issuer].public_key()), False))
+        if revoked:
+            made = made.add_revoked_certificate(
+                x509.RevokedCertificateBuilder()
+                .serial_number(certificates[revoked].serial_number)
+                .revocation_date(when).build())
+        (out / name).write_bytes(made.sign(private[issuer], hashes.SHA256())
+                                 .public_bytes(serialization.Encoding.DER))
+
+    held = ("root.crl", "ca.crl", "tsa-root.crl", "tsa-ca.crl",
+            "mid-root.crl")
+    for name in held:
+        listed(name[:-4], name)
+    listed("ca", "signer-revoked-before.crl", "signer", day(2020, 1, 15))
+    listed("ca", "signer-revoked-after.crl", "signer", day(2020, 3, 15))
+    listed("tsa-ca", "tsa2-revoked-before.crl", "tsa2", day(2023))
+    listed("tsa-ca", "tsa2-revoked-after.crl", "tsa2", day(2024, 12))
+    listed("tsa-ca", "tsa3-revoked.crl", "tsa3", day(2025))
+
+    def stamper(name, when):
+        chain = [name] + (["tsa-ca"] if name != "tsa-mid" else [])
+        return DummyTimeStamper(
+            tsa_cert=asn1x509.Certificate.load(der(name)),
+            tsa_key=keys.PrivateKeyInfo.load(private[name].private_bytes(
+                serialization.Encoding.DER,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption())),
+            certs_to_embed=[asn1x509.Certificate.load(der(n))
+                            for n in chain],
+            fixed_dt=when)
+
+    for name in ("signer", "ca"):
+        (work / (name + ".pem")).write_bytes(
+            certificates[name].public_bytes(serialization.Encoding.PEM))
+    (work / "signer.key").write_bytes(private["signer"].private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption()))
+    signer = signers.SimpleSigner.load(
+        str(work / "signer.key"), str(work / "signer.pem"),
+        ca_chain_files=(str(work / "ca.pem"),))
+    signed = io.BytesIO()
+    signers.sign_pdf(
+        IncrementalPdfFileWriter(io.BytesIO(pdf(BLANK)), strict=False),
+        signers.PdfSignatureMetadata(field_name="Signed",
+                                     md_algorithm="sha256",
+                                     subfilter=SigSeedSubFilter.PADES),
+        signer=signer, timestamper=stamper("tsa1", day(2020, 2)),
+        output=signed)
+    signed = signed.getvalue()
+
+    def evidence(data, lists=held):
+        stored = io.BytesIO(data)
+        DocumentSecurityStore.add_dss(
+            stored, sig_contents=None,
+            certs=[asn1x509.Certificate.load(der("ca"))],
+            crls=[asn1crl.CertificateList.load((out / n).read_bytes())
+                  for n in lists])
+        return stored.getvalue()
+
+    def stamped_by(data, name, when, md="sha256"):
+        result = io.BytesIO()
+        signers.PdfTimeStamper(stamper(name, when)).timestamp_pdf(
+            IncrementalPdfFileWriter(io.BytesIO(data), strict=False),
+            md_algorithm=md, output=result)
+        return result.getvalue()
+
+    kept = evidence(signed)
+    first = stamped_by(kept, "tsa2", day(2021, 6))
+    (out / "lta.pdf").write_bytes(
+        stamped_by(first, "tsa3", day(2024, 6)))
+    # The list kept under the stamps is one that revokes the signer.
+    for when in ("before", "after"):
+        lists = [n.replace("ca.crl", "signer-revoked-%s.crl" % when)
+                 if n == "ca.crl" else n for n in held]
+        (out / ("revoked-%s.pdf" % when)).write_bytes(stamped_by(stamped_by(
+            evidence(signed, lists), "tsa2", day(2021, 6)),
+            "tsa3", day(2024, 6)))
+    # The same stamps, and the evidence appended after them.
+    (out / "late.pdf").write_bytes(evidence(stamped_by(
+        stamped_by(signed, "tsa2", day(2021, 6)), "tsa3", day(2024, 6))))
+    for md in ("sha1", "sha224"):
+        (out / (md + ".pdf")).write_bytes(
+            stamped_by(first, "tsa3", day(2024, 6), md))
+    # An authority of another root between the two.
+    (out / "mid.pdf").write_bytes(stamped_by(stamped_by(
+        first, "tsa-mid", day(2022, 6)), "tsa3", day(2024, 6)))
+    (out / "mid-needed.pdf").write_bytes(stamped_by(stamped_by(
+        first, "tsa-mid", day(2024, 6)), "tsa3", day(2026, 6)))
+    # The inner time-stamp claims a time after the outer one.
+    (out / "disorder.pdf").write_bytes(stamped_by(
+        stamped_by(kept, "tsa2", day(2024, 6)), "tsa3", day(2021, 6)))
+
+
 def main():
     out = pathlib.Path(sys.argv[1])
     if sys.argv[2:] == ["trust"]:
@@ -272,6 +441,11 @@ def main():
         with tempfile.TemporaryDirectory() as scratch:
             (out / "stamped").mkdir(exist_ok=True)
             stamped(out / "stamped", pathlib.Path(scratch))
+        return
+    if sys.argv[2:] == ["lta"]:
+        with tempfile.TemporaryDirectory() as scratch:
+            (out / "lta").mkdir(exist_ok=True)
+            lta(out / "lta", pathlib.Path(scratch))
         return
     with tempfile.TemporaryDirectory() as scratch:
         work = pathlib.Path(scratch)

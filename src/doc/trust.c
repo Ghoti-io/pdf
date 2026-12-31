@@ -25,6 +25,7 @@
  */
 
 #include <ghoti.io/pdf/signature.h>
+#include <ghoti.io/pdf/source.h>
 #include <ghoti.io/pdf/trust.h>
 
 #include <ghoti.io/certificate/cms.h>
@@ -35,30 +36,44 @@
 #include <string.h>
 
 #define MOST_CERTIFICATES 128
+/* Document time-stamps read in one file; each costs a digest of its bytes. */
+#define MOST_STAMPS 32
+/* Streams of evidence read from one /DSS. */
+#define MOST_STREAMS (MOST_CERTIFICATES + GCERT_REVOCATION_ANSWERS_MAX)
 
-/* Evidence gathered: certificates for the path, and lists and responses. */
+/* Evidence gathered: certificates for the path, and lists and responses,
+ * all copies. */
 typedef struct {
+  /* The document being read: the one asked about, or it as of a revision. */
   GPDF_Doc * doc;
+  const GPDF_Allocator * allocator;
   const void * pool[MOST_CERTIFICATES];
   size_t pool_lens[MOST_CERTIFICATES];
   size_t pool_count;
   struct {
     unsigned kind;
-    const unsigned char * der;
+    unsigned char * der;
     size_t len;
+    /* The earliest accepted document time-stamp over it; 0 for none. */
+    int64_t proven;
   } proofs[GCERT_REVOCATION_ANSWERS_MAX];
   size_t proof_count;
-  /* Decoded streams, which the above point into. */
-  GPDF_Decoded held[MOST_CERTIFICATES + GCERT_REVOCATION_ANSWERS_MAX];
-  size_t held_count;
+  /* What is added now is under a time-stamp of this time; 0 for none. */
+  int64_t proving;
   size_t from_file;
 } Gathered;
+
+static int64_t earlier_of(int64_t a, int64_t b) {
+  return !a || (b && b < a) ? b : a;
+}
 
 static GPDF_Result add(
     Gathered * g, GPDF_EvidenceKind kind, const void * der, size_t len) {
   if (!der || !len) {
     return GPDF_OK;
   }
+  const unsigned as = kind == GPDF_EVIDENCE_CRL ? GCERT_EVIDENCE_CRL
+                                                : GCERT_EVIDENCE_OCSP;
   if (kind == GPDF_EVIDENCE_CERTIFICATE) {
     for (size_t i = 0; i < g->pool_count; i++) {
       if (g->pool_lens[i] == len && !memcmp(g->pool[i], der, len)) {
@@ -68,25 +83,43 @@ static GPDF_Result add(
     if (g->pool_count == MOST_CERTIFICATES) {
       return GPDF_ERR_LIMIT;
     }
-    g->pool[g->pool_count] = der;
-    g->pool_lens[g->pool_count++] = len;
-    return GPDF_OK;
-  }
-  const unsigned as = kind == GPDF_EVIDENCE_CRL ? GCERT_EVIDENCE_CRL
-                                                : GCERT_EVIDENCE_OCSP;
-  for (size_t i = 0; i < g->proof_count; i++) {
-    if (g->proofs[i].kind == as && g->proofs[i].len == len &&
-        !memcmp(g->proofs[i].der, der, len)) {
-      return GPDF_OK;
+  } else {
+    for (size_t i = 0; i < g->proof_count; i++) {
+      if (g->proofs[i].kind == as && g->proofs[i].len == len &&
+          !memcmp(g->proofs[i].der, der, len)) {
+        g->proofs[i].proven = earlier_of(g->proofs[i].proven, g->proving);
+        return GPDF_OK;
+      }
+    }
+    if (g->proof_count == GCERT_REVOCATION_ANSWERS_MAX) {
+      return GPDF_ERR_LIMIT;
     }
   }
-  if (g->proof_count == GCERT_REVOCATION_ANSWERS_MAX) {
-    return GPDF_ERR_LIMIT;
+  unsigned char * copy = g->allocator->malloc_fn(g->allocator->ctx, len);
+  if (!copy) {
+    return GPDF_ERR_OOM;
   }
-  g->proofs[g->proof_count].kind = as;
-  g->proofs[g->proof_count].der = der;
-  g->proofs[g->proof_count++].len = len;
+  memcpy(copy, der, len);
+  if (kind == GPDF_EVIDENCE_CERTIFICATE) {
+    g->pool[g->pool_count] = copy;
+    g->pool_lens[g->pool_count++] = len;
+  } else {
+    g->proofs[g->proof_count].kind = as;
+    g->proofs[g->proof_count].der = copy;
+    g->proofs[g->proof_count].len = len;
+    g->proofs[g->proof_count++].proven = g->proving;
+  }
   return GPDF_OK;
+}
+
+static void gathered_free(Gathered * g) {
+  for (size_t i = 0; i < g->pool_count; i++) {
+    g->allocator->free_fn(g->allocator->ctx, (void *)g->pool[i]);
+  }
+  for (size_t i = 0; i < g->proof_count; i++) {
+    g->allocator->free_fn(g->allocator->ctx, g->proofs[i].der);
+  }
+  g->allocator->free_fn(g->allocator->ctx, g);
 }
 
 static GPDF_Result add_from_file(
@@ -107,14 +140,15 @@ static GPDF_Result from_array(Gathered * g, const GPDF_Object * dss,
         gpdf_object_type(stream) != GPDF_OBJECT_STREAM) {
       continue;
     }
-    if (g->held_count == sizeof g->held / sizeof g->held[0]) {
+    if (i == MOST_STREAMS) {
       return GPDF_ERR_LIMIT;
     }
-    GPDF_Decoded * held = &g->held[g->held_count];
-    const GPDF_Result read = gpdf_doc_stream_decode(g->doc, stream, held);
+    GPDF_Decoded decoded;
+    const GPDF_Result read =
+        gpdf_doc_stream_decode(g->doc, stream, &decoded);
     if (read == GPDF_OK) {
-      g->held_count++;
-      result = add_from_file(g, kind, held->data, held->length);
+      result = add_from_file(g, kind, decoded.data, decoded.length);
+      gpdf_decoded_clear(&decoded, g->doc->allocator);
     } else if (read == GPDF_ERR_OOM || read == GPDF_ERR_LIMIT) {
       result = read;
     }
@@ -221,7 +255,7 @@ static GPDF_Result from_stamp(
 static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
     const unsigned char * certificate, size_t certificate_len, int64_t at,
     GPDF_TrustReport * out) {
-  const GPDF_Allocator * allocator = g->doc->allocator;
+  const GPDF_Allocator * allocator = g->allocator;
   GCERT_Limits limits;
   GCERT_Chain chain;
   gcert_limits_default(&limits);
@@ -277,6 +311,7 @@ static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
       travelling[i].kind = g->proofs[i].kind;
       travelling[i].der = g->proofs[i].der;
       travelling[i].len = g->proofs[i].len;
+      travelling[i].proven_at = g->proofs[i].proven;
     }
   }
   for (size_t position = 0; !at && position + 1 < length; position++) {
@@ -332,13 +367,218 @@ static GPDF_Result judge(Gathered * g, const GPDF_TrustOptions * options,
   return GPDF_OK;
 }
 
+/* ---- Document time-stamps ----------------------------------------------- */
+
+/* A document time-stamp of the file (`ETSI.RFC3161`). */
+typedef struct {
+  uint64_t gap;     /* Where what it leaves out starts, */
+  uint64_t covered; /* and where what it covers ends. */
+  int64_t time;
+  /* When it is proven to have been made by, where accepted; else 0. */
+  int64_t proof;
+  bool sound;       /* It verifies over what it says it covers. */
+  unsigned char * certificate; /* Its authority's. */
+  size_t certificate_len;
+  GCERT_Cms * token;
+} Stamp;
+
+typedef struct {
+  Stamp at[MOST_STAMPS]; /* The one that covers most first. */
+  size_t count;
+  bool unchecked; /* One was accepted with revocation unchecked. */
+} Stamps;
+
+/* The earliest accepted time-stamp over all the bytes before `end`; 0 for
+ * none.  What ends where a time-stamp's gap starts, or before, is in what it
+ * signed. */
+static int64_t proof_of(const Stamps * stamps, uint64_t end) {
+  int64_t proof = 0;
+  for (size_t i = 0; i < stamps->count; i++) {
+    if (end <= stamps->at[i].gap) {
+      proof = earlier_of(proof, stamps->at[i].proof);
+    }
+  }
+  return proof;
+}
+
+/* A time-stamp that claims a time after one that covers it was seen is not
+ * believed; clocks are allowed to differ by the policy's skew. */
+static bool claims_too_late(
+    const GPDF_TrustOptions * options, int64_t time, int64_t proof) {
+  const int64_t skew = options->policy && options->policy->clock_skew > 0
+      ? options->policy->clock_skew
+      : GCERT_REVOCATION_SKEW_DEFAULT;
+  return proof && time > proof && time - proof > skew;
+}
+
+/* The message in a signature dictionary's /Contents; `*out` stays NULL where
+ * there is none to read. */
+static GPDF_Result message_of(
+    GPDF_Doc * doc, const GPDF_Object * signature, GCERT_Cms ** out) {
+  const GPDF_Object * contents = NULL;
+  const uint8_t * message = NULL;
+  size_t length = 0;
+  GPDF_Result result =
+      gpdf_doc_entry_of(doc, signature, "Contents", &contents);
+  if (result == GPDF_OK &&
+      gpdf_object_string(contents, &message, &length) == GPDF_OK) {
+    if (gcert_cms_parse(doc->allocator, message, length,
+            GCERT_CMS_ZERO_PADDED, NULL, out) == GCERT_ERR_OOM) {
+      result = GPDF_ERR_OOM;
+    }
+  }
+  return result;
+}
+
+/* Every document time-stamp but the signature asked about, sorted. */
+static GPDF_Result find_stamps(
+    Gathered * g, const GPDF_TrustOptions * options, size_t asked,
+    Stamps * stamps) {
+  GPDF_Doc * doc = g->doc;
+  size_t count = 0;
+  GPDF_Result result = gpdf_doc_signature_count(doc, &count);
+  for (size_t i = 0; result == GPDF_OK && i < count; i++) {
+    GPDF_Signature signature;
+    GPDF_SignatureReport report;
+    result = gpdf_doc_signature(doc, i, &signature);
+    if (result != GPDF_OK || i == asked ||
+        signature.format != GPDF_SIGNATURE_TIMESTAMP) {
+      continue;
+    }
+    if (stamps->count == MOST_STAMPS) {
+      return GPDF_ERR_LIMIT;
+    }
+    result = gpdf_doc_signature_verify(doc, i, &report);
+    if (result != GPDF_OK) {
+      break;
+    }
+    Stamp stamp;
+    memset(&stamp, 0, sizeof stamp);
+    stamp.sound = !report.problems &&
+        report.integrity == GPDF_INTEGRITY_INTACT &&
+        report.signature == GPDF_VERDICT_VERIFIES && !report.weaknesses &&
+        report.stamped && !report.stamp_problems &&
+        !report.stamp_weaknesses && report.certificate &&
+        report.stamp_time > 0 && report.stamp_time <= options->time;
+    if (stamp.sound) {
+      stamp.gap = signature.byte_range[1];
+      stamp.covered = report.covered;
+      stamp.time = report.stamp_time;
+      stamp.certificate = report.certificate;
+      stamp.certificate_len = report.certificate_len;
+      report.certificate = NULL;
+      result = message_of(doc, signature.dictionary, &stamp.token);
+      if (result == GPDF_OK && stamp.token) {
+        result = from_message(g, stamp.token);
+      }
+    }
+    gpdf_signature_report_clear(doc, &report);
+    size_t at = stamps->count++;
+    while (at && stamps->at[at - 1].covered < stamp.covered) {
+      stamps->at[at] = stamps->at[at - 1];
+      at--;
+    }
+    stamps->at[at] = stamp;
+  }
+  return result;
+}
+
+/* Mark what the /DSS held in the first `length` bytes of the file as existing
+ * by `g->proving`.  A revision that cannot be read proves nothing of what was
+ * in it. */
+static GPDF_Result from_revision(
+    Gathered * g, const GPDF_TrustOptions * options, uint64_t length) {
+  GPDF_Doc * doc = g->doc;
+  GPDF_Source * slice = NULL;
+  GPDF_Doc * was = NULL;
+  GPDF_LoadOptions load = {0};
+  load.limits = &doc->limits;
+  load.password = options->password;
+  load.password_length = options->password_length;
+  GPDF_Result result =
+      gpdf_source_create_slice(g->allocator, doc->source, length, &slice);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_load(g->allocator, slice, &load, &was);
+  }
+  if (result == GPDF_OK && !gpdf_doc_is_repaired(was)) {
+    g->doc = was;
+    result = from_dss(g);
+    g->doc = doc;
+  }
+  gpdf_doc_free(was);
+  gpdf_source_destroy(slice);
+  return result == GPDF_ERR_OOM || result == GPDF_ERR_LIMIT ||
+          result == GPDF_ERR_IO
+      ? result
+      : GPDF_OK;
+}
+
+/*
+ * The chain of document time-stamps, from the outermost in: an authority that
+ * no accepted time-stamp covers is judged at the caller's time, and each other
+ * at the time of the earliest accepted one over it.  One accepted then proves
+ * that what is under it existed: the evidence of the revision it signed, of
+ * the signature asked about (`signature_cms` and `signature_stamp`, which end
+ * at `end`) and of the time-stamps inside it.
+ */
+static GPDF_Result follow_stamps(Gathered * g,
+    const GPDF_TrustOptions * options, Stamps * stamps,
+    const GCERT_Cms * signature_cms, const GCERT_Cms * signature_stamp,
+    uint64_t end) {
+  GPDF_Result result = GPDF_OK;
+  for (size_t i = 0; result == GPDF_OK && i < stamps->count; i++) {
+    Stamp * stamp = &stamps->at[i];
+    const int64_t at = proof_of(stamps, stamp->covered);
+    if (!stamp->sound || claims_too_late(options, stamp->time, at)) {
+      continue;
+    }
+    GPDF_TrustReport authority;
+    memset(&authority, 0, sizeof authority);
+    result = judge(g, options, stamp->certificate, stamp->certificate_len, at,
+        &authority);
+    if (result == GPDF_OK && authority.trust == GPDF_TRUST_TRUSTED) {
+      stamp->proof = earlier_of(stamp->time, at);
+      stamps->unchecked |= authority.revocation_unchecked;
+      g->proving = stamp->proof;
+      result = from_revision(g, options, stamp->covered);
+      if (result == GPDF_OK && end && end <= stamp->gap) {
+        if (signature_cms) {
+          result = from_message(g, signature_cms);
+        }
+        if (result == GPDF_OK && signature_stamp) {
+          result = from_message(g, signature_stamp);
+        }
+      }
+      for (size_t k = i + 1; result == GPDF_OK && k < stamps->count; k++) {
+        if (stamps->at[k].token && stamps->at[k].covered <= stamp->gap) {
+          result = from_message(g, stamps->at[k].token);
+        }
+      }
+      g->proving = 0;
+    }
+    gpdf_trust_report_clear(&authority);
+  }
+  return result;
+}
+
+static void stamps_clear(Stamps * stamps, const GPDF_Allocator * allocator) {
+  for (size_t i = 0; i < stamps->count; i++) {
+    allocator->free_fn(allocator->ctx, stamps->at[i].certificate);
+    gcert_cms_free(stamps->at[i].token);
+  }
+  allocator->free_fn(allocator->ctx, stamps);
+}
+
+/* ---- Trust -------------------------------------------------------------- */
+
 GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
     const GPDF_TrustOptions * options, GPDF_TrustReport * out) {
   if (out) {
     memset(out, 0, sizeof *out);
   }
   if (!doc || !options || !out || !options->anchors ||
-      (options->evidence_count && !options->evidence)) {
+      (options->evidence_count && !options->evidence) ||
+      (options->password_length && !options->password)) {
     return GPDF_ERR_INVALID;
   }
   GPDF_SignatureReport signer;
@@ -355,12 +595,14 @@ GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
   }
   const GPDF_Allocator * allocator = doc->allocator;
   Gathered * g = allocator->calloc_fn(allocator->ctx, 1, sizeof *g);
+  Stamps * stamps = allocator->calloc_fn(allocator->ctx, 1, sizeof *stamps);
   GCERT_Cms * cms = NULL;
   GCERT_Cms * token = NULL;
-  if (!g) {
+  if (!g || !stamps) {
     result = GPDF_ERR_OOM;
   } else {
     g->doc = doc;
+    g->allocator = allocator;
     for (size_t i = 0;
         result == GPDF_OK && i < options->evidence_count; i++) {
       const GPDF_Evidence * e = &options->evidence[i];
@@ -373,42 +615,45 @@ GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
         signature.format == GPDF_SIGNATURE_X509_RSA_SHA1) {
       result = from_cert_entry(g, signature.dictionary);
     } else if (result == GPDF_OK) {
-      const GPDF_Object * contents = NULL;
-      const uint8_t * message = NULL;
-      size_t length = 0;
-      result = gpdf_doc_entry_of(
-          doc, signature.dictionary, "Contents", &contents);
-      if (result == GPDF_OK &&
-          gpdf_object_string(contents, &message, &length) == GPDF_OK) {
-        const GCERT_Result made = gcert_cms_parse(allocator, message, length,
-            GCERT_CMS_ZERO_PADDED, NULL, &cms);
-        result = made == GCERT_ERR_OOM ? GPDF_ERR_OOM
-            : made == GCERT_OK         ? from_message(g, cms)
-                                       : GPDF_OK;
-        if (result == GPDF_OK && made == GCERT_OK && options->at_stamp) {
-          result = from_stamp(g, cms, &token);
-        }
+      result = message_of(doc, signature.dictionary, &cms);
+      if (result == GPDF_OK && cms) {
+        result = from_message(g, cms);
+      }
+      if (result == GPDF_OK && cms && options->at_stamp) {
+        result = from_stamp(g, cms, &token);
+      }
+    }
+    const size_t from_file = g->from_file;
+    /* Where what the signature signed, and its message, end. */
+    const uint64_t end = signer.problems ? 0 : signer.covered;
+    if (result == GPDF_OK && options->at_stamp) {
+      result = find_stamps(g, options, index, stamps);
+      if (result == GPDF_OK) {
+        result = follow_stamps(g, options, stamps, cms, token, end);
       }
     }
     if (result == GPDF_OK) {
-      out->from_file = g->from_file;
+      out->from_file = from_file;
       /* A time-stamp says when only once its authority is trusted. */
-      int64_t at = 0;
+      int64_t at = end ? proof_of(stamps, end) : 0;
       GPDF_Trust authority = GPDF_TRUST_NOT_CHECKED;
       bool unchecked = false;
       if (options->at_stamp &&
           signature.format != GPDF_SIGNATURE_TIMESTAMP && signer.stamped &&
           !signer.stamp_problems && !signer.stamp_weaknesses &&
           signer.stamp_certificate && signer.stamp_time > 0 &&
-          signer.stamp_time <= options->time) {
+          signer.stamp_time <= options->time &&
+          !claims_too_late(options, signer.stamp_time, at)) {
         GPDF_TrustReport stamp;
         memset(&stamp, 0, sizeof stamp);
         result = judge(g, options, signer.stamp_certificate,
-            signer.stamp_certificate_len, 0, &stamp);
+            signer.stamp_certificate_len, at, &stamp);
         if (result == GPDF_OK) {
           authority = stamp.trust;
-          unchecked = stamp.revocation_unchecked;
-          at = authority == GPDF_TRUST_TRUSTED ? signer.stamp_time : 0;
+          if (authority == GPDF_TRUST_TRUSTED) {
+            unchecked = stamp.revocation_unchecked;
+            at = earlier_of(signer.stamp_time, at);
+          }
         }
         gpdf_trust_report_clear(&stamp);
       }
@@ -419,13 +664,22 @@ GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
       if (result == GPDF_OK) {
         out->stamp_trust = authority;
         out->at_stamp = at != 0;
-        out->revocation_unchecked |= at && unchecked;
+        out->revocation_unchecked |= at && (unchecked || stamps->unchecked);
+        for (size_t i = 0; i < stamps->count; i++) {
+          if (stamps->at[i].proof) {
+            out->document_stamps++;
+          } else {
+            out->document_stamps_refused++;
+          }
+        }
       }
     }
-    for (size_t i = 0; i < g->held_count; i++) {
-      gpdf_decoded_clear(&g->held[i], allocator);
-    }
-    allocator->free_fn(allocator->ctx, g);
+  }
+  if (g) {
+    gathered_free(g);
+  }
+  if (stamps) {
+    stamps_clear(stamps, allocator);
   }
   gcert_cms_free(token);
   gcert_cms_free(cms);

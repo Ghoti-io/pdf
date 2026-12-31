@@ -40,9 +40,19 @@
  * once the stamping authority is itself trusted at the caller's time: was the
  * signer's path valid then, and was none of it revoked by then?  A
  * certificate that has lapsed or been revoked since does not unmake the
- * signature.  The evidence is what the caller and the file hold.  No document
- * time-stamp is read as proof of when that evidence existed, so the
- * certification authorities have still to be in force at the caller's time.
+ * signature.  The evidence is what the caller and the file hold.
+ *
+ * Document time-stamps (`ETSI.RFC3161`) then count too (PAdES B-LTA).  One
+ * that verifies over the bytes it covers, and whose authority is trusted,
+ * proves that those bytes existed at its time: a signature wholly among them
+ * is judged no later than that, and the evidence the file held among them is
+ * known to be that old, so that it still counts once the authority that
+ * issued it has lapsed.  An authority whose time-stamp no accepted one covers
+ * is judged at the caller's time; each other is judged at the time of the
+ * earliest accepted one over it.  A time-stamp that fails, is weak, is not
+ * trusted, or claims a time after one over it proves nothing, and the others
+ * are followed without it.  Without such proof the certification authorities
+ * have still to be in force at the caller's time.
  */
 
 #ifndef GHOTI_IO_GPDF_TRUST_H
@@ -95,8 +105,14 @@ typedef struct GPDF_TrustOptions {
   size_t evidence_count;
   /** NULL for the defaults, under which missing evidence is not trust. */
   const GCERT_RevocationPolicy * policy;
-  /** Judge a time-stamped signature as of its time-stamp. */
+  /** Judge a signature as of its time-stamp, and follow the document
+   * time-stamps. */
   bool at_stamp;
+  /** The password the document was loaded with, where it has one: with
+   * `at_stamp` the file is read again as each time-stamp saw it.  Without it
+   * an encrypted file's evidence is not proven old. */
+  const char * password;
+  size_t password_length;
 } GPDF_TrustOptions;
 
 /** What ::gpdf_doc_signature_trust found. */
@@ -118,8 +134,14 @@ typedef struct GPDF_TrustReport {
   bool at_stamp;
   /** What was made of the stamping authority, where GPDF_TrustOptions asked
    * and there is a sound time-stamp to ask about; otherwise
-   * ::GPDF_TRUST_NOT_CHECKED. */
+   * ::GPDF_TRUST_NOT_CHECKED.  This is the time-stamp within the signature;
+   * document time-stamps are counted below. */
   GPDF_Trust stamp_trust;
+  /** Where GPDF_TrustOptions::at_stamp asked: the file's other document
+   * time-stamps that were accepted as proof of what they cover, and those
+   * that were not. */
+  size_t document_stamps;
+  size_t document_stamps_refused;
 } GPDF_TrustReport;
 
 /**
@@ -128,7 +150,8 @@ typedef struct GPDF_TrustReport {
  * it says; release it with ::gpdf_trust_report_clear.
  *
  * @return ::GPDF_ERR_LIMIT for more certificates or evidence than one check
- *   takes (128 certificates, 256 pairs of evidence and certificate).
+ *   takes (128 certificates, 256 pairs of evidence and certificate), or more
+ *   than 32 document time-stamps with `at_stamp`.
  */
 GPDF_API GPDF_Result gpdf_doc_signature_trust(GPDF_Doc * doc, size_t index,
     const GPDF_TrustOptions * options, GPDF_TrustReport * out);

@@ -79,7 +79,8 @@ The library has not had its first release, so any of this can still change.
 - Judging a signer's certificate
   ([`trust.h`](include/ghoti.io/pdf/trust.h)): a path to an anchor you give,
   and evidence that it was not revoked, from you or from the file, with a list
-  of what is missing. Nothing is fetched.
+  of what is missing. A signature can be judged as of its time-stamp, through
+  a chain of document time-stamps. Nothing is fetched.
 - Saying what later saves changed after a signature
   ([`changes.h`](include/ghoti.io/pdf/changes.h)): permitted by the
   certification, forbidden, or not recognized, which is never counted as

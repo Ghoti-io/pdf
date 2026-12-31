@@ -452,7 +452,7 @@ struct Judged {
     gcert_revocation_policy_default(&policy);
     policy.soft_fail = soft;
     GPDF_TrustOptions options = {
-        anchors, time, evidence.data(), evidence.size(), &policy, false};
+        anchors, time, evidence.data(), evidence.size(), &policy, false, nullptr, 0};
     EXPECT_EQ(
         gpdf_doc_signature_trust(loaded.doc, 0, &options, &r), GPDF_OK);
     gcert_trust_free(anchors);
@@ -533,7 +533,8 @@ TEST(Trust, NoPathAndNoCertificate) {
                 verified.r.certificate_len, &certificate),
       GCERT_OK);
   GPDF_TrustOptions options = {
-      anchors, certificate.not_before + 3600, nullptr, 0, nullptr, false};
+      anchors, certificate.not_before + 3600, nullptr, 0, nullptr, false,
+      nullptr, 0};
   GPDF_TrustReport itself = {};
   ASSERT_EQ(
       gpdf_doc_signature_trust(own.doc, 0, &options, &itself), GPDF_OK);
@@ -692,7 +693,7 @@ struct Later {
       evidence.push_back({GPDF_EVIDENCE_CRL, one.data(), one.size()});
     }
     GPDF_TrustOptions options = {anchors, now, evidence.data(),
-        evidence.size(), nullptr, at_stamp};
+        evidence.size(), nullptr, at_stamp, nullptr, 0};
     EXPECT_EQ(
         gpdf_doc_signature_trust(loaded.doc, 0, &options, &r), GPDF_OK);
     gcert_trust_free(anchors);
@@ -750,3 +751,210 @@ TEST(Trust, ATimeStampFromAnUntrustedAuthoritySaysNothing) {
   EXPECT_EQ(early.r.judged_at, early.now);
 }
 
+
+namespace {
+
+/* ---- Document time-stamps ----------------------------------------------- */
+
+/* tools/signatures/make.py lta: a signer that lapsed in 2020, under a CA and
+ * time-stamped by authorities that have lapsed since, judged in 2030. */
+string lta(const string & name) {
+  std::ifstream in("tests/data/signatures/lta/" + name, std::ios::binary);
+  std::ostringstream out;
+  out << in.rdbuf();
+  EXPECT_FALSE(out.str().empty()) << name;
+  return out.str();
+}
+
+const int64_t IN_2030 = INT64_C(1893456000);
+const int64_t FEBRUARY_2020 = INT64_C(1580515200);
+const int64_t JUNE_2021 = INT64_C(1622505600);
+const int64_t JUNE_2024 = INT64_C(1717200000);
+
+struct Kept {
+  GPDF_TrustReport r = {};
+  GPDF_Result result = GPDF_OK;
+
+  Kept(const string & file, const std::vector<string> & held = {},
+      size_t index = 0, bool mid = false, bool tsa = true,
+      int64_t now = IN_2030) {
+    SignedFile loaded(file);
+    GCERT_TrustStore * anchors = nullptr;
+    EXPECT_EQ(gcert_trust_new(nullptr, nullptr, &anchors), GCERT_OK);
+    std::vector<string> names = {"root.der"};
+    if (tsa) {
+      names.push_back("tsa-root.der");
+    }
+    if (mid) {
+      names.push_back("mid-root.der");
+    }
+    for (const string & name : names) {
+      const string root = lta(name);
+      EXPECT_EQ(
+          gcert_trust_add_der(anchors, root.data(), root.size()), GCERT_OK);
+    }
+    std::vector<string> bytes;
+    for (const string & name : held) {
+      bytes.push_back(lta(name));
+    }
+    std::vector<GPDF_Evidence> evidence;
+    for (const string & one : bytes) {
+      evidence.push_back({GPDF_EVIDENCE_CRL, one.data(), one.size()});
+    }
+    GPDF_TrustOptions options = {anchors, now, evidence.data(),
+        evidence.size(), nullptr, true, nullptr, 0};
+    result = gpdf_doc_signature_trust(loaded.doc, index, &options, &r);
+    gcert_trust_free(anchors);
+  }
+  ~Kept() {
+    gpdf_trust_report_clear(&r);
+  }
+};
+
+/* The `index`th signature's covered length. */
+uint64_t covered_by(const string & file, size_t index) {
+  SignedFile loaded(file);
+  GPDF_Signature s = {};
+  EXPECT_EQ(gpdf_doc_signature(loaded.doc, index, &s), GPDF_OK);
+  return s.byte_range[2] + s.byte_range[3];
+}
+
+} // namespace
+
+TEST(Lta, TheChainKeepsALapsedSignatureGood) {
+  Kept k(lta("lta.pdf"));
+  ASSERT_EQ(k.result, GPDF_OK);
+  EXPECT_EQ(k.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_EQ(k.r.stamp_trust, GPDF_TRUST_TRUSTED);
+  EXPECT_TRUE(k.r.at_stamp);
+  EXPECT_EQ(k.r.judged_at, FEBRUARY_2020);
+  EXPECT_EQ(k.r.document_stamps, 2u);
+  EXPECT_EQ(k.r.document_stamps_refused, 0u);
+  EXPECT_FALSE(k.r.revocation_unchecked);
+}
+
+TEST(Lta, EachDocumentTimeStampIsJudgedAtTheNextOne) {
+  /* The inner one's authority lapsed in 2025; the outer one's has not. */
+  Kept inner(lta("lta.pdf"), {}, 1);
+  EXPECT_EQ(inner.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_TRUE(inner.r.at_stamp);
+  EXPECT_EQ(inner.r.judged_at, JUNE_2024);
+  Kept outer(lta("lta.pdf"), {}, 2);
+  EXPECT_EQ(outer.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_FALSE(outer.r.at_stamp);
+  EXPECT_EQ(outer.r.judged_at, IN_2030);
+}
+
+TEST(Lta, EvidenceAddedAfterTheStampsIsNotTakenForOlder) {
+  /* The same lists, appended after both: the CA that issued the signer's has
+   * lapsed, and nothing shows its list existed while it had not. */
+  Kept k(lta("late.pdf"));
+  EXPECT_EQ(k.r.document_stamps, 2u);
+  EXPECT_EQ(k.r.judged_at, FEBRUARY_2020);
+  EXPECT_EQ(k.r.trust, GPDF_TRUST_UNKNOWN_REVOCATION);
+  /* Nor does the caller's own copy of them count as old. */
+  Kept held(lta("late.pdf"), {"ca.crl", "root.crl"});
+  EXPECT_EQ(held.r.trust, GPDF_TRUST_UNKNOWN_REVOCATION);
+}
+
+TEST(Lta, ARevocationBeforeTheNextStampBreaksTheLink) {
+  Kept before(lta("lta.pdf"), {"tsa2-revoked-before.crl"});
+  EXPECT_EQ(before.r.document_stamps, 1u);
+  EXPECT_EQ(before.r.document_stamps_refused, 1u);
+  /* The signature time-stamp's own authority lapsed in 2022, and only the
+   * refused one reached back to it. */
+  EXPECT_EQ(before.r.stamp_trust, GPDF_TRUST_EXPIRED);
+  EXPECT_NE(before.r.trust, GPDF_TRUST_TRUSTED);
+  EXPECT_EQ(before.r.judged_at, JUNE_2024);
+  Kept after(lta("lta.pdf"), {"tsa2-revoked-after.crl"});
+  EXPECT_EQ(after.r.document_stamps, 2u);
+  EXPECT_EQ(after.r.trust, GPDF_TRUST_TRUSTED);
+  /* The outermost has nothing over it: revoked is revoked. */
+  Kept outermost(lta("lta.pdf"), {"tsa3-revoked.crl"});
+  EXPECT_EQ(outermost.r.document_stamps, 0u);
+  EXPECT_EQ(outermost.r.trust, GPDF_TRUST_EXPIRED);
+  EXPECT_FALSE(outermost.r.at_stamp);
+}
+
+TEST(Lta, ASignerRevokedBeforeItsTimeStampStaysRevoked) {
+  Kept before(lta("lta.pdf"), {"signer-revoked-before.crl"});
+  EXPECT_EQ(before.r.trust, GPDF_TRUST_REVOKED);
+  Kept after(lta("lta.pdf"), {"signer-revoked-after.crl"});
+  EXPECT_EQ(after.r.trust, GPDF_TRUST_TRUSTED);
+  /* The same where the file holds the list. */
+  EXPECT_EQ(Kept(lta("revoked-before.pdf")).r.trust, GPDF_TRUST_REVOKED);
+  EXPECT_EQ(Kept(lta("revoked-after.pdf")).r.trust, GPDF_TRUST_TRUSTED);
+}
+
+TEST(Lta, AnUntrustedStampInTheMiddleIsPassedOver) {
+  Kept without(lta("mid.pdf"));
+  EXPECT_EQ(without.r.document_stamps, 2u);
+  EXPECT_EQ(without.r.document_stamps_refused, 1u);
+  EXPECT_EQ(without.r.trust, GPDF_TRUST_TRUSTED);
+  /* Where only it reached back while the one below was in force, the chain
+   * breaks without it. */
+  Kept broken(lta("mid-needed.pdf"));
+  EXPECT_EQ(broken.r.document_stamps, 1u);
+  EXPECT_EQ(broken.r.document_stamps_refused, 2u);
+  EXPECT_EQ(broken.r.trust, GPDF_TRUST_EXPIRED);
+  Kept anchored(lta("mid-needed.pdf"), {}, 0, true);
+  EXPECT_EQ(anchored.r.document_stamps, 3u);
+  EXPECT_EQ(anchored.r.trust, GPDF_TRUST_TRUSTED);
+}
+
+TEST(Lta, AStampThatClaimsALaterTimeThanOneOverItIsRefused) {
+  Kept k(lta("disorder.pdf"));
+  EXPECT_EQ(k.r.document_stamps, 1u);
+  EXPECT_EQ(k.r.document_stamps_refused, 1u);
+  EXPECT_EQ(k.r.trust, GPDF_TRUST_TRUSTED);
+  Kept inner(lta("disorder.pdf"), {}, 1);
+  EXPECT_EQ(inner.r.judged_at, INT64_C(1622505600));
+}
+
+TEST(Lta, WeakAndUnknownDigestsProveNothing) {
+  for (const string name : {"sha1.pdf", "sha224.pdf"}) {
+    Kept k(lta(name));
+    EXPECT_EQ(k.r.document_stamps, 0u) << name;
+    EXPECT_EQ(k.r.document_stamps_refused, 2u) << name;
+    EXPECT_EQ(k.r.trust, GPDF_TRUST_EXPIRED) << name;
+  }
+}
+
+TEST(Lta, AStampWhoseBytesWereChangedProvesNothing) {
+  const string file = lta("lta.pdf");
+  /* A byte only the outer stamp covers, in the inner stamp's own value. */
+  const uint64_t inner = covered_by(file, 1);
+  const size_t at = file.rfind("/Contents <", inner) + 11 + 40;
+  ASSERT_LT(at, inner);
+  string changed = file;
+  changed[at] = changed[at] == '0' ? '1' : '0';
+  Kept k(changed);
+  EXPECT_EQ(k.r.document_stamps, 0u);
+  EXPECT_NE(k.r.trust, GPDF_TRUST_TRUSTED);
+}
+
+TEST(Lta, AStampWhoseByteRangeIsNotItsOwnProvesNothing) {
+  string changed = lta("lta.pdf");
+  /* The outer stamp's /ByteRange, the last in the file: move where the gap
+   * starts. */
+  const size_t range = changed.rfind("/ByteRange");
+  ASSERT_NE(range, string::npos);
+  const size_t first = changed.find_first_of("123456789", range + 14);
+  const size_t last = changed.find(' ', first) - 1;
+  changed[last] = changed[last] == '0' ? '1' : char(changed[last] - 1);
+  Kept k(changed);
+  EXPECT_EQ(k.r.document_stamps, 0u);
+  EXPECT_EQ(k.r.trust, GPDF_TRUST_EXPIRED);
+}
+
+TEST(Lta, AnUntrustedChainSaysNothing) {
+  Kept k(lta("lta.pdf"), {}, 0, false, false);
+  EXPECT_EQ(k.r.document_stamps, 0u);
+  EXPECT_EQ(k.r.trust, GPDF_TRUST_EXPIRED);
+  EXPECT_FALSE(k.r.at_stamp);
+  /* A clock before the outer stamp does not reach forward to it. */
+  Kept early(lta("lta.pdf"), {}, 0, false, true, JUNE_2021 + 86400);
+  EXPECT_EQ(early.r.document_stamps, 1u);
+  EXPECT_EQ(early.r.document_stamps_refused, 1u);
+  EXPECT_EQ(early.r.trust, GPDF_TRUST_TRUSTED);
+}

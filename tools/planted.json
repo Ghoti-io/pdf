@@ -2968,8 +2968,8 @@
   {
     "id": "trust-stamp-untrusted-authority-believed",
     "file": "doc/trust.c",
-    "find": "at = authority == GPDF_TRUST_TRUSTED ? signer.stamp_time : 0;",
-    "replace": "at = signer.stamp_time;",
+    "find": "if (authority == GPDF_TRUST_TRUSTED) {",
+    "replace": "if (true) {",
     "tests": [
       "testSignature"
     ]
@@ -2977,8 +2977,8 @@
   {
     "id": "trust-stamp-time-unused",
     "file": "doc/trust.c",
-    "find": "at = authority == GPDF_TRUST_TRUSTED ? signer.stamp_time : 0;",
-    "replace": "at = 0;",
+    "find": "at = earlier_of(signer.stamp_time, at);",
+    "replace": "(void)0;",
     "tests": [
       "testSignature"
     ]
@@ -2995,8 +2995,8 @@
   {
     "id": "trust-stamp-later-than-the-clock",
     "file": "doc/trust.c",
-    "find": "signer.stamp_time <= options->time) {",
-    "replace": "true) {",
+    "find": "signer.stamp_time <= options->time &&",
+    "replace": "true &&",
     "tests": [
       "testSignature"
     ]
@@ -3173,5 +3173,14 @@
   {"id": "pdfa1-info-author", "file": "doc/pdfa_xmp.c", "find": "if (kind == SEQ && v->count != 1) {", "replace": "if (0) {", "tests": ["testPdfa"]},
   {"id": "pdfa1-xmp-2004", "file": "doc/pdfa_xmp.c", "find": "return strcmp(name, \"Label\") && strcmp(name, \"Rating\");", "replace": "return true;", "tests": ["testPdfa"]},
   {"id": "pdfa1-gps", "file": "doc/pdfa_xmp.c", "find": "s[4] >= '0' && s[4] <= '9' && s[5]", "replace": "s[5]", "tests": ["testPdfa"]},
-  {"id": "pdfa1-supplemental", "file": "doc/pdfa_xmp.c", "find": "    right = v->kind == SIMPLE;\n  }\n  else if (strcmp", "replace": "    right = true;\n  }\n  else if (strcmp", "tests": ["testPdfa"]}
+  {"id": "pdfa1-supplemental", "file": "doc/pdfa_xmp.c", "find": "    right = v->kind == SIMPLE;\n  }\n  else if (strcmp", "replace": "    right = true;\n  }\n  else if (strcmp", "tests": ["testPdfa"]},
+ {"id": "lta-evidence-never-proven", "file": "doc/trust.c", "find": "travelling[i].proven_at = g->proofs[i].proven;", "replace": "travelling[i].proven_at = 0;", "tests": ["testSignature"]},
+ {"id": "lta-evidence-proven-by-whole-file", "file": "doc/trust.c", "find": "result = from_revision(g, options, stamp->covered);", "replace": "result = from_revision(g, options, g->doc->source->size);", "tests": ["testSignature"]},
+ {"id": "lta-inner-judged-at-present", "file": "doc/trust.c", "find": "const int64_t at = proof_of(stamps, stamp->covered);", "replace": "const int64_t at = 0;", "tests": ["testSignature"]},
+ {"id": "lta-proof-is-the-outer-time", "file": "doc/trust.c", "find": "stamp->proof = earlier_of(stamp->time, at);", "replace": "stamp->proof = at ? at : stamp->time;", "tests": ["testSignature"]},
+ {"id": "lta-untrusted-stamp-accepted", "file": "doc/trust.c", "find": "result == GPDF_OK && authority.trust == GPDF_TRUST_TRUSTED", "replace": "result == GPDF_OK && authority.trust != GPDF_TRUST_NOT_CHECKED", "tests": ["testSignature"]},
+ {"id": "lta-weak-stamp-accepted", "file": "doc/trust.c", "find": "!report.weaknesses &&\n        report.stamped && !report.stamp_problems &&\n        !report.stamp_weaknesses &&", "replace": "report.stamped && !report.stamp_problems &&", "tests": ["testSignature"]},
+ {"id": "lta-order-not-checked", "file": "doc/trust.c", "find": "return proof && time > proof && time - proof > skew;", "replace": "return false && proof && time > proof && time - proof > skew;", "tests": ["testSignature"]},
+ {"id": "lta-signature-stamp-judged-at-present", "file": "doc/trust.c", "find": "signer.stamp_certificate_len, at, &stamp);", "replace": "signer.stamp_certificate_len, 0, &stamp);", "tests": ["testSignature"]},
+ {"id": "lta-future-stamp-used", "file": "doc/trust.c", "find": "report.stamp_time > 0 && report.stamp_time <= options->time;", "replace": "report.stamp_time > 0;", "tests": ["testSignature"]}
 ]
