@@ -228,6 +228,48 @@ static size_t hexadecimal(File * f, const uint8_t * p, size_t n, size_t at) {
   return at + 1;
 }
 
+/* A real number's magnitude against the limits, by its digits: the power of
+ * ten of the first that is not zero, and the first eight from there. */
+static void real(File * f, const uint8_t * p, size_t length) {
+  size_t i = p[0] == '+' || p[0] == '-';
+  long point = -1;
+  long first = -1;
+  long digits = 0;
+  uint32_t leading = 0;
+  int taken = 0;
+  for (; i < length; i++) {
+    if (p[i] == '.' && point < 0) {
+      point = digits;
+    }
+    else if (p[i] < '0' || p[i] > '9') {
+      return;
+    }
+    else {
+      if (first < 0 && p[i] != '0') {
+        first = digits;
+      }
+      if (first >= 0 && taken < 8) {
+        leading = 10 * leading + (uint32_t)(p[i] - '0');
+        taken++;
+      }
+      digits++;
+    }
+  }
+  if (point < 0 || first < 0) {
+    return;
+  }
+  for (; taken < 8; taken++) {
+    leading *= 10;
+  }
+  const long power = point - first - 1;
+  if (power > 38 || (power == 38 && leading > 34030000)) {
+    found(f, "6.1.13", 2);
+  }
+  if (power < -38 || (power == -38 && leading < 11750000)) {
+    found(f, "6.1.13", 5);
+  }
+}
+
 /* A token that is a whole number beyond 32 bits. */
 static void number(File * f, const uint8_t * p, size_t length) {
   size_t i = p[0] == '+' || p[0] == '-';
@@ -237,6 +279,7 @@ static void number(File * f, const uint8_t * p, size_t length) {
   }
   for (; i < length; i++) {
     if (p[i] < '0' || p[i] > '9') {
+      real(f, p, length);
       return;
     }
     if (value <= INT64_C(1) << 40) {
@@ -428,6 +471,35 @@ static int by_offset(const void * a, const void * b) {
   return (x > y) - (x < y);
 }
 
+/* Nothing follows the last end-of-file marker but one end of line. */
+static void tail(File * f) {
+  const uint64_t size = f->doc->source->size;
+  const size_t length = size < 4096 ? (size_t)size : 4096;
+  gpdf_View view;
+  if (gpdf_source_view(f->doc->source, f->doc->allocator, size - length,
+          length, &view) != GPDF_OK) {
+    f->result = GPDF_ERR_IO;
+    return;
+  }
+  const uint8_t * end = view.data;
+  bool marked = false;
+  for (size_t i = view.length; i >= 5 && !marked; i--) {
+    if (memcmp(end + i - 5, "%%EOF", 5)) {
+      continue;
+    }
+    const size_t after = view.length - i;
+    marked = true;
+    if (after > 2 || (after >= 1 && end[i] != '\r' && end[i] != '\n') ||
+        (after == 2 && (end[i] != '\r' || end[i + 1] != '\n'))) {
+      found(f, "6.1.3", 3);
+    }
+  }
+  if (!marked) {
+    found(f, "6.1.3", 3);
+  }
+  gpdf_view_release(&view, f->doc->allocator);
+}
+
 GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report) {
   File f = {doc, report, GPDF_OK, {0, 0}, GPDF_NO_PAGE, false};
   const GPDF_Object * trailer = gpdf_doc_trailer(doc);
@@ -443,11 +515,15 @@ GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report) {
   if (gpdf_dictionary_find(trailer, "Encrypt")) {
     found(&f, "6.1.3", 2);
   }
+  if (doc->slot_count > UINT32_C(8388608)) {
+    found(&f, "6.1.13", 7);
+  }
   /* A document made rather than loaded has no bytes of its own. */
   if (!doc->source || !doc->source->size || doc->own_bytes) {
     return f.result;
   }
   header(&f);
+  tail(&f);
   for (size_t i = 0; i < doc->section_count; i++) {
     table(&f, doc->base + doc->sections[i]);
   }

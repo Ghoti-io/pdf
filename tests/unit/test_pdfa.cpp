@@ -289,7 +289,13 @@ TEST(Pdfa, Images) {
   BREAKS(with("/Interpolate true"), "6.2.8-3");
   KEEPS(with("/Interpolate false"), "6.2.8-3");
   BREAKS(with("/Intent /Odd"), "6.2.6-1");
-  BREAKS(with("/ImageMask true"), "6.2.8-4");
+  BREAKS(with("/ImageMask true"), "6.2.8-5");
+  BREAKS(page_of("/I Do", "/XObject <</I 5 0 R>>",
+             {stream("/Subtype /Image /Width 1 /Height 1 /BitsPerComponent 3 "
+                     "/ColorSpace /DeviceGray",
+                 "a")}),
+      "6.2.8-4");
+  KEEPS(with(""), "6.2.8-4");
   BREAKS(page_of("BI /W 1 /H 1 /IM true /I true ID a EI", ""), "6.2.8-3");
   BREAKS(page_of("BI /W 1 /H 1 /IM true /F /LZW ID a EI", ""), "6.1.10-1");
   KEEPS(page_of("BI /W 1 /H 1 /IM true /F /Fl ID a EI", ""), "6.1.10-1");
@@ -769,6 +775,159 @@ TEST(Pdfa, TheIdentification) {
   KEEPS(with("pdfaid:rev=\"2020\""), "6.6.4-1");
   BREAKS(with("pdfaid:rev=\"2020\""), "6.6.4-2");
   KEEPS(claim("02", "B"), "6.6.4-2");
+}
+
+TEST(Pdfa, TheEndAndTheNumbers) {
+  const string good = page_of("", "");
+  KEEPS(good, "6.1.3-3");
+  KEEPS(good.substr(0, good.size() - 1), "6.1.3-3");
+  KEEPS(good.substr(0, good.size() - 1) + "\r\n", "6.1.3-3");
+  BREAKS(good + "\n", "6.1.3-3");
+  BREAKS(good + "x", "6.1.3-3");
+  BREAKS(good.substr(0, good.size() - 1) + "\r\nx", "6.1.3-3");
+  const string huge = "4" + string(38, '0') + ".0";
+  const string most = "3" + string(38, '0') + ".0";
+  const string tiny = "0." + string(38, '0') + "1";
+  const string least = "0." + string(37, '0') + "2";
+  BREAKS(page_of(huge + " w", ""), "6.1.13-2");
+  KEEPS(page_of(most + " -0.0 w", ""), "6.1.13-2");
+  BREAKS(page_of("-" + tiny + " w", ""), "6.1.13-5");
+  KEEPS(page_of(least + " 0.000 w", ""), "6.1.13-5");
+  BREAKS(page_of("", "", {}, "/X " + huge), "6.1.13-2");
+  BREAKS(page_of("", "", {}, "/X " + tiny), "6.1.13-5");
+}
+
+TEST(Pdfa, FiltersAndProfiles) {
+  const auto filtered = [](const string & entries) {
+    return page_of("", "", {stream(entries, "")}, "/X 5 0 R");
+  };
+  BREAKS(filtered("/Filter /LZWDecode"), "6.1.7.2-1");
+  BREAKS(filtered("/Filter [/FlateDecode /Fl]"), "6.1.7.2-1");
+  KEEPS(filtered("/Filter [/ASCII85Decode /FlateDecode]"), "6.1.7.2-1");
+  KEEPS(filtered("/Filter /Crypt"), "6.1.7.2-1");
+  KEEPS(filtered("/Filter /Crypt /DecodeParms <</Name /Identity>>"),
+      "6.1.7.2-1");
+  BREAKS(filtered("/Filter [/Crypt] /DecodeParms [<</Name /Mine>>]"),
+      "6.1.7.2-1");
+  const auto based = [](const string & kind, const string & space) {
+    return page_of("/A cs", "/ColorSpace <</A [/ICCBased 5 0 R]>>",
+        {profile(kind, space)});
+  };
+  KEEPS(based("spac", "Lab "), "6.2.4.2-1");
+  BREAKS(based("link", "RGB "), "6.2.4.2-1");
+  BREAKS(based("mntr", "HSV "), "6.2.4.2-1");
+  BREAKS(page_of("", "", {profile("mntr", "RGB ")}, "",
+             "/OutputIntents [<</S /GTS_PDFX /DestOutputProfileRef <<>>>>]"),
+      "6.2.3-3");
+  string names = "[/DeviceN [";
+  for (int i = 0; i < 33; i++) {
+    names += "/None ";
+  }
+  BREAKS(page_of("/A cs",
+             "/ColorSpace <</A " + names + "] /DeviceGray null]>>"),
+      "6.1.13-9");
+}
+
+TEST(Pdfa, FontDictionaries) {
+  const auto with = [](const string & font, std::vector<string> more = {}) {
+    std::vector<string> objects = {"<<" + font + ">>"};
+    objects.insert(objects.end(), more.begin(), more.end());
+    return page_of("/F 1 Tf", "/Font <</F 5 0 R>>", objects);
+  };
+  const string whole = "/Type /Font /Subtype /Type1 /BaseFont /A /FirstChar 1 "
+                       "/LastChar 2 /Widths [5 5]";
+  for (int test = 1; test <= 7; test++) {
+    KEEPS(with(whole), "6.2.11.2-" + std::to_string(test));
+  }
+  BREAKS(with("/Subtype /Type1 /BaseFont /A"), "6.2.11.2-1");
+  BREAKS(with("/Type /Font /Subtype /Type2 /BaseFont /A"), "6.2.11.2-2");
+  BREAKS(with("/Type /Font /Subtype /Type1"), "6.2.11.2-3");
+  BREAKS(with("/Type /Font /Subtype /Type1 /BaseFont /A"), "6.2.11.2-4");
+  BREAKS(with("/Type /Font /Subtype /Type1 /BaseFont /A"), "6.2.11.2-5");
+  BREAKS(with("/Type /Font /Subtype /Type1 /BaseFont /A /FirstChar 1 "
+              "/LastChar 3 /Widths [5 5]"),
+      "6.2.11.2-6");
+  KEEPS(with("/Type /Font /Subtype /Type1 /BaseFont /Helvetica"),
+      "6.2.11.2-4");
+  BREAKS(with(whole + " /FontDescriptor <</FontFile3 6 0 R>>",
+             {stream("/Subtype /Type1", "")}),
+      "6.2.11.2-7");
+  const auto composite = [&](const string & info, const string & encoding,
+                             const string & cmap = "") {
+    return with("/Type /Font /Subtype /Type0 /BaseFont /A /DescendantFonts "
+                "[<</Type /Font /Subtype /CIDFontType0 /BaseFont /A "
+                "/CIDSystemInfo <<" +
+            info + ">>>>] /Encoding " + encoding,
+        {stream("/Type /CMap /CIDSystemInfo <<" + cmap + ">>", "")});
+  };
+  const string japan = "/Registry (Adobe) /Ordering (Japan1) /Supplement 2";
+  KEEPS(composite(japan, "/90ms-RKSJ-H"), "6.2.11.3.1-1");
+  KEEPS(composite(japan, "/V"), "6.2.11.3.1-1");
+  BREAKS(composite(japan, "/GBK-EUC-H"), "6.2.11.3.1-1");
+  KEEPS(composite(japan, "/Identity-H"), "6.2.11.3.1-1");
+  BREAKS(composite(japan, "/Nobody-H"), "6.2.11.3.1-1");
+  KEEPS(composite(japan, "6 0 R", japan), "6.2.11.3.1-1");
+  BREAKS(composite(japan, "6 0 R",
+             "/Registry (Adobe) /Ordering (GB1) /Supplement 2"),
+      "6.2.11.3.1-1");
+  BREAKS(composite(japan, "6 0 R",
+             "/Registry (Adobe) /Ordering (Japan1) /Supplement 1"),
+      "6.2.11.3.1-1");
+}
+
+TEST(Pdfa, WhatTheCatalogMayNotHave) {
+  const auto with = [](const string & catalog, const string & page = "") {
+    return page_of("", "", {"<</Type /OCG /Name (a)>>"}, page, catalog);
+  };
+  BREAKS(with("/Requirements []"), "6.11-1");
+  BREAKS(with("/Names <</AlternatePresentations <<>>>>"), "6.10-1");
+  BREAKS(with("", "/PresSteps <<>>"), "6.10-2");
+  const auto layers = [&](const string & d, const string & others = "") {
+    return with("/OCProperties <</OCGs [5 0 R] /D <<" + d + ">> " + others +
+        ">>");
+  };
+  for (int test = 1; test <= 4; test++) {
+    KEEPS(layers("/Name (d) /Order [[5 0 R]]", "/Configs [<</Name (e)>>]"),
+        "6.9-" + std::to_string(test));
+  }
+  BREAKS(layers(""), "6.9-1");
+  BREAKS(layers("/Name (d)", "/Configs [<</Name (d)>>]"), "6.9-2");
+  BREAKS(layers("/Name (d) /Order []"), "6.9-3");
+  BREAKS(layers("/Name (d) /AS []"), "6.9-4");
+  const string note = "/Subtype /Square /Rect [0 0 5 5] /F 4 /AP <</N ";
+  BREAKS(page_of("", "",
+             {"<<" + note + "<</On 6 0 R>>>>>>",
+                 stream("/Subtype /Form /BBox [0 0 1 1]", "")},
+             "/Annots [5 0 R]"),
+      "6.3.3-4");
+}
+
+TEST(Pdfa, EmbeddedFiles) {
+  const auto with = [](const string & keys, const string & data) {
+    return page_of("", "",
+        {"<</Type /Filespec " + keys + " /EF <</F 6 0 R>>>>",
+            stream("/Type /EmbeddedFile", data)},
+        "/X 5 0 R");
+  };
+  const auto claiming = [](const string & part) {
+    return page_of("", "",
+        {stream("/Type /Metadata /Subtype /XML",
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf="
+            "\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+            "<rdf:Description rdf:about=\"\" xmlns:pdfaid="
+            "\"http://www.aiim.org/pdfa/ns/id/\" pdfaid:part=\"" +
+                part + "\"/></rdf:RDF></x:xmpmeta>")},
+        "", "/Metadata 5 0 R");
+  };
+  const string both = "/F (a) /UF (a)";
+  BREAKS(with("/F (a)", claiming("1")), "6.8-2");
+  BREAKS(with("/UF (a)", claiming("1")), "6.8-2");
+  KEEPS(with(both, claiming("1")), "6.8-2");
+  KEEPS(with(both, claiming("1")), "6.8-5");
+  BREAKS(with(both, claiming("3")), "6.8-5");
+  BREAKS(with(both, "not a document"), "6.8-5");
+  /* A claim of part 2 is checked, and this one is not met. */
+  BREAKS(with(both, claiming("2")), "6.8-5");
 }
 
 } // namespace

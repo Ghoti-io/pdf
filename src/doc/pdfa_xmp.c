@@ -1270,6 +1270,13 @@ static void identification(
   if (conformance && strcmp(conformance->prefix, "pdfaid")) {
     found(p, "6.6.4", 5);
   }
+  static const char * const later[] = {"amd", "corr"};
+  for (int i = 0; i < 2; i++) {
+    const Named * named = field(all, PDFAID, later[i]);
+    if (named && strcmp(named->prefix, "pdfaid")) {
+      found(p, "6.6.4", 6 + i);
+    }
+  }
 }
 
 /* Whether the packet's header has a pseudo-attribute named `name`. */

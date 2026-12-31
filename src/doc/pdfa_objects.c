@@ -1,0 +1,350 @@
+/*
+ * Copyright (C) 2026 Corey Pennycuff
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * This file is part of Ghoti.io PDF, free software under version 3 of the
+ * GNU Lesser General Public License; see COPYING.LESSER.
+ */
+
+/*
+ * PDF/A-2: the rules asked of every object the trailer reaches (filters,
+ * numbers, embedded files) and of the signatures.
+ */
+
+#include "pdfa_internal.h"
+#include <ghoti.io/certificate/cms.h>
+#include <ghoti.io/pdf/filter.h>
+#include <ghoti.io/pdf/metadata.h>
+#include <ghoti.io/pdf/object.h>
+#include <ghoti.io/pdf/signature.h>
+#include <ghoti.io/pdf/source.h>
+#include <string.h>
+
+/* How deep documents embedded in documents are read. */
+#define MOST_NESTING 2
+
+typedef struct {
+  const GPDF_Object * object;
+  GPDF_Ref at;
+} Item;
+
+typedef struct {
+  GPDF_Doc * doc;
+  GPDF_PdfaReport * report;
+  GPDF_Result result;
+  unsigned nesting;
+  Item * items;
+  size_t count;
+  size_t room;
+  uint8_t * seen;
+  uint32_t limit;
+} Walk;
+
+static void found(Walk * w, const char * clause, int test, GPDF_Ref at) {
+  if (!gpdf_pdfa_found(w->report, clause, test, at, GPDF_NO_PAGE)) {
+    w->result = GPDF_ERR_OOM;
+  }
+}
+
+static bool stopped(Walk * w, GPDF_Result result) {
+  if (result == GPDF_ERR_OOM || result == GPDF_ERR_IO) {
+    w->result = result;
+  }
+  return result != GPDF_OK;
+}
+
+static void push(Walk * w, const GPDF_Object * object, GPDF_Ref at) {
+  if (!object || w->result != GPDF_OK) {
+    return;
+  }
+  if (w->count == w->room) {
+    const GPDF_Allocator * a = gpdf_doc_allocator(w->doc);
+    const size_t room = w->room ? 2 * w->room : 64;
+    Item * grown = a->realloc_fn(a->ctx, w->items, room * sizeof *grown);
+    if (!grown) {
+      w->result = GPDF_ERR_OOM;
+      return;
+    }
+    w->items = grown;
+    w->room = room;
+  }
+  w->items[w->count].object = object;
+  w->items[w->count++].at = at;
+}
+
+static const GPDF_Object * entry(const GPDF_Object * object, const char * key) {
+  return gpdf_dictionary_find(object, key);
+}
+
+static const GPDF_Object * get(
+    Walk * w, const GPDF_Object * object, const char * key) {
+  const GPDF_Object * out = NULL;
+  if (!entry(object, key) ||
+      stopped(w, gpdf_doc_get(w->doc, entry(object, key), &out))) {
+    return NULL;
+  }
+  return out;
+}
+
+static bool is_name(const GPDF_Object * object, const char * expected) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  return gpdf_object_name(object, &bytes, &length) == GPDF_OK &&
+      length == strlen(expected) && !memcmp(bytes, expected, length);
+}
+
+/* 6.1.7.2: a stream's filters. */
+static void filters(Walk * w, const GPDF_Object * stream, GPDF_Ref at) {
+  static const char * const standard[] = {"ASCIIHexDecode", "ASCII85Decode",
+      "FlateDecode", "RunLengthDecode", "CCITTFaxDecode", "JBIG2Decode",
+      "DCTDecode", "JPXDecode", "Crypt"};
+  const GPDF_Object * chain = get(w, stream, "Filter");
+  const GPDF_Object * parameters = get(w, stream, "DecodeParms");
+  const bool many = gpdf_object_type(chain) == GPDF_OBJECT_ARRAY;
+  const size_t count = many ? gpdf_array_count(chain) : chain ? 1 : 0;
+  for (size_t i = 0; i < count; i++) {
+    const GPDF_Object * one = chain;
+    const GPDF_Object * its = parameters;
+    bool known = false;
+    if (many) {
+      one = NULL;
+      its = NULL;
+      if (stopped(w,
+              gpdf_doc_get(w->doc, gpdf_array_get(chain, i), &one))) {
+        continue;
+      }
+      if (gpdf_array_get(parameters, i)) {
+        (void)stopped(w,
+            gpdf_doc_get(w->doc, gpdf_array_get(parameters, i), &its));
+      }
+    }
+    for (size_t f = 0; f < sizeof standard / sizeof standard[0]; f++) {
+      known = known || is_name(one, standard[f]);
+    }
+    if (is_name(one, "Crypt")) {
+      const GPDF_Object * name = get(w, its, "Name");
+      known = !name || is_name(name, "Identity");
+    }
+    if (!known) {
+      found(w, "6.1.7.2", 1, at);
+    }
+  }
+}
+
+/* Whether a document claims to be PDF/A of part `part`. */
+static bool claims(GPDF_Doc * doc, const char * part) {
+  size_t count = 0;
+  if (gpdf_doc_xmp_property_count(doc, &count) != GPDF_OK) {
+    return false;
+  }
+  for (size_t i = 0; i < count; i++) {
+    GPDF_XmpProperty p;
+    if (gpdf_doc_xmp_property(doc, i, &p) == GPDF_OK && p.name && p.ns &&
+        !strcmp(p.ns, "http://www.aiim.org/pdfa/ns/id/") &&
+        !strcmp(p.name, "part") && p.item_count == 1 && p.items[0]) {
+      return !strcmp(p.items[0], part);
+    }
+  }
+  return false;
+}
+
+/* 6.8: an embedded file is PDF/A-1, taken at its word, or PDF/A-2, which is
+ * checked. */
+static bool conforming(Walk * w, const void * data, size_t length) {
+  const GPDF_Allocator * a = gpdf_doc_allocator(w->doc);
+  GPDF_Source * source = NULL;
+  GPDF_Doc * inner = NULL;
+  GPDF_PdfaReport * report = NULL;
+  bool good = false;
+  GPDF_Result result = gpdf_source_create_memory(a, data, length, &source);
+  if (result == GPDF_OK) {
+    result = gpdf_doc_load(a, source, NULL, &inner);
+  }
+  if (result == GPDF_OK) {
+    if (claims(inner, "1")) {
+      good = true;
+    }
+    else if (claims(inner, "2") && w->nesting < MOST_NESTING) {
+      result = gpdf_pdfa_check_nested(
+          inner, GPDF_PDFA_2B, w->nesting + 1, &report);
+      good = result == GPDF_OK && !gpdf_pdfa_finding_count(report);
+    }
+    else {
+      good = claims(inner, "2");
+    }
+  }
+  if (result == GPDF_ERR_OOM) {
+    w->result = result;
+  }
+  gpdf_pdfa_report_destroy(report);
+  gpdf_doc_free(inner);
+  gpdf_source_destroy(source);
+  return good;
+}
+
+/* 6.8: a file specification with an embedded file. */
+static void embedded(Walk * w, const GPDF_Object * specification,
+    GPDF_Ref at) {
+  const GPDF_Object * files = get(w, specification, "EF");
+  if (!files) {
+    return;
+  }
+  if (!entry(specification, "F") || !entry(specification, "UF")) {
+    found(w, "6.8", 2, at);
+  }
+  const GPDF_Object * stream = get(w, files, "UF");
+  if (!stream) {
+    stream = get(w, files, "F");
+  }
+  if (gpdf_object_type(stream) != GPDF_OBJECT_STREAM) {
+    return;
+  }
+  GPDF_Decoded data;
+  memset(&data, 0, sizeof data);
+  const bool read =
+      !stopped(w, gpdf_doc_stream_decode(w->doc, stream, &data));
+  if (w->result == GPDF_OK && !(read && conforming(w, data.data, data.length))) {
+    found(w, "6.8", 5, at);
+  }
+  gpdf_decoded_clear(&data, gpdf_doc_allocator(w->doc));
+}
+
+static void visit(Walk * w, Item item) {
+  const GPDF_Object * object = item.object;
+  GPDF_ObjectType type = gpdf_object_type(object);
+  if (type == GPDF_OBJECT_REFERENCE) {
+    GPDF_Ref ref = {0, 0};
+    const GPDF_Object * target = NULL;
+    if (gpdf_object_reference(object, &ref) != GPDF_OK ||
+        ref.number >= w->limit || w->seen[ref.number]) {
+      return;
+    }
+    w->seen[ref.number] = 1;
+    if (!stopped(w, gpdf_doc_get(w->doc, object, &target))) {
+      push(w, target, ref);
+    }
+    return;
+  }
+  if (type == GPDF_OBJECT_REAL) {
+    double value = 0;
+    if (gpdf_object_number(object, &value) == GPDF_OK) {
+      const double size = value < 0 ? -value : value;
+      if (size > 3.403e38) {
+        found(w, "6.1.13", 2, item.at);
+      }
+      if (size > 0 && size < 1.175e-38) {
+        found(w, "6.1.13", 5, item.at);
+      }
+    }
+  }
+  else if (type == GPDF_OBJECT_ARRAY) {
+    for (size_t i = 0; i < gpdf_array_count(object); i++) {
+      push(w, gpdf_array_get(object, i), item.at);
+    }
+  }
+  else if (type == GPDF_OBJECT_DICTIONARY || type == GPDF_OBJECT_STREAM) {
+    if (type == GPDF_OBJECT_STREAM) {
+      filters(w, object, item.at);
+    }
+    embedded(w, object, item.at);
+    for (size_t i = 0; i < gpdf_dictionary_count(object); i++) {
+      push(w, gpdf_dictionary_value(object, i), item.at);
+    }
+  }
+}
+
+/* 6.4.3: the message a signature holds, or for the one format that is not a
+ * message, its certificate beside it. */
+static void message(Walk * w, size_t index) {
+  const GPDF_Ref none = {0, 0};
+  GPDF_Signature signature;
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  GCERT_Cms * cms = NULL;
+  if (stopped(w, gpdf_doc_signature(w->doc, index, &signature))) {
+    return;
+  }
+  if (signature.format == GPDF_SIGNATURE_X509_RSA_SHA1) {
+    if (!entry(signature.dictionary, "Cert")) {
+      found(w, "6.4.3", 2, none);
+    }
+    return;
+  }
+  const GPDF_Object * contents = get(w, signature.dictionary, "Contents");
+  if (gpdf_object_string(contents, &bytes, &length) != GPDF_OK) {
+    found(w, "6.4.3", 2, none);
+    return;
+  }
+  const GCERT_Result made = gcert_cms_parse(gpdf_doc_allocator(w->doc), bytes,
+      length, GCERT_CMS_ZERO_PADDED, NULL, &cms);
+  if (made == GCERT_ERR_OOM) {
+    w->result = GPDF_ERR_OOM;
+    return;
+  }
+  if (made != GCERT_OK) {
+    found(w, "6.4.3", 2, none);
+    return;
+  }
+  const GCERT_CmsSignedData * data = gcert_cms_signed_data(cms);
+  if (!data->certificate_count) {
+    found(w, "6.4.3", 2, none);
+  }
+  if (data->signer_count != 1) {
+    found(w, "6.4.3", 3, none);
+  }
+  gcert_cms_free(cms);
+}
+
+static void signatures(Walk * w) {
+  size_t count = 0;
+  uint64_t furthest = 0;
+  bool whole = true;
+  if (stopped(w, gpdf_doc_signature_count(w->doc, &count))) {
+    return;
+  }
+  for (size_t i = 0; i < count && w->result == GPDF_OK; i++) {
+    const GPDF_Ref none = {0, 0};
+    GPDF_SignatureReport report;
+    if (stopped(w, gpdf_doc_signature_verify(w->doc, i, &report))) {
+      continue;
+    }
+    if (report.problems &
+        (GPDF_SIGNATURE_BYTE_RANGE | GPDF_SIGNATURE_GAP)) {
+      found(w, "6.4.3", 1, none);
+    }
+    /* A later signature's bytes follow an earlier one's: the last one must
+     * reach the end. */
+    else if (report.covered >= furthest) {
+      furthest = report.covered;
+      whole = report.whole_file;
+    }
+    gpdf_signature_report_clear(w->doc, &report);
+    message(w, i);
+  }
+  if (!whole) {
+    const GPDF_Ref none = {0, 0};
+    found(w, "6.4.3", 1, none);
+  }
+}
+
+GPDF_Result gpdf_pdfa_check_objects(GPDF_Doc * doc, GPDF_PdfaReport * report,
+    unsigned nesting) {
+  const GPDF_Allocator * a = gpdf_doc_allocator(doc);
+  Walk w = {doc, report, GPDF_OK, nesting, NULL, 0, 0, NULL,
+      gpdf_doc_object_limit(doc)};
+  const GPDF_Ref none = {0, 0};
+  w.seen = a->calloc_fn(a->ctx, w.limit ? w.limit : 1, 1);
+  if (!w.seen) {
+    return GPDF_ERR_OOM;
+  }
+  push(&w, gpdf_doc_trailer(doc), none);
+  while (w.count && w.result == GPDF_OK) {
+    visit(&w, w.items[--w.count]);
+  }
+  if (w.result == GPDF_OK) {
+    signatures(&w);
+  }
+  a->free_fn(a->ctx, w.items);
+  a->free_fn(a->ctx, w.seen);
+  return w.result;
+}

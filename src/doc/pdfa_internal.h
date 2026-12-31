@@ -31,6 +31,15 @@
 bool gpdf_pdfa_found(GPDF_PdfaReport * report, const char * clause, int test,
     GPDF_Ref object, size_t page);
 
+/* gpdf_pdfa_check() of a document embedded `nesting` deep. */
+GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_PdfaLevel level,
+    unsigned nesting, GPDF_PdfaReport ** out);
+
+/* The rules asked of every object the trailer reaches, of the signatures and
+ * of embedded files. */
+GPDF_Result gpdf_pdfa_check_objects(
+    GPDF_Doc * doc, GPDF_PdfaReport * report, unsigned nesting);
+
 /* The rules about how the file is written (6.1). */
 GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_PdfaReport * report);
 

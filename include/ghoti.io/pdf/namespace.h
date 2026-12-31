@@ -271,6 +271,8 @@
 #define gpdf_pdfa_finding GHOTIIO_PDF(gpdf_pdfa_finding)
 #define gpdf_pdfa_report_add GHOTIIO_PDF(gpdf_pdfa_report_add)
 #define gpdf_pdfa_found GHOTIIO_PDF(gpdf_pdfa_found)
+#define gpdf_pdfa_check_nested GHOTIIO_PDF(gpdf_pdfa_check_nested)
+#define gpdf_pdfa_check_objects GHOTIIO_PDF(gpdf_pdfa_check_objects)
 #define gpdf_pdfa_check_file GHOTIIO_PDF(gpdf_pdfa_check_file)
 #define gpdf_pdfa_check_tokens GHOTIIO_PDF(gpdf_pdfa_check_tokens)
 #define gpdf_pdfa_check_metadata GHOTIIO_PDF(gpdf_pdfa_check_metadata)
