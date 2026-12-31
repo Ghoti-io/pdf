@@ -438,6 +438,147 @@ TEST(Pdfa, TheColorPaintedWithUnset) {
   EXPECT_TRUE(gray("/Pattern cs /P scn"));
 }
 
+/** A form XObject of the given content and dictionary entries. */
+string form_of(const string & content, const string & entries = "") {
+  return stream(
+      "/Type /XObject /Subtype /Form /BBox [0 0 9 9] " + entries, content);
+}
+
+const string CALGRAY = "[/CalGray <</WhitePoint [0.95 1 1.09]>>]";
+
+/** Whether `rule` is broken by painting with the one state, then the other,
+ * in either order. */
+bool either_way(const string & first, const string & second,
+    const string & resources, const std::vector<string> & more,
+    const string & rule) {
+  const auto found = [&](const string & a, const string & b) {
+    return has(broken(page_of("q " + a + " Q q " + b + " Q", resources, more)),
+        rule);
+  };
+  const bool one = found(first, second);
+  EXPECT_EQ(found(second, first), one) << first << " | " << second;
+  return one;
+}
+
+TEST(Pdfa, AFormIsJudgedInEachStateItIsPaintedIn) {
+  const string resources =
+      "/XObject <</F 5 0 R /O 6 0 R>> /ColorSpace <</CG " + CALGRAY +
+      " /K [/ICCBased 7 0 R]>> /ExtGState <</H <</ca 0.5>> "
+      "/O <</op true /OP true /OPM 1>> /N <</op false /OP false>>>>";
+  const std::vector<string> more = {form_of("0 0 1 1 re f"),
+      form_of("/F Do", "/Resources <</XObject <</F 5 0 R>>>>"),
+      stream("/N 4", "")};
+  const string set = "/CG cs 0.5 sc ";
+  for (const string name : {"/F Do", "/O Do"}) {
+    EXPECT_FALSE(either_way(
+        set + name, set + name, resources, more, "6.2.4.3-4"));
+    EXPECT_TRUE(
+        either_way(set + name, name, resources, more, "6.2.4.3-4"));
+  }
+  /* Overprinting and the color space it is of come from the caller too. */
+  const string ink = "/K cs 0 0 0 1 sc ";
+  EXPECT_FALSE(either_way(ink + "/N gs /F Do", set + "/O gs /F Do", resources,
+      more, "6.2.4.2-2"));
+  EXPECT_TRUE(either_way(ink + "/N gs /F Do", ink + "/O gs /F Do", resources,
+      more, "6.2.4.2-2"));
+  /* A device color takes the place of that space. */
+  KEEPS(page_of(ink + "/O gs 0 0 0 1 k 0 0 1 1 re f", resources, more),
+      "6.2.4.2-2");
+  /* Text that is not rendered paints nothing. */
+  const std::vector<string> shown = {form_of("BT () Tj ET")};
+  EXPECT_FALSE(either_way("BT 3 Tr ET /F Do", "BT 3 Tr ET /F Do",
+      "/XObject <</F 5 0 R>>", shown, "6.2.4.3-4"));
+  EXPECT_TRUE(either_way("BT 3 Tr ET /F Do", "BT 0 Tr ET /F Do",
+      "/XObject <</F 5 0 R>>", shown, "6.2.4.3-4"));
+  /* The font in force, by the font it is. */
+  const std::vector<string> fonts = {form_of("BT (a) Tj ET"),
+      "<</Type /Font /Subtype /TrueType /BaseFont /A /Encoding "
+      "/WinAnsiEncoding /FontDescriptor <</Flags 32>>>>",
+      "<</Type /Font /Subtype /TrueType /BaseFont /B "
+      "/FontDescriptor <</Flags 32>>>>"};
+  EXPECT_TRUE(either_way("BT /G 1 Tf ET /F Do", "BT /B 1 Tf ET /F Do",
+      "/XObject <</F 5 0 R>> /Font <</G 6 0 R /B 7 0 R>>", fonts,
+      "6.2.11.6-2"));
+}
+
+TEST(Pdfa, AFormTakesItsCallersResources) {
+  const std::vector<string> more = {
+      "<</Type /Pages /Parent 2 0 R>>", form_of("0 0 1 1 re f"),
+      stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 "
+             "/BitsPerComponent 8 /ColorSpace /DeviceGray",
+          "a")};
+  for (const string name : {"6 0 R", "7 0 R"}) {
+    const string plain = "/XObject <</X " + name + ">>";
+    const string meant = plain + " /ColorSpace <</DefaultGray " + CALGRAY + ">>";
+    for (const bool first : {true, false}) {
+      /* A second page, painting the same under other resources. */
+      std::vector<string> objects = {
+          "<</Type /Catalog /Pages 2 0 R>>",
+          "<</Type /Pages /Kids [3 0 R 5 0 R] /Count 2>>",
+          "<</Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R "
+          "/Resources <<" +
+              (first ? meant : plain) + ">>>>",
+          stream("", "/X Do"),
+          "<</Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R "
+          "/Resources <<" +
+              (first ? plain : meant) + ">>>>",
+          more[1], more[2]};
+      BREAKS(file(objects, " /ID [<01> <02>]"), "6.2.4.3-4");
+    }
+  }
+}
+
+TEST(Pdfa, TransparencyIsKeptForEachPageAFormIsOn) {
+  /* Page 1 has a blending space of its own and page 2 none. */
+  const auto two = [](const string & content, const string & resources,
+                       const std::vector<string> & more) {
+    const string page = "<</Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] "
+                        "/Contents 5 0 R /Resources <<" +
+        resources + ">> ";
+    std::vector<string> objects = {"<</Type /Catalog /Pages 2 0 R>>",
+        "<</Type /Pages /Kids [3 0 R 4 0 R] /Count 2>>",
+        page + "/Group <</S /Transparency /CS /DeviceGray>>>>", page + ">>",
+        stream("", content)};
+    objects.insert(objects.end(), more.begin(), more.end());
+    return file(objects, " /ID [<01> <02>]");
+  };
+  const string held = "/Resources <</ExtGState <</H <</ca 0.5>>>>>>";
+  BREAKS(two("/F Do", "/XObject <</F 6 0 R>>",
+             {form_of("/H gs 0 0 1 1 re f", held)}),
+      "6.2.10-2");
+  BREAKS(two("/Pattern cs /P scn 0 0 1 1 re f", "/Pattern <</P 6 0 R>>",
+             {stream("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 "
+                     "/BBox [0 0 1 1] /XStep 1 /YStep 1 " +
+                      held,
+                 "/H gs 0 0 1 1 re f")}),
+      "6.2.10-2");
+}
+
+TEST(Pdfa, AnImageMaskPaintsTheCurrentColor) {
+  const std::vector<string> mask = {stream(
+      "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ImageMask true", "a")};
+  BREAKS(page_of("/I Do", "/XObject <</I 5 0 R>>", mask), "6.2.4.3-4");
+  KEEPS(page_of("0 0 0 rg /I Do", "/XObject <</I 5 0 R>>", mask), "6.2.4.3-4");
+  BREAKS(page_of("BI /W 1 /H 1 /IM true ID a EI", ""), "6.2.4.3-4");
+}
+
+TEST(Pdfa, FormsThatPaintOneAnotherWithoutEnd) {
+  /* Itself, in a state it was not yet painted in. */
+  BREAKS(page_of("/CG cs 0.5 sc /F Do",
+             "/XObject <</F 5 0 R>> /ColorSpace <</CG " + CALGRAY + ">>",
+             {form_of("/F Do 0 0 1 1 re f /F Do",
+                 "/Resources <</XObject <</F 5 0 R>>>>")}),
+      "6.6.2.1-1");
+  /* A chain longer than the stack would take. */
+  std::vector<string> chain;
+  for (int i = 0; i < 20000; i++) {
+    chain.push_back(form_of("/F Do",
+        "/Resources <</XObject <</F " + std::to_string(6 + i) + " 0 R>>>>"));
+  }
+  chain.push_back(form_of("0 0 1 1 re f"));
+  BREAKS(page_of("/F Do", "/XObject <</F 5 0 R>>", chain), "6.6.2.1-1");
+}
+
 TEST(Pdfa, Fonts) {
   const auto with = [](const string & font, std::vector<string> more = {}) {
     std::vector<string> objects = {"<<" + font + ">>"};
@@ -511,6 +652,25 @@ TEST(Pdfa, TypeThreeGlyphs) {
   BREAKS(with("BT /F 1 Tf [(b) 1 (ba)] TJ ET", sheer), "6.2.10-2");
   KEEPS(with("BT /F 1 Tf (b) Tj ET", sheer), "6.2.10-2");
   KEEPS(with("BT /F 1 Tf 3 Tr (a) Tj ET", sheer), "6.2.10-2");
+  /* A glyph paints in the state its text is shown in. */
+  const string line = "1 0 d0 0 0 1 1 re S";
+  const string fill = "/CG cs 0.5 sc ";
+  const auto lined = [&](const string & content) {
+    return has(
+        broken(page_of(content,
+            "/Font <</F 5 0 R>> /ColorSpace <</CG " + CALGRAY + ">>",
+            {"<</Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] "
+             "/FontMatrix [1 0 0 1 0 0] /FirstChar 97 /LastChar 97 "
+             "/Widths [1] /CharProcs <</one 6 0 R>> "
+             "/Encoding <</Differences [97 /one]>> /Resources <<>>>>",
+                stream("", line)})),
+        "6.2.4.3-4");
+  };
+  EXPECT_TRUE(lined(fill + "BT /F 1 Tf (a) Tj ET"));
+  EXPECT_FALSE(lined(fill + "/CG CS 0.5 SC BT /F 1 Tf (a) Tj ET"));
+  EXPECT_TRUE(lined(fill + "q /CG CS 0.5 SC BT /F 1 Tf (a) Tj ET Q "
+                           "BT /F 1 Tf (a) Tj ET"));
+  EXPECT_FALSE(lined(fill + "BT /F 1 Tf 3 Tr (a) Tj ET"));
   /* The colors of a glyph begun with `d1` are not its own. */
   const string color = " 1 0 0 0 k 1 0 0 rg /Bad ri 0 0 1 1 re f";
   const string shown = "BT /F 1 Tf (a) Tj ET";

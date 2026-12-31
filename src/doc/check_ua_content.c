@@ -39,6 +39,9 @@
 
 #define MOST_OPEN 256
 #define MOST_FORMS 64
+/* A form with no resources of its own takes its caller's, and is read again
+ * under as many as this. */
+#define MOST_UNDER 4
 
 /* What a marked-content sequence passes to what is inside it. */
 typedef struct {
@@ -49,8 +52,9 @@ typedef struct {
 
 /* What is known of a form, kept at its object number. */
 typedef struct {
-  uint8_t read;   /* A bit for each way it has been read. */
-  uint8_t paints; /* Up to 2. */
+  const GPDF_Object * under[MOST_UNDER]; /* The callers' resources. */
+  uint8_t read[MOST_UNDER]; /* A bit for each way it has been read in each. */
+  uint8_t paints;           /* Up to 2. */
 } Form;
 
 typedef struct {
@@ -188,7 +192,13 @@ static void paint_form(Pages * p, const Stream * s,
   }
   /* Read once for each of the ways it can be painted. */
   const uint8_t way = (uint8_t)(1u << (inside.artifact + 2 * inside.tagged));
-  if ((had->read & way) || p->depth == MOST_FORMS) {
+  const GPDF_Object * own = gpdf_ua_get(p->ua, form, "Resources");
+  const GPDF_Object * under = own ? own : s->resources;
+  size_t slot = 0;
+  while (slot < MOST_UNDER && had->read[slot] && had->under[slot] != under) {
+    slot++;
+  }
+  if (slot == MOST_UNDER || (had->read[slot] & way) || p->depth == MOST_FORMS) {
     return;
   }
   for (size_t i = 0; i < p->depth; i++) {
@@ -196,10 +206,9 @@ static void paint_form(Pages * p, const Stream * s,
       return;
     }
   }
-  had->read |= way;
-  const GPDF_Object * own = gpdf_ua_get(p->ua, form, "Resources");
-  const Stream inner = {
-      ref, own ? own : s->resources, parents_of(p->ua, form)};
+  had->under[slot] = under;
+  had->read[slot] |= way;
+  const Stream inner = {ref, under, parents_of(p->ua, form)};
   GPDF_Decoded decoded;
   memset(&decoded, 0, sizeof decoded);
   if (!gpdf_ua_failed(

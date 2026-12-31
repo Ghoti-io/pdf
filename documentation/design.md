@@ -887,6 +887,33 @@ differs in three cases, and what is reported here follows ISO 32000: it does
 not count an inline image drawn under a `ca` below 1, a form's stroke under
 its caller's `CA`, or the graphics state of a shading pattern.
 
+### Painted more than once
+
+A form XObject is judged in the state it is painted in, not only the first:
+the colors set or left unset, the overprinting and the color space it is of,
+alpha, blend mode and soft mask, the text rendering mode and font, the
+blending space and output intent of the page, whether it is being read as a
+soft mask, and, where it has no resources of its own or takes a name from
+them, the caller's resources. The same is asked of a tiling pattern, of an
+image, whose device space means what the caller's default spaces say, and of
+the glyph procedures of a Type 3 font, which paint in the state their text is
+shown in. An image mask paints in the current color as a fill does. What a
+form makes transparent is so for every page that paints it.
+
+veraPDF judges a form, and an image, as first painted and passes over the
+rest, so a file that paints one harmlessly and then not is passed by it and
+reported here; ISO 32000-1 8.10.1 has a form painted with the graphics state
+in force at that moment.
+
+The work is bounded. A state already judged is not judged again, nothing is
+judged within itself, and one object is judged in at most 32 states; a file
+has at most 4096 judgments beyond each object's first, decoding at most 64 MiB
+for them, which is not counted against the document's own decoding limit.
+Streams painted from within one another are followed 256 deep. Past these the
+rest goes unjudged and unreported. PDF/UA reads a form once for each of tagged,
+artifact, both and neither, under up to four callers' resources where it has
+none of its own.
+
 Two ICC profiles are compared as far as the size each states.
 
 A date of the information dictionary that gives a zone and no seconds, such

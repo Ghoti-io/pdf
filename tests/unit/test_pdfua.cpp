@@ -259,6 +259,25 @@ TEST(Pdfua, Forms) {
       Rules{"7.20-1"});
 }
 
+TEST(Pdfua, AFormTakesItsCallersResources) {
+  // Objects 9 and 10 paint object 11, which has no resources, and each gives
+  // it another /X: object 12 is an artifact and object 13 is not.
+  const string head = "/Type /XObject /Subtype /Form /BBox [0 0 9 9] ";
+  const auto caller = [&](const string & x) {
+    return stream(head + "/Resources <</XObject <</F 11 0 R /X " + x + ">>>>",
+        "/F Do");
+  };
+  for (const string content : {"/A Do /B Do", "/B Do /A Do"}) {
+    Ua d = tagged(content);
+    d.resources += " /XObject <</A 9 0 R /B 10 0 R>>";
+    d.more.insert(d.more.end(),
+        {caller("12 0 R"), caller("13 0 R"), stream(head, "/X Do"),
+            stream(head, "/Artifact BMC " + RECT + " EMC"),
+            stream(head, RECT)});
+    EXPECT_EQ(broken(d.build()), Rules{"7.1-3"}) << content;
+  }
+}
+
 TEST(Pdfua, Language) {
   auto of = [](Ua d) {
     d.lang = "";

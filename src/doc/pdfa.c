@@ -22,7 +22,9 @@
  * PDF/A's rules about what a document holds, in PDF/A-2's numbering where a
  * rule is shared (see pdfa_parts.c).  The walk goes where the standard's
  * subject matter is reached from: the catalog, the pages, their annotations
- * and resources, and the content streams, each object once.
+ * and resources, and the content streams.  An object is looked at once, but
+ * for a form, a pattern, an image and a Type 3 font, which are judged in each
+ * state they are painted in.
  */
 
 #include "pdfa_internal.h"
@@ -36,6 +38,16 @@
 
 #define MOST_DEPTH 32
 
+/* A form, an image or a Type 3 font is judged once for each graphics state it
+ * is painted in, up to this many, and no file has more judged again than these
+ * two caps.  Past them it stands as already judged. */
+#define MOST_STATES 32
+#define MOST_AGAIN 4096
+#define MOST_AGAIN_BYTES (64u * 1024u * 1024u)
+/* Streams painted from within one another that are followed: each level costs
+ * stack, and a file can write a chain of any length. */
+#define MOST_NESTED 256
+
 /* ---- The walk ---------------------------------------------------------- */
 
 /* Device color spaces, as bits. */
@@ -48,6 +60,41 @@ typedef struct {
   bool blend;
   bool mask;
 } Sheer;
+
+/* What of its caller's graphics state a form XObject or a glyph procedure
+ * starts with.  All zero for a stream that starts afresh. */
+typedef struct {
+  bool unset_stroke; /* No color has been set, so that it paints in */
+  bool unset_fill;   /* DeviceGray. */
+  bool stroke_icc_cmyk;
+  bool fill_icc_cmyk;
+  bool stroke_overprint;
+  bool fill_overprint;
+  int64_t mode;                /* Of overprinting. */
+  int64_t render;              /* The text rendering mode. */
+  const GPDF_Object * font;    /* The text font, as the resources give it, */
+  const GPDF_Object * font_resources; /* and the resources around it. */
+  Sheer sheer;
+} Inherit;
+
+/* Everything a judgment of one object can depend on. */
+typedef struct {
+  uint32_t state; /* The bits of state_of(). */
+  const GPDF_Object * font;
+  const GPDF_Object * font_resources;
+  const GPDF_Object * blend_profile;
+  const GPDF_Object * intent_profile;
+  const GPDF_Object * outer; /* The caller's resources. */
+} Key;
+
+typedef struct {
+  Key key;
+  uint32_t before;   /* The one before of the same object, plus 1. */
+  bool leaned;       /* The caller's resources were looked in. */
+  bool active;       /* Being walked now. */
+  bool transparent;  /* What it paints is transparent. */
+  uint8_t sheer[32]; /* The codes of a Type 3 font whose glyphs are. */
+} Judged;
 
 typedef struct {
   GPDF_Doc * doc;
@@ -79,23 +126,20 @@ typedef struct {
   bool same;                       /* and whether they are alike. */
   bool grouping; /* Walking a group's own color space. */
   bool glyph;    /* Walking a Type 3 glyph procedure. */
-  /* The text font a form XObject about to be walked inherits. */
-  const GPDF_Object * font;
-  const GPDF_Object * font_resources;
-  Sheer sheer; /* And what of the state it inherits makes paint transparent, */
-  bool unset_stroke; /* and whether no color has been set, so that it paints */
-  bool unset_fill;   /* in DeviceGray. */
-  /* The last Type 3 font shown with, and which of its codes draw with
-   * transparency. */
-  const GPDF_Object * sheer_font;
-  uint8_t sheer_codes[32];
+  Inherit inherit; /* What the stream about to be walked inherits. */
+  bool leaned;     /* The stream being walked has looked in `outer`. */
+  unsigned nested; /* Streams being walked. */
+  uint32_t * judged_at; /* By object number: the latest judgment, plus 1. */
+  Judged * judged;
+  size_t judged_count;
+  size_t judged_room;
+  uint32_t again;       /* Judgments after an object's first, */
+  uint64_t again_bytes; /* and the bytes decoded for them. */
 } Check;
 
 /* What an object was walked as, one bit each, so that it is looked at once in
  * each role. */
 enum {
-  AS_FORM = 1,
-  AS_IMAGE = 2,
   AS_STATE = 4,
   AS_ACTION = 8,
   AS_FIELD = 16,
@@ -104,8 +148,7 @@ enum {
   AS_FONT = 128,
   AS_OTHER = 256,
   AS_ANNOTATION = 512,
-  AS_SHEER = 1024, /* A glyph procedure that draws with transparency. */
-  AS_CID_MAP = 2048
+  AS_CID_MAP = 1024
 };
 
 static void found(Check * c, const char * clause, int test) {
@@ -187,6 +230,99 @@ static bool enter(Check * c, const GPDF_Object * object, unsigned role,
   c->seen[ref.number] |= role;
   c->at = ref;
   return true;
+}
+
+/* ---- Judging an object in each state it is painted in ------------------- */
+
+/* What is judged under an object's number, besides forms and patterns. */
+#define AS_GLYPHS (1u << 23)
+#define AS_PICTURE (1u << 24)
+
+static unsigned state_of(const Check * c) {
+  const Inherit * in = &c->inherit;
+  const unsigned render =
+      in->render >= 0 && in->render < 7 ? (unsigned)in->render : 7u;
+  const bool flags[] = {in->unset_stroke, in->unset_fill, in->stroke_icc_cmyk,
+      in->fill_icc_cmyk, in->stroke_overprint, in->fill_overprint,
+      in->mode == 1, in->sheer.fill, in->sheer.stroke, in->sheer.blend,
+      in->sheer.mask, c->masking != 0, c->has_intent, c->glyph};
+  unsigned state = 0;
+  for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+    state |= (unsigned)flags[i] << i;
+  }
+  return state | render << 14 | c->blend << 17 | c->intent << 20;
+}
+
+/* The key for painting here, from resources `outer`. */
+static Key key_of(Check * c, const GPDF_Object * outer) {
+  const Key key = {state_of(c), resolve(c, c->inherit.font),
+      c->inherit.font_resources, c->blend_profile, c->intent_profile, outer};
+  return key;
+}
+
+/* Judge `number` for `key`: the judgment to walk under, or one already made,
+ * which `*walk` tells apart.  NULL where there is neither, for an object that
+ * paints itself or has been judged as often as it will be.  `own` says it has
+ * resources of its own, so that its caller's matter only if it looks there. */
+static Judged * judge(
+    Check * c, uint32_t number, const Key * key, bool own, bool * walk) {
+  *walk = false;
+  uint32_t states = 0;
+  bool active = false;
+  for (uint32_t i = c->judged_at[number]; i; i = c->judged[i - 1].before) {
+    Judged * had = &c->judged[i - 1];
+    if (had->key.state == key->state && had->key.font == key->font &&
+        had->key.font_resources == key->font_resources &&
+        had->key.blend_profile == key->blend_profile &&
+        had->key.intent_profile == key->intent_profile &&
+        (!had->leaned || had->key.outer == key->outer)) {
+      return had;
+    }
+    active = active || had->active;
+    states++;
+  }
+  if (active || states >= MOST_STATES ||
+      (states &&
+          (c->again >= MOST_AGAIN || c->again_bytes >= MOST_AGAIN_BYTES))) {
+    return NULL;
+  }
+  if (c->judged_count == c->judged_room) {
+    const GPDF_Allocator * a = gpdf_doc_allocator(c->doc);
+    const size_t room = c->judged_room ? c->judged_room * 2 : 32;
+    Judged * grown = room > UINT32_MAX / 2
+        ? NULL
+        : a->realloc_fn(a->ctx, c->judged, room * sizeof *grown);
+    if (!grown) {
+      c->result = GPDF_ERR_OOM;
+      return NULL;
+    }
+    c->judged = grown;
+    c->judged_room = room;
+  }
+  c->again += states != 0;
+  Judged * now = &c->judged[c->judged_count];
+  memset(now, 0, sizeof *now);
+  now->key = *key;
+  now->before = c->judged_at[number];
+  now->leaned = !own;
+  c->judged_at[number] = (uint32_t)++c->judged_count;
+  *walk = true;
+  return now;
+}
+
+/* Decode a stream to be walked.  What a later judgment decodes is held to the
+ * check's own cap and not the document's, so that judging again cannot leave a
+ * later page unread. */
+static bool decode_to_walk(Check * c, const GPDF_Object * stream, bool again,
+    GPDF_Decoded * out) {
+  const uint64_t had = c->doc->decoded_total;
+  const bool read =
+      !failed(c, gpdf_doc_stream_decode(c->doc, stream, out));
+  if (again) {
+    c->again_bytes += c->doc->decoded_total - had;
+    c->doc->decoded_total = had;
+  }
+  return read;
 }
 
 static bool valid_utf8(const uint8_t * s, size_t n) {
@@ -906,9 +1042,27 @@ static void walk_image(
   if (get(c, image, "SMask")) {
     c->transparent = true;
   }
-  GPDF_Ref before;
-  if (!enter(c, object, AS_IMAGE, &before)) {
-    return;
+  GPDF_Ref before = c->at;
+  GPDF_Ref ref = {0, 0};
+  if (gpdf_object_reference(object, &ref) == GPDF_OK) {
+    if (ref.number >= c->limit) {
+      return;
+    }
+    /* A device space means what the caller's resources say it does. */
+    static const char * const defaults[] = {
+        "DefaultGray", "DefaultRGB", "DefaultCMYK"};
+    const GPDF_Object * spaces = get(c, resources, "ColorSpace");
+    Key key = {AS_PICTURE | (c->masking != 0) | (unsigned)c->has_intent << 1 |
+            c->blend << 2 | c->intent << 5,
+        NULL, NULL, c->blend_profile, c->intent_profile, NULL};
+    for (unsigned i = 0; i < 3; i++) {
+      key.state |= (unsigned)(get(c, spaces, defaults[i]) != NULL) << (8 + i);
+    }
+    bool walk = false;
+    if (!judge(c, ref.number, &key, true, &walk) || !walk) {
+      return;
+    }
+    c->at = ref;
   }
   if (entry(image, "Alternates")) {
     found(c, "6.2.8", 1);
@@ -947,7 +1101,9 @@ static void walk_image(
   if (soft && c->part == 1) {
     own_found(c, "6.4", 2);
   }
-  if (soft) {
+  /* A mask of a mask is no image a file should have, and a chain of them is
+   * not followed for ever. */
+  if (soft && c->masking < MOST_DEPTH) {
     c->masking++;
     walk_image(c, soft, resources);
     c->masking--;
@@ -1218,8 +1374,7 @@ static void character_collections(Check * c, const GPDF_Object * font) {
   }
 }
 
-static void walk_font(
-    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+static void walk_font(Check * c, const GPDF_Object * object) {
   GPDF_Ref before;
   if (!object || !enter(c, object, AS_FONT, &before)) {
     return;
@@ -1252,41 +1407,112 @@ static void walk_font(
       }
     }
   }
-  else if (is_name(subtype, "Type3")) {
-    const bool transparent = c->transparent;
-    const GPDF_Object * own = get(c, font, "Resources");
-    const GPDF_Object * glyphs = get(c, font, "CharProcs");
-    const bool in_glyph = c->glyph;
-    for (size_t i = 0; i < gpdf_dictionary_count(glyphs); i++) {
-      const GPDF_Object * glyph =
-          resolve(c, gpdf_dictionary_value(glyphs, i));
-      c->glyph = true;
-      c->transparent = false;
-      GPDF_Decoded decoded;
-      memset(&decoded, 0, sizeof decoded);
-      if (gpdf_object_type(glyph) == GPDF_OBJECT_STREAM &&
-          !failed(c, gpdf_doc_stream_decode(c->doc, glyph, &decoded))) {
-        /* A glyph's stream may hold resources of its own. */
-        const GPDF_Object * closer = get(c, glyph, "Resources");
-        const GPDF_Object * around = c->outer;
-        c->outer = closer && own ? own : resources;
-        walk_content(c, decoded.data, decoded.length,
-            closer ? closer : own ? own : resources, closer || own, false);
-        c->outer = around;
-      }
-      gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
-      GPDF_Ref number = {0, 0};
-      if (c->transparent &&
-          gpdf_object_reference(gpdf_dictionary_value(glyphs, i), &number) ==
-              GPDF_OK &&
-          number.number < c->limit) {
-        c->seen[number.number] |= AS_SHEER;
+  c->at = before;
+}
+
+/* Which codes of a Type 3 font draw a glyph that was found transparent. */
+static void sheer_codes(Check * c, const GPDF_Object * font,
+    const bool * sheer, uint8_t * codes) {
+  const GPDF_Object * glyphs = dictionary_of(get(c, font, "CharProcs"));
+  const GPDF_Object * differences =
+      get(c, get(c, font, "Encoding"), "Differences");
+  int64_t code = 0;
+  for (size_t i = 0; i < gpdf_array_count(differences); i++) {
+    const GPDF_Object * item = resolve(c, gpdf_array_get(differences, i));
+    const uint8_t * name = NULL;
+    size_t length = 0;
+    if (gpdf_object_name(item, &name, &length) != GPDF_OK) {
+      (void)gpdf_object_integer(item, &code);
+      continue;
+    }
+    const GPDF_Object * glyph =
+        gpdf_dictionary_find_bytes(glyphs, name, length);
+    for (size_t k = 0; code >= 0 && code < 256 && glyph &&
+         k < gpdf_dictionary_count(glyphs);
+         k++) {
+      if (gpdf_dictionary_value(glyphs, k) == glyph && sheer[k]) {
+        codes[code >> 3] |= (uint8_t)(1u << (code & 7));
+        break;
       }
     }
-    c->glyph = in_glyph;
-    c->transparent = transparent;
+    code += code < 256;
   }
+}
+
+/* The glyph procedures of a Type 3 font, in the state text is shown in.  NULL
+ * for a font of another type, and for one not to be judged. */
+static const Judged * walk_glyphs(
+    Check * c, const GPDF_Object * object, const GPDF_Object * resources) {
+  const GPDF_Object * font = resolve(c, object);
+  if (!is_name(get(c, font, "Subtype"), "Type3")) {
+    return NULL;
+  }
+  GPDF_Ref ref = c->at;
+  GPDF_Ref written = {0, 0};
+  if (gpdf_object_reference(object, &written) == GPDF_OK) {
+    ref = written;
+  }
+  if (ref.number >= c->limit) {
+    return NULL;
+  }
+  const GPDF_Object * own = get(c, font, "Resources");
+  /* A font written out where it is used has no number of its own. */
+  Key key = key_of(c, resources);
+  key.state |= AS_GLYPHS;
+  key.font = font;
+  bool walk = false;
+  Judged * had = judge(c, ref.number, &key, own != NULL, &walk);
+  if (!had || !walk) {
+    return had;
+  }
+  const size_t at = (size_t)(had - c->judged);
+  const bool again = had->before != 0;
+  had->active = true;
+  const GPDF_Object * glyphs = get(c, font, "CharProcs");
+  const size_t count = gpdf_dictionary_count(glyphs);
+  const GPDF_Allocator * a = gpdf_doc_allocator(c->doc);
+  bool * sheer = a->calloc_fn(a->ctx, count ? count : 1, sizeof *sheer);
+  if (!sheer) {
+    c->result = GPDF_ERR_OOM;
+    return NULL;
+  }
+  const Inherit inherit = c->inherit;
+  const GPDF_Ref before = c->at;
+  const bool transparent = c->transparent;
+  const bool in_glyph = c->glyph;
+  const bool leaned = c->leaned;
+  c->at = ref;
+  c->leaned = false;
+  for (size_t i = 0; i < count; i++) {
+    const GPDF_Object * glyph = resolve(c, gpdf_dictionary_value(glyphs, i));
+    c->glyph = true;
+    c->transparent = false;
+    GPDF_Decoded decoded;
+    memset(&decoded, 0, sizeof decoded);
+    if (gpdf_object_type(glyph) == GPDF_OBJECT_STREAM &&
+        decode_to_walk(c, glyph, again, &decoded)) {
+      /* A glyph's stream may hold resources of its own. */
+      const GPDF_Object * closer = get(c, glyph, "Resources");
+      const GPDF_Object * around = c->outer;
+      c->outer = closer && own ? own : resources;
+      c->inherit = inherit;
+      walk_content(c, decoded.data, decoded.length,
+          closer ? closer : own ? own : resources, closer || own, false);
+      c->outer = around;
+    }
+    gpdf_decoded_clear(&decoded, a);
+    sheer[i] = c->transparent;
+  }
+  c->glyph = in_glyph;
+  c->transparent = transparent;
   c->at = before;
+  c->inherit = inherit;
+  sheer_codes(c, font, sheer, c->judged[at].sheer);
+  a->free_fn(a->ctx, sheer);
+  c->judged[at].leaned = c->judged[at].leaned || c->leaned;
+  c->judged[at].active = false;
+  c->leaned = leaned;
+  return &c->judged[at];
 }
 
 /* An embedded TrueType CIDFont says how its CIDs find their glyphs. */
@@ -1322,42 +1548,11 @@ static bool any_code(const GPDF_Object * text, const uint8_t * codes) {
   return false;
 }
 
-/* Whether what is shown with a Type 3 font draws a transparent glyph. */
-static bool shows_sheer(
-    Check * c, const GPDF_Object * object, const GPDF_Object * shown) {
-  const GPDF_Object * font = resolve(c, object);
-  if (!is_name(get(c, font, "Subtype"), "Type3")) {
-    return false;
-  }
-  if (font != c->sheer_font) {
-    const GPDF_Object * glyphs = get(c, font, "CharProcs");
-    const GPDF_Object * differences =
-        get(c, get(c, font, "Encoding"), "Differences");
-    int64_t code = 0;
-    memset(c->sheer_codes, 0, sizeof c->sheer_codes);
-    for (size_t i = 0; i < gpdf_array_count(differences); i++) {
-      const GPDF_Object * item = resolve(c, gpdf_array_get(differences, i));
-      const uint8_t * name = NULL;
-      size_t length = 0;
-      if (gpdf_object_name(item, &name, &length) != GPDF_OK) {
-        (void)gpdf_object_integer(item, &code);
-        continue;
-      }
-      GPDF_Ref glyph = {0, 0};
-      if (code >= 0 && code < 256 &&
-          gpdf_object_reference(gpdf_dictionary_find_bytes(
-                                    dictionary_of(glyphs), name, length),
-              &glyph) == GPDF_OK &&
-          glyph.number < c->limit && (c->seen[glyph.number] & AS_SHEER)) {
-        c->sheer_codes[code >> 3] |= (uint8_t)(1u << (code & 7));
-      }
-      code += code < 256;
-    }
-    c->sheer_font = font;
-  }
-  bool sheer = any_code(shown, c->sheer_codes);
+/* Whether what is shown draws a glyph that was found transparent. */
+static bool shows_sheer(const uint8_t * codes, const GPDF_Object * shown) {
+  bool sheer = any_code(shown, codes);
   for (size_t i = 0; i < gpdf_array_count(shown); i++) {
-    sheer = sheer || any_code(gpdf_array_get(shown, i), c->sheer_codes);
+    sheer = sheer || any_code(gpdf_array_get(shown, i), codes);
   }
   return sheer;
 }
@@ -1378,6 +1573,7 @@ static const GPDF_Object * resource(Check * c, const GPDF_Object * resources,
      * other. */
     named = gpdf_dictionary_find_bytes(
         get(c, c->outer, category), bytes, length);
+    c->leaned = true;
     if (named) {
       found(c, "6.2.2", 2);
     }
@@ -1427,11 +1623,26 @@ typedef struct {
   int64_t render; /* The text rendering mode. */
   const GPDF_Object * font; /* The text font, as the resources give it, */
   const GPDF_Object * font_resources; /* and the resources around it. */
-  bool font_read;                     /* Something was shown with it. */
   Sheer sheer;
 } Paint;
 
-static void walk_content(Check * c, const void * data, size_t length,
+/* What a form XObject painted under `paint` starts with. */
+static Inherit inherit_of(const Paint * paint) {
+  const Inherit inherit = {!paint->stroke_set, !paint->fill_set,
+      paint->stroke_icc_cmyk, paint->fill_icc_cmyk, paint->stroke_overprint,
+      paint->fill_overprint, paint->mode, paint->render, paint->font,
+      paint->font_resources, paint->sheer};
+  return inherit;
+}
+
+/* Whether an image paints the current color through itself. */
+static bool is_stencil(Check * c, const GPDF_Object * image) {
+  bool flag = false;
+  return is_name(get(c, image, "Subtype"), "Image") &&
+      gpdf_object_boolean(get(c, image, "ImageMask"), &flag) == GPDF_OK && flag;
+}
+
+static void walk_operators(Check * c, const void * data, size_t length,
     const GPDF_Object * resources, bool own, bool initial) {
   GPDF_Content * content = NULL;
   resource_names(c, resources);
@@ -1444,14 +1655,19 @@ static void walk_content(Check * c, const void * data, size_t length,
   memset(stack, 0, sizeof stack);
   /* A page, a tiling pattern and an appearance start painting in DeviceGray;
    * a form XObject takes what its caller had. */
-  stack[0].stroke_set = !(initial || c->unset_stroke);
-  stack[0].fill_set = !(initial || c->unset_fill);
-  c->unset_stroke = c->unset_fill = false;
-  stack[0].font = c->font;
-  stack[0].font_resources = c->font_resources;
-  c->font = NULL;
-  stack[0].sheer = c->sheer;
-  memset(&c->sheer, 0, sizeof c->sheer);
+  const Inherit in = c->inherit;
+  memset(&c->inherit, 0, sizeof c->inherit);
+  stack[0].stroke_set = !(initial || in.unset_stroke);
+  stack[0].fill_set = !(initial || in.unset_fill);
+  stack[0].stroke_icc_cmyk = in.stroke_icc_cmyk;
+  stack[0].fill_icc_cmyk = in.fill_icc_cmyk;
+  stack[0].stroke_overprint = in.stroke_overprint;
+  stack[0].fill_overprint = in.fill_overprint;
+  stack[0].mode = in.mode;
+  stack[0].render = in.render;
+  stack[0].font = in.font;
+  stack[0].font_resources = in.font_resources;
+  stack[0].sheer = in.sheer;
   bool colorless = false; /* A `d1` glyph sets no color of its own. */
   size_t deep = 0;
   if (failed(c, gpdf_pdfa_check_tokens(
@@ -1491,6 +1707,7 @@ static void walk_content(Check * c, const void * data, size_t length,
       }
     }
     bool uses = false;
+    bool stencil = false; /* An image mask, which is painted as a fill is. */
     for (size_t k = 0; c->part == 1 && k < op.count; k++) {
       if (gpdf_object_type(op.operands[k]) == GPDF_OBJECT_ARRAY &&
           gpdf_array_count(op.operands[k]) > 8191) {
@@ -1514,14 +1731,20 @@ static void walk_content(Check * c, const void * data, size_t length,
     }
     else if (!strcmp(name, "g") || !strcmp(name, "G")) {
       *(name[0] == 'G' ? &paint->stroke_set : &paint->fill_set) = true;
+      *(name[0] == 'G' ? &paint->stroke_icc_cmyk : &paint->fill_icc_cmyk) =
+          false;
       use_device(c, GRAY, resources);
     }
     else if (!strcmp(name, "rg") || !strcmp(name, "RG")) {
       *(name[0] == 'R' ? &paint->stroke_set : &paint->fill_set) = true;
+      *(name[0] == 'R' ? &paint->stroke_icc_cmyk : &paint->fill_icc_cmyk) =
+          false;
       use_device(c, RGB, resources);
     }
     else if (!strcmp(name, "k") || !strcmp(name, "K")) {
       *(name[0] == 'K' ? &paint->stroke_set : &paint->fill_set) = true;
+      *(name[0] == 'K' ? &paint->stroke_icc_cmyk : &paint->fill_icc_cmyk) =
+          false;
       use_device(c, CMYK, resources);
     }
     else if (!strcmp(name, "cs") || !strcmp(name, "CS")) {
@@ -1582,21 +1805,15 @@ static void walk_content(Check * c, const void * data, size_t length,
       if (set) {
         paint->font = gpdf_array_get(set, 0);
         paint->font_resources = resources;
-        paint->font_read = false;
       }
     }
     else if (!strcmp(name, "Do")) {
       uses = true;
       const GPDF_Object * xobject = resource(c, resources, "XObject", first);
-      c->font = paint->font;
-      c->font_resources = paint->font_resources;
-      c->sheer = paint->sheer;
-      c->unset_stroke = !paint->stroke_set;
-      c->unset_fill = !paint->fill_set;
+      stencil = is_stencil(c, resolve(c, xobject));
+      c->inherit = inherit_of(paint);
       walk_xobject(c, xobject, resources);
-      c->font = NULL;
-      memset(&c->sheer, 0, sizeof c->sheer);
-      c->unset_stroke = c->unset_fill = false;
+      memset(&c->inherit, 0, sizeof c->inherit);
     }
     else if (!strcmp(name, "sh")) {
       uses = true;
@@ -1608,7 +1825,6 @@ static void walk_content(Check * c, const void * data, size_t length,
       uses = true;
       paint->font = resource(c, resources, "Font", first);
       paint->font_resources = resources;
-      paint->font_read = false;
     }
     else if (!strcmp(name, "BDC") || !strcmp(name, "DP")) {
       uses = gpdf_object_type(last) == GPDF_OBJECT_NAME;
@@ -1620,6 +1836,12 @@ static void walk_content(Check * c, const void * data, size_t length,
       /* The inline image's dictionary is its one operand. */
       const GPDF_Object * d = first;
       bool flag = false;
+      const GPDF_Object * mask = gpdf_dictionary_find(d, "IM");
+      if (!mask) {
+        mask = gpdf_dictionary_find(d, "ImageMask");
+      }
+      stencil = gpdf_object_boolean(mask, &flag) == GPDF_OK && flag;
+      flag = false;
       const GPDF_Object * smooth = gpdf_dictionary_find(d, "I");
       if (!smooth) {
         smooth = gpdf_dictionary_find(d, "Interpolate");
@@ -1671,24 +1893,33 @@ static void walk_content(Check * c, const void * data, size_t length,
     }
     /* A font is read when something is shown with it, not when selected. */
     if (shows && paint->font) {
-      if (!paint->font_read) {
-        walk_font(c, paint->font, paint->font_resources);
-        paint->font_read = true;
+      walk_font(c, paint->font);
+      /* The glyphs of a Type 3 font paint in the state the text is shown in,
+       * and none of them where it is not rendered. */
+      c->inherit = inherit_of(paint);
+      c->inherit.font = NULL;
+      c->inherit.font_resources = NULL;
+      c->inherit.render = 0;
+      if (paint->render == 3) {
+        c->inherit.unset_stroke = c->inherit.unset_fill = false;
       }
+      const Judged * glyphs =
+          walk_glyphs(c, paint->font, paint->font_resources);
+      memset(&c->inherit, 0, sizeof c->inherit);
       /* Part 1 does not count text that is never rendered. */
       if (c->part != 1 || paint->render != 3) {
         cid_map(c, paint->font);
       }
-      if (paint->render != 3 && shows_sheer(c, paint->font, last)) {
+      if (glyphs && paint->render != 3 && shows_sheer(glyphs->sheer, last)) {
         c->transparent = true;
       }
     }
     const bool filled_text = shows &&
         (paint->render == 0 || paint->render == 2 || paint->render == 4 ||
             paint->render == 6);
-    const bool fills = filled_text || !strcmp(name, "f") || !strcmp(name, "F") ||
-        !strcmp(name, "f*") || !strcmp(name, "B") || !strcmp(name, "B*") ||
-        !strcmp(name, "b") || !strcmp(name, "b*");
+    const bool fills = filled_text || stencil || !strcmp(name, "f") ||
+        !strcmp(name, "F") || !strcmp(name, "f*") || !strcmp(name, "B") ||
+        !strcmp(name, "B*") || !strcmp(name, "b") || !strcmp(name, "b*");
     /* Transparency is that of what is painted: an XObject and a shading are
      * painted as fills are. */
     const Sheer sheer = paint->sheer;
@@ -1717,6 +1948,15 @@ static void walk_content(Check * c, const void * data, size_t length,
     }
   }
   gpdf_content_destroy(content);
+}
+
+static void walk_content(Check * c, const void * data, size_t length,
+    const GPDF_Object * resources, bool own, bool initial) {
+  if (c->nested < MOST_NESTED) {
+    c->nested++;
+    walk_operators(c, data, length, resources, own, initial);
+    c->nested--;
+  }
 }
 
 /* What part 1 asks of a form XObject that the later parts do not. */
@@ -1749,8 +1989,39 @@ static void walk_form(
   if (is_name(get(c, get(c, form, "Group"), "S"), "Transparency")) {
     c->transparent = true;
   }
-  if (!enter(c, object, AS_FORM, &before)) {
+  GPDF_Ref ref = {0, 0};
+  const bool numbered = gpdf_object_reference(object, &ref) == GPDF_OK;
+  if (numbered && ref.number >= c->limit) {
     return;
+  }
+  /* A stream that starts afresh takes nothing but the initial colors. */
+  if (fresh) {
+    memset(&c->inherit, 0, sizeof c->inherit);
+    c->inherit.unset_stroke = c->inherit.unset_fill = true;
+  }
+  const GPDF_Object * own = get(c, form, "Resources");
+  size_t at = SIZE_MAX;
+  bool again = false;
+  if (numbered) {
+    const Key key = key_of(c, outer);
+    bool walk = false;
+    Judged * had = judge(c, ref.number, &key, own != NULL, &walk);
+    if (!had || !walk) {
+      c->transparent = c->transparent || (had && had->transparent);
+      return;
+    }
+    at = (size_t)(had - c->judged);
+    again = had->before != 0;
+    had->active = true;
+  }
+  const Inherit inherit = c->inherit;
+  const bool transparent = c->transparent;
+  const bool leaned = c->leaned;
+  c->transparent = false;
+  c->leaned = false;
+  before = c->at;
+  if (numbered) {
+    c->at = ref;
   }
   if (entry(form, "OPI") ||
       (c->part != 4 &&
@@ -1768,21 +2039,29 @@ static void walk_form(
   const GPDF_Object * around = c->outer;
   blending_space(c, get(c, form, "Group"), outer, false);
   associate(c, form);
-  const GPDF_Object * own = get(c, form, "Resources");
   associate_resources(c, own);
   GPDF_Decoded decoded;
   memset(&decoded, 0, sizeof decoded);
   if (gpdf_object_type(form) == GPDF_OBJECT_STREAM &&
-      !failed(c, gpdf_doc_stream_decode(c->doc, form, &decoded))) {
+      decode_to_walk(c, form, again, &decoded)) {
     c->outer = outer;
+    c->inherit = inherit;
     walk_content(c, decoded.data, decoded.length, own ? own : outer,
-        own != NULL, fresh);
+        own != NULL, false);
   }
   gpdf_decoded_clear(&decoded, gpdf_doc_allocator(c->doc));
   c->outer = around;
   c->blend = blend;
   c->blend_profile = blend_profile;
   c->at = before;
+  memset(&c->inherit, 0, sizeof c->inherit);
+  if (at != SIZE_MAX) {
+    c->judged[at].transparent = c->transparent;
+    c->judged[at].leaned = c->judged[at].leaned || c->leaned;
+    c->judged[at].active = false;
+  }
+  c->leaned = leaned;
+  c->transparent = c->transparent || transparent;
 }
 
 /* ---- Annotations and fields -------------------------------------------- */
@@ -2436,7 +2715,9 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
   const uint32_t limit = gpdf_doc_object_limit(doc);
   unsigned * seen = a->calloc_fn(a->ctx, limit ? limit : 1, sizeof *seen);
   uint8_t * associated = a->calloc_fn(a->ctx, limit ? limit : 1, 1);
-  if (!report || !c || !seen || !associated) {
+  uint32_t * judged_at =
+      a->calloc_fn(a->ctx, limit ? limit : 1, sizeof *judged_at);
+  if (!report || !c || !seen || !associated || !judged_at) {
     result = GPDF_ERR_OOM;
   }
   else {
@@ -2445,6 +2726,7 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
     c->result = GPDF_OK;
     c->seen = seen;
     c->associated = associated;
+    c->judged_at = judged_at;
     c->limit = limit;
     c->part = gpdf_pdfa_part(level);
     c->flavor = gpdf_pdfa_conformance(level);
@@ -2459,6 +2741,10 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
       result = gpdf_check_report_oom(report) ? GPDF_ERR_OOM : c->result;
     }
   }
+  if (c) {
+    a->free_fn(a->ctx, c->judged);
+  }
+  a->free_fn(a->ctx, judged_at);
   a->free_fn(a->ctx, associated);
   a->free_fn(a->ctx, seen);
   a->free_fn(a->ctx, c);
