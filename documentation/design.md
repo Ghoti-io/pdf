@@ -788,8 +788,8 @@ Of the rules listed, an embedded file that claims part 1 is taken at its word;
 one that claims part 2 is checked in turn, two documents deep.
 
 `gpdf_check()` (check.h) reads a document and lists what breaks which
-clause of ISO 19005-2, at level B or U. It does not say that a document
-conforms: the report's rules say which requirements it looks at, which need a
+clause of ISO 19005-2, at level B or U, or of ISO 19005-3, at level A, B or
+U. It does not say that a document conforms: the report's rules say which requirements it looks at, which need a
 library that reads font programs (`gpdf_check_report_add()` is how one adds what
 it finds), and which nothing here looks at.
 
@@ -807,6 +807,25 @@ differently:
 - A metadata stream holding bytes that are not UTF-8, or a NUL, cannot be
   parsed. veraPDF reads past them.
 - A property of the XPath type may be any text. veraPDF compiles it.
+
+### Levels and parts
+
+Each level has its own list of rules: level B's is without what U and A ask,
+and a finding for a rule a level does not ask is refused. PDF/A-3 is PDF/A-2
+but for embedded files, which may be of any kind. It asks instead that each
+file specification states how the file is related (`/AFRelationship`), that
+an `/AF` entry names it (the catalog's, a page's, an annotation's, an
+XObject's, a structure element's or a marked-content property list's), and that
+an embedded file's stream states a MIME type. A specification that says it is
+one is asked, whether or not anything refers to it, and one written inside
+another object cannot be named by any entry.
+
+Level A adds that the document says it is tagged, has a structure tree, that
+its structure types are standard or role mapped to standard ones, and that its
+`/Lang` entries are empty or language tags. That is all veraPDF asks of the
+tree; whether the content is tagged as it should be is not asked. The role map
+is read as veraPDF reads it, which differs from PDF/UA's reading: a type that
+is not standard stops at the first standard type reached.
 
 ### Metadata
 

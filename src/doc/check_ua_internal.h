@@ -101,6 +101,19 @@ bool gpdf_ua_text(gpdf_Ua * ua, const GPDF_Object * object, const char * key);
 bool gpdf_ua_language(gpdf_Ua * ua, const GPDF_Object * dictionary,
     GPDF_Ref at, size_t page);
 
+/* Whether a `/Lang` string is empty or a language tag, of RFC 1766's form
+ * with `letters`, else of RFC 3066's. */
+bool gpdf_language_ok(const GPDF_Object * lang, bool letters);
+
+/* The standard type of that name, or UA_NONE. */
+gpdf_UaType gpdf_ua_standard(const uint8_t * name, size_t length);
+
+/* Every element of the structure tree, in document order. */
+void gpdf_ua_each_element(gpdf_Ua * ua,
+    void (*each)(gpdf_Ua * ua, const GPDF_Object * element, GPDF_Ref at,
+        size_t page, void * context),
+    void * context);
+
 /* The standard type a structure type name stands for. */
 gpdf_UaRole gpdf_ua_role(gpdf_Ua * ua, const GPDF_Object * name);
 

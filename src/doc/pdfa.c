@@ -19,12 +19,13 @@
  */
 
 /*
- * PDF/A-2's rules about what a document holds.  The walk goes where the
+ * PDF/A-2's and PDF/A-3's rules about what a document holds.  The walk goes where the
  * standard's subject matter is reached from: the catalog, the pages, their
  * annotations and resources, and the content streams, each object once.
  */
 
 #include "pdfa_internal.h"
+#include "check_ua_internal.h"
 #include <ghoti.io/pdf/content.h>
 #include <ghoti.io/pdf/filter.h>
 #include <ghoti.io/pdf/metadata.h>
@@ -56,6 +57,7 @@ typedef struct {
                          * shown and so are not held to the intent. */
   const GPDF_Object * spot[64][3]; /* Name, alternate, transform. */
   size_t spot_count;
+  uint8_t * associated; /* By object number: named by an AF entry. */
 } Check;
 
 /* What an object was walked as, one bit each, so that it is looked at once in
@@ -176,6 +178,43 @@ static void check_utf8_name(Check * c, const GPDF_Object * name) {
   if (gpdf_object_name(name, &bytes, &length) == GPDF_OK &&
       !valid_utf8(bytes, length)) {
     found(c, "6.1.8", 1);
+  }
+}
+
+/* ---- Associated files --------------------------------------------------- */
+
+static void associate(Check * c, const GPDF_Object * object) {
+  gpdf_pdfa_associate(get(c, object, "AF"), c->associated, c->limit);
+}
+
+/* The files the XObjects of `resources` name. */
+static void associate_resources(Check * c, const GPDF_Object * resources) {
+  const GPDF_Object * xobjects = get(c, resources, "XObject");
+  for (size_t i = 0; i < gpdf_dictionary_count(xobjects); i++) {
+    associate(c, resolve(c, gpdf_dictionary_value(xobjects, i)));
+  }
+}
+
+/* What the property list of a marked-content sequence says: the files of an
+ * `/AF` one, and a language to be a tag. */
+static void property_list(Check * c, const GPDF_Operation * op,
+    const GPDF_Object * resources) {
+  const GPDF_Object * properties = op->operands[op->count - 1];
+  if (gpdf_object_type(properties) == GPDF_OBJECT_NAME) {
+    const uint8_t * bytes = NULL;
+    size_t length = 0;
+    (void)gpdf_object_name(properties, &bytes, &length);
+    properties = resolve(c,
+        gpdf_dictionary_find_bytes(
+            get(c, resources, "Properties"), bytes, length));
+  }
+  if (is_name(op->operands[0], "AF")) {
+    gpdf_pdfa_associate(properties, c->associated, c->limit);
+  }
+  const GPDF_Object * lang = get(c, properties, "Lang");
+  if (gpdf_object_type(lang) == GPDF_OBJECT_STRING &&
+      !gpdf_language_ok(lang, false)) {
+    found(c, "6.7.4", 1);
   }
 }
 
@@ -1145,9 +1184,11 @@ static void walk_content(Check * c, const void * data, size_t length,
       paint->sheer = gpdf_object_reference(font, &number) == GPDF_OK &&
           number.number < c->limit && (c->seen[number.number] & AS_SHEER);
     }
-    else if ((!strcmp(name, "BDC") || !strcmp(name, "DP")) &&
-        gpdf_object_type(last) == GPDF_OBJECT_NAME) {
-      uses = true;
+    else if (!strcmp(name, "BDC") || !strcmp(name, "DP")) {
+      uses = gpdf_object_type(last) == GPDF_OBJECT_NAME;
+      if (name[0] == 'B' && op.count > 1) {
+        property_list(c, &op, resources);
+      }
     }
     else if (op.image) {
       /* The inline image's dictionary is its one operand. */
@@ -1243,7 +1284,9 @@ static void walk_form(
     found(c, "6.2.9", 2);
   }
   walk_space(c, entry(get(c, form, "Group"), "CS"), outer, 0);
+  associate(c, form);
   const GPDF_Object * own = get(c, form, "Resources");
+  associate_resources(c, own);
   GPDF_Decoded decoded;
   memset(&decoded, 0, sizeof decoded);
   if (gpdf_object_type(form) == GPDF_OBJECT_STREAM &&
@@ -1286,6 +1329,7 @@ static void walk_annotation(
     c->at = before;
     return;
   }
+  associate(c, a);
   if (!one_of(subtype, types)) {
     found(c, "6.3.1", 1);
   }
@@ -1563,6 +1607,8 @@ static void walk_page(Check * c, size_t index) {
       found(c, "6.1.13", 11);
     }
   }
+  associate(c, d);
+  associate_resources(c, resources);
   const GPDF_Object * group = get(c, d, "Group");
   const bool grouped = is_name(get(c, group, "S"), "Transparency");
   if (grouped) {
@@ -1593,6 +1639,13 @@ static void walk_document(Check * c, GPDF_CheckLevel level) {
   const GPDF_Object * catalog = resolve(c, root);
   (void)gpdf_object_reference(root, &c->at);
   (void)failed(c, gpdf_pdfa_check_metadata(c->doc, c->report, level));
+  associate(c, catalog);
+  /* The structure tree answers to level A, and to the associated files of
+   * PDF/A-3. */
+  if (gpdf_pdfa_conformance(level) == 'A' || gpdf_pdfa_part(level) == 3) {
+    (void)failed(c,
+        gpdf_pdfa_check_tree(c->doc, c->report, c->associated, c->limit));
+  }
   output_intents(c, catalog);
   if (entry(catalog, "AA")) {
     found(c, "6.5.2", 1);
@@ -1686,7 +1739,7 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
   if (out) {
     *out = NULL;
   }
-  if (!doc || !out || (level != GPDF_CHECK_PDFA_2B && level != GPDF_CHECK_PDFA_2U)) {
+  if (!doc || !out || !gpdf_pdfa_part(level)) {
     return GPDF_ERR_INVALID;
   }
   GPDF_Result result = gpdf_doc_check_open(doc);
@@ -1698,7 +1751,8 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
   Check * c = a->calloc_fn(a->ctx, 1, sizeof *c);
   const uint32_t limit = gpdf_doc_object_limit(doc);
   unsigned * seen = a->calloc_fn(a->ctx, limit ? limit : 1, sizeof *seen);
-  if (!report || !c || !seen) {
+  uint8_t * associated = a->calloc_fn(a->ctx, limit ? limit : 1, 1);
+  if (!report || !c || !seen || !associated) {
     result = GPDF_ERR_OOM;
   }
   else {
@@ -1706,17 +1760,20 @@ GPDF_Result gpdf_pdfa_check_nested(GPDF_Doc * doc, GPDF_CheckLevel level,
     c->report = report;
     c->result = GPDF_OK;
     c->seen = seen;
+    c->associated = associated;
     c->limit = limit;
     c->page = GPDF_NO_PAGE;
     result = gpdf_pdfa_check_file(doc, report);
     if (result == GPDF_OK) {
       walk_document(c, level);
       if (c->result == GPDF_OK) {
-        c->result = gpdf_pdfa_check_objects(doc, report, nesting);
+        c->result = gpdf_pdfa_check_objects(
+            doc, report, nesting, associated, limit);
       }
       result = gpdf_check_report_oom(report) ? GPDF_ERR_OOM : c->result;
     }
   }
+  a->free_fn(a->ctx, associated);
   a->free_fn(a->ctx, seen);
   a->free_fn(a->ctx, c);
   if (result == GPDF_OK) {

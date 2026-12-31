@@ -930,6 +930,216 @@ TEST(Pdfa, EmbeddedFiles) {
   BREAKS(with(both, claiming("2")), "6.8-5");
 }
 
+/** A metadata stream that identifies the document as that part and level;
+ * an empty level is none, and `extra` is more attributes. */
+string claimed(const string & part, const string & level,
+    const string & extra = "") {
+  return stream("/Type /Metadata /Subtype /XML",
+      "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf="
+      "\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+      "<rdf:Description rdf:about=\"\" xmlns:pdfaid="
+      "\"http://www.aiim.org/pdfa/ns/id/\" pdfaid:part=\"" +
+          part + "\"" +
+          (level.empty() ? "" : " pdfaid:conformance=\"" + level + "\"") +
+          " " + extra + "/></rdf:RDF></x:xmpmeta>");
+}
+
+TEST(Pdfa, TheLevelsHaveTheirOwnRules) {
+  const auto listed = [](GPDF_CheckLevel level) {
+    std::set<string> out;
+    for (size_t i = 0; i < gpdf_check_rule_count(level); i++) {
+      const GPDF_CheckRule * rule = gpdf_check_rule(level, i);
+      out.insert(string(rule->clause) + "-" + std::to_string(rule->test));
+    }
+    EXPECT_EQ(gpdf_check_rule(level, gpdf_check_rule_count(level)), nullptr);
+    return out;
+  };
+  EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_2B), "6.8-5"));
+  EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_2B), "6.8-3"));
+  EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_2B), "6.2.11.7.2-1"));
+  EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_2U), "6.2.11.7.2-1"));
+  EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_3B), "6.8-5"));
+  EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_3B), "6.8-3"));
+  EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_3B), "6.7.2.2-1"));
+  EXPECT_FALSE(has(listed(GPDF_CHECK_PDFA_3U), "6.7.2.2-1"));
+  EXPECT_TRUE(has(listed(GPDF_CHECK_PDFA_3A), "6.7.2.2-1"));
+}
+
+TEST(Pdfa, TheIdentificationOfPdfa3) {
+  const auto claim = [](const string & part, const string & level) {
+    return page_of("", "", {claimed(part, level)}, "", "/Metadata 5 0 R");
+  };
+  const auto at = [](const string & document, GPDF_CheckLevel level) {
+    return has(broken(document, level), "6.6.4-3");
+  };
+  EXPECT_FALSE(has(broken(claim("3", "B"), GPDF_CHECK_PDFA_3B), "6.6.4-2"));
+  EXPECT_TRUE(has(broken(claim("2", "B"), GPDF_CHECK_PDFA_3B), "6.6.4-2"));
+  EXPECT_FALSE(at(claim("3", "B"), GPDF_CHECK_PDFA_3B));
+  EXPECT_FALSE(at(claim("3", "A"), GPDF_CHECK_PDFA_3B));
+  EXPECT_TRUE(at(claim("3", "B"), GPDF_CHECK_PDFA_3U));
+  EXPECT_FALSE(at(claim("3", "U"), GPDF_CHECK_PDFA_3U));
+  EXPECT_TRUE(at(claim("3", "U"), GPDF_CHECK_PDFA_3A));
+  EXPECT_FALSE(at(claim("3", "A"), GPDF_CHECK_PDFA_3A));
+}
+
+/** A document with a file specification, object 5, and its file, 6. */
+string attached(const string & specification, const string & catalog,
+    const string & file = "/Type /EmbeddedFile /Subtype /text#2Fplain",
+    const std::vector<string> & more = {}, const string & page = "") {
+  std::vector<string> objects = {
+      "<<" + specification + ">>", stream(file, "hello")};
+  objects.insert(objects.end(), more.begin(), more.end());
+  return page_of("", "", objects, page, catalog);
+}
+
+TEST(Pdfa, AssociatedFiles) {
+  const string named =
+      "/Type /Filespec /F (a) /UF (a) /EF <</F 6 0 R>> ";
+  const string related = named + "/AFRelationship /Data";
+  const auto of = [](const string & document) {
+    return broken(document, GPDF_CHECK_PDFA_3B);
+  };
+  EXPECT_FALSE(has(of(attached(related, "/AF [5 0 R]")), "6.8-3"));
+  EXPECT_FALSE(has(of(attached(related, "/AF [5 0 R]")), "6.8-4"));
+  EXPECT_FALSE(has(of(attached(related, "/AF [5 0 R]")), "6.8-1"));
+  EXPECT_TRUE(has(of(attached(named, "/AF [5 0 R]")), "6.8-3"));
+  EXPECT_TRUE(has(
+      of(attached(named + "/AFRelationship (Data)", "/AF [5 0 R]")), "6.8-3"));
+  EXPECT_TRUE(has(of(attached(related, "/X 5 0 R")), "6.8-4"));
+  /* An AF entry that is not an array names nothing. */
+  EXPECT_TRUE(has(of(attached(related, "/AF 5 0 R")), "6.8-4"));
+  /* The page's, an annotation's, an element's and a marked-content one. */
+  EXPECT_FALSE(has(of(attached(related, "", "/Subtype /a#2Fb", {},
+                       "/AF [5 0 R]")),
+      "6.8-4"));
+  EXPECT_FALSE(has(of(attached(related, "/X 5 0 R", "/Subtype /a#2Fb",
+                       {"<</Type /Annot /Subtype /Link /F 4 /Rect [0 0 0 0] "
+                        "/AF [5 0 R]>>"},
+                       "/Annots [7 0 R]")),
+      "6.8-4"));
+  EXPECT_FALSE(has(of(attached(related, "/X 5 0 R /StructTreeRoot 7 0 R",
+                       "/Subtype /a#2Fb",
+                       {"<</Type /StructTreeRoot /K 8 0 R>>",
+                           "<</Type /StructElem /S /P /P 7 0 R "
+                           "/AF [5 0 R]>>"})),
+      "6.8-4"));
+  EXPECT_FALSE(has(of(page_of("/AF /M BDC EMC", "/Properties <</M 7 0 R>>",
+                       {"<<" + related + ">>",
+                           stream("/Subtype /a#2Fb", "x"), "[5 0 R]"},
+                       "", "/X 5 0 R")),
+      "6.8-4"));
+  /* A form's, though nothing paints it. */
+  EXPECT_FALSE(has(of(page_of("", "/XObject <</F 7 0 R>>",
+                       {"<<" + related + ">>",
+                           stream("/Subtype /a#2Fb", "x"),
+                           stream("/Subtype /Form /BBox [0 0 1 1] "
+                                  "/AF [5 0 R]", "")},
+                       "", "/X 5 0 R")),
+      "6.8-4"));
+  /* One that says it is a specification is one without a file, too. */
+  EXPECT_TRUE(has(of(attached("/Type /Filespec /F (a)", "")), "6.8-3"));
+  EXPECT_TRUE(has(of(attached("/Type /Filespec /F (a)", "")), "6.8-4"));
+  /* The name tree's need not say so. */
+  EXPECT_TRUE(has(of(attached("/F (a)",
+                      "/Names <</EmbeddedFiles <</Names [(a) 5 0 R]>>>>")),
+      "6.8-3"));
+  /* One written inside another object cannot be named. */
+  EXPECT_TRUE(has(of(page_of("", "", {}, "",
+                      "/AF [<</Type /Filespec /F (a) "
+                      "/AFRelationship /Data>>]")),
+      "6.8-4"));
+  EXPECT_FALSE(has(
+      broken(attached(named, "/X 5 0 R"), GPDF_CHECK_PDFA_2B), "6.8-3"));
+}
+
+TEST(Pdfa, EmbeddedFilesStateTheirType) {
+  const string specification = "/Type /Filespec /F (a) /UF (a) "
+      "/AFRelationship /Data /EF <</F 6 0 R>>";
+  const auto typed = [&](const string & subtype) {
+    return has(broken(attached(specification, "/AF [5 0 R]",
+                          "/Type /EmbeddedFile " + subtype),
+                   GPDF_CHECK_PDFA_3B),
+        "6.8-1");
+  };
+  EXPECT_TRUE(typed(""));
+  EXPECT_TRUE(typed("/Subtype (text/plain)"));
+  EXPECT_TRUE(typed("/Subtype /text"));
+  EXPECT_TRUE(typed("/Subtype /text#2F"));
+  EXPECT_TRUE(typed("/Subtype /#2Fplain"));
+  EXPECT_TRUE(typed("/Subtype /a#2Fb#2Fc"));
+  EXPECT_TRUE(typed("/Subtype /a!#2Fb"));
+  EXPECT_FALSE(typed("/Subtype /x-a_b#2Fvnd.c+xml"));
+}
+
+/** A tagged document for level A: the structure tree root is object 5 and
+ * holds one element, object 6, of type `type`. */
+string tagged(const string & type, const string & role_map,
+    const string & element = "", const string & catalog = "",
+    const string & content = "") {
+  return page_of(content, "",
+      {"<</Type /StructTreeRoot /K 6 0 R /RoleMap <<" + role_map + ">>>>",
+          "<</Type /StructElem /S /" + type + " /P 5 0 R " + element + ">>"},
+      "", "/MarkInfo <</Marked true>> /StructTreeRoot 5 0 R " + catalog);
+}
+
+TEST(Pdfa, LevelAWantsATaggedDocument) {
+  const auto of = [](const string & document) {
+    return broken(document, GPDF_CHECK_PDFA_3A);
+  };
+  const string good = tagged("P", "");
+  EXPECT_FALSE(has(of(good), "6.7.2.2-1"));
+  EXPECT_FALSE(has(of(good), "6.7.3.3-1"));
+  EXPECT_TRUE(has(of(page_of("", "")), "6.7.2.2-1"));
+  EXPECT_TRUE(has(of(page_of("", "")), "6.7.3.3-1"));
+  EXPECT_TRUE(has(of(page_of("", "", {}, "",
+                      "/MarkInfo <</Marked false>>")),
+      "6.7.2.2-1"));
+  EXPECT_FALSE(has(broken(page_of("", ""), GPDF_CHECK_PDFA_3B), "6.7.3.3-1"));
+}
+
+TEST(Pdfa, LevelAWantsStandardTypes) {
+  const auto rules = [](const string & type, const string & map) {
+    std::set<string> out;
+    for (const string & rule : broken(tagged(type, map), GPDF_CHECK_PDFA_3A)) {
+      if (rule.rfind("6.7.3.4", 0) == 0) {
+        out.insert(rule.substr(8));
+      }
+    }
+    return out;
+  };
+  typedef std::set<string> S;
+  EXPECT_EQ(rules("P", ""), S{});
+  EXPECT_EQ(rules("Foo", ""), S{"1"});
+  EXPECT_EQ(rules("Foo", "/Foo /Bar"), S{"1"});
+  EXPECT_EQ(rules("Foo", "/Foo /Bar /Bar /P"), S{});
+  EXPECT_EQ(rules("Foo", "/Foo /Bar /Bar /Foo"), S{"2"});
+  EXPECT_EQ(rules("Foo", "/Foo /Foo"), S{"2"});
+  /* A type that is not standard stops at the first that is. */
+  EXPECT_EQ(rules("Foo", "/Foo /P /P /Foo"), S{});
+  EXPECT_EQ(rules("P", "/P /P"), S{});
+  EXPECT_EQ(rules("P", "/P /H1"), S{});
+  EXPECT_EQ(rules("P", "/P /Foo"), S{"3"});
+  EXPECT_EQ(rules("P", "/P /Foo /Foo /H1"), S{});
+  EXPECT_EQ(rules("P", "/P /Foo /Foo /P"), (S{"2", "3"}));
+}
+
+TEST(Pdfa, LevelAWantsLanguageTags) {
+  const auto bad = [](const string & document) {
+    return has(broken(document, GPDF_CHECK_PDFA_3A), "6.7.4-1");
+  };
+  const auto catalog = [&](const string & lang) {
+    return bad(tagged("P", "", "", "/Lang " + lang));
+  };
+  EXPECT_FALSE(catalog("(en-US)"));
+  EXPECT_FALSE(catalog("()"));
+  EXPECT_FALSE(catalog("(de-1996)"));
+  EXPECT_TRUE(catalog("(en_US)"));
+  EXPECT_TRUE(catalog("(123)"));
+  EXPECT_TRUE(bad(tagged("P", "", "/Lang (en_US)")));
+  EXPECT_TRUE(bad(tagged("P", "", "", "", "/P <</Lang (en_US)>> BDC EMC")));
+  EXPECT_FALSE(bad(tagged("P", "", "", "", "/P <</Lang (en_US)>> DP")));
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {

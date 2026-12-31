@@ -110,8 +110,10 @@ bool gpdf_ua_text(
 }
 
 /* Whether a text has the form RFC 3066 gives a language tag: parts of one to
- * eight letters or digits joined by hyphens, the first of letters alone. */
-static bool language_tag(const uint8_t * s, size_t length, bool wide) {
+ * eight letters or digits joined by hyphens, the first of letters alone; or,
+ * with `letters`, the form of RFC 1766, which has no digits. */
+static bool language_tag(
+    const uint8_t * s, size_t length, bool wide, bool letters) {
   const size_t step = wide ? 2 : 1;
   size_t part = 0;
   bool first = true;
@@ -131,7 +133,7 @@ static bool language_tag(const uint8_t * s, size_t length, bool wide) {
       first = false;
     }
     else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (!first && c >= '0' && c <= '9')) {
+        (!first && !letters && c >= '0' && c <= '9')) {
       if (++part > 8) {
         return false;
       }
@@ -143,6 +145,13 @@ static bool language_tag(const uint8_t * s, size_t length, bool wide) {
   return part != 0;
 }
 
+bool gpdf_language_ok(const GPDF_Object * lang, bool letters) {
+  size_t length = 0;
+  bool wide = false;
+  const uint8_t * s = text_of(lang, &length, &wide);
+  return !length || language_tag(s, length, wide, letters);
+}
+
 bool gpdf_ua_language(gpdf_Ua * ua, const GPDF_Object * dictionary,
     GPDF_Ref at, size_t page) {
   const GPDF_Object * lang = gpdf_ua_get(ua, dictionary, "Lang");
@@ -152,7 +161,7 @@ bool gpdf_ua_language(gpdf_Ua * ua, const GPDF_Object * dictionary,
     return false;
   }
   const uint8_t * s = text_of(lang, &length, &wide);
-  if (!language_tag(s, length, wide)) {
+  if (!language_tag(s, length, wide, false)) {
     gpdf_ua_found(ua, "7.2", 29, at, page);
   }
   return true;
@@ -169,7 +178,7 @@ static const char * const TYPES[] = {"Document", "Part", "Art", "Sect", "Div",
 _Static_assert(sizeof TYPES / sizeof TYPES[0] == UA_ROOT,
     "a name for each standard type");
 
-static gpdf_UaType standard(const uint8_t * name, size_t length) {
+gpdf_UaType gpdf_ua_standard(const uint8_t * name, size_t length) {
   for (int i = 0; i < UA_ROOT; i++) {
     if (strlen(TYPES[i]) == length && !memcmp(TYPES[i], name, length)) {
       return (gpdf_UaType)i;
@@ -195,7 +204,7 @@ gpdf_UaRole gpdf_ua_role(gpdf_Ua * ua, const GPDF_Object * name) {
   if (gpdf_object_name(name, &names[0], &lengths[0]) != GPDF_OK) {
     return role;
   }
-  const gpdf_UaType own = standard(names[0], lengths[0]);
+  const gpdf_UaType own = gpdf_ua_standard(names[0], lengths[0]);
   gpdf_UaType reached = UA_NONE;
   for (int i = 0; i < MOST_MAPPED; i++) {
     const GPDF_Object * to = mapped(ua, names[i], lengths[i]);
@@ -204,14 +213,14 @@ gpdf_UaRole gpdf_ua_role(gpdf_Ua * ua, const GPDF_Object * name) {
     }
     (void)gpdf_object_name(to, &names[i + 1], &lengths[i + 1]);
     /* A standard name anywhere on the way that is mapped on to another. */
-    if (standard(names[i], lengths[i]) != UA_NONE &&
+    if (gpdf_ua_standard(names[i], lengths[i]) != UA_NONE &&
         (lengths[i + 1] != lengths[i] ||
             memcmp(names[i + 1], names[i], lengths[i]))) {
       role.remapped = true;
     }
     /* The first standard type on the way is what is meant. */
     if (reached == UA_NONE) {
-      reached = standard(names[i + 1], lengths[i + 1]);
+      reached = gpdf_ua_standard(names[i + 1], lengths[i + 1]);
     }
     for (int k = 0; k <= i; k++) {
       if (lengths[k] == lengths[i + 1] &&

@@ -807,6 +807,27 @@ static void check_elements(Tree * t) {
   a->free_fn(a->ctx, ids);
 }
 
+void gpdf_ua_each_element(gpdf_Ua * ua,
+    void (*each)(gpdf_Ua * ua, const GPDF_Object * element, GPDF_Ref at,
+        size_t page, void * context),
+    void * context) {
+  if (!ua->root) {
+    return;
+  }
+  Tree t;
+  memset(&t, 0, sizeof t);
+  t.ua = ua;
+  list_elements(&t);
+  for (size_t i = 0; i < t.count && ua->result == GPDF_OK; i++) {
+    each(ua, t.elements[i].dictionary, t.elements[i].at, t.elements[i].page,
+        context);
+  }
+  const GPDF_Allocator * a = ua->doc->allocator;
+  a->free_fn(a->ctx, t.elements);
+  a->free_fn(a->ctx, t.open);
+  a->free_fn(a->ctx, t.scratch);
+}
+
 void gpdf_ua_check_tree(gpdf_Ua * ua) {
   if (!ua->root) {
     return;

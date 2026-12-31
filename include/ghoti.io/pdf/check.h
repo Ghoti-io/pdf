@@ -22,7 +22,7 @@
  * @file
  *
  * Checking a document against a standard: PDF/A-2 (ISO 19005-2), levels B and
- * U, and PDF/UA-1 (ISO 14289-1).
+ * U; PDF/A-3 (ISO 19005-3), levels A, B and U; and PDF/UA-1 (ISO 14289-1).
  *
  * The report names the clause of each thing found wrong.  It never says that a
  * document conforms: it says which rules were looked at, by
@@ -52,6 +52,9 @@ typedef enum {
   GPDF_CHECK_PDFA_2B = 0, ///< PDF/A-2b.
   GPDF_CHECK_PDFA_2U,     ///< PDF/A-2u.
   GPDF_CHECK_PDFUA_1,     ///< PDF/UA-1.
+  GPDF_CHECK_PDFA_3A,     ///< PDF/A-3a.
+  GPDF_CHECK_PDFA_3B,     ///< PDF/A-3b.
+  GPDF_CHECK_PDFA_3U,     ///< PDF/A-3u.
   GPDF_CHECK_LEVEL_COUNT
 } GPDF_CheckLevel;
 
@@ -71,11 +74,11 @@ typedef struct GPDF_CheckRule {
   GPDF_CheckCoverage coverage;
 } GPDF_CheckRule;
 
-/** How many rules a level's standard has; 0 for no such level. */
+/** How many rules a level asks; 0 for no such level. */
 GPDF_API size_t gpdf_check_rule_count(GPDF_CheckLevel level);
 
-/** A rule of a level's standard by its place, in the order of the clauses;
- * NULL past the last.  The levels of PDF/A-2 share one list. */
+/** A rule a level asks by its place, in the order of the clauses; NULL past
+ * the last.  A lower level's list is without the rules of a higher one. */
 GPDF_API const GPDF_CheckRule * gpdf_check_rule(
     GPDF_CheckLevel level, size_t index);
 
@@ -125,7 +128,7 @@ GPDF_API GPDF_Result gpdf_check_finding(
  * @param object Where, or a zero reference.
  * @param page On which page, or ::GPDF_NO_PAGE.
  * @return ::GPDF_OK, also for a finding past the 100 of its rule or already
- *   there; ::GPDF_ERR_INVALID for no such rule of the report's standard;
+ *   there; ::GPDF_ERR_INVALID for no rule the report's level asks;
  *   ::GPDF_ERR_OOM.
  */
 GPDF_API GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,

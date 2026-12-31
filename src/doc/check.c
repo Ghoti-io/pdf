@@ -26,7 +26,7 @@
 
 #define MOST_EACH 100
 
-static const GPDF_CheckRule PDFA_RULES[] = {
+static const gpdf_LevelRule PDFA_RULES[] = {
 #include "pdfa_rules.inc"
 };
 #define PDFA_COUNT (sizeof PDFA_RULES / sizeof PDFA_RULES[0])
@@ -43,35 +43,80 @@ struct GPDF_CheckReport {
   size_t count;
   size_t capacity;
   bool oom;
-  uint8_t each[]; /* Findings kept of each rule of the level. */
+  uint8_t each[]; /* Findings kept of each rule of the level's table. */
 };
 
-/* The rules of a level's standard. */
-static const GPDF_CheckRule * rules_of(GPDF_CheckLevel level, size_t * count) {
-  if ((unsigned)level >= GPDF_CHECK_LEVEL_COUNT) {
-    *count = 0;
-    return NULL;
+int gpdf_pdfa_part(GPDF_CheckLevel level) {
+  switch (level) {
+  case GPDF_CHECK_PDFA_2B:
+  case GPDF_CHECK_PDFA_2U:
+    return 2;
+  case GPDF_CHECK_PDFA_3A:
+  case GPDF_CHECK_PDFA_3B:
+  case GPDF_CHECK_PDFA_3U:
+    return 3;
+  default:
+    return 0;
   }
-  *count = level == GPDF_CHECK_PDFUA_1 ? UA_COUNT : PDFA_COUNT;
-  return level == GPDF_CHECK_PDFUA_1 ? UA_RULES : PDFA_RULES;
+}
+
+char gpdf_pdfa_conformance(GPDF_CheckLevel level) {
+  switch (level) {
+  case GPDF_CHECK_PDFA_3A:
+    return 'A';
+  case GPDF_CHECK_PDFA_2B:
+  case GPDF_CHECK_PDFA_3B:
+    return 'B';
+  case GPDF_CHECK_PDFA_2U:
+  case GPDF_CHECK_PDFA_3U:
+    return 'U';
+  default:
+    return 0;
+  }
+}
+
+/* The table a level's rules are in: how long, or 0 for no such level. */
+static size_t table_size(GPDF_CheckLevel level) {
+  if (level == GPDF_CHECK_PDFUA_1) {
+    return UA_COUNT;
+  }
+  return gpdf_pdfa_part(level) ? PDFA_COUNT : 0;
+}
+
+/* A rule of that table, or NULL where the level does not ask it. */
+static const GPDF_CheckRule * table_rule(GPDF_CheckLevel level, size_t at) {
+  if (level == GPDF_CHECK_PDFUA_1) {
+    return &UA_RULES[at];
+  }
+  return PDFA_RULES[at].levels & (1u << level) ? &PDFA_RULES[at].rule : NULL;
 }
 
 size_t gpdf_check_rule_count(GPDF_CheckLevel level) {
   size_t count = 0;
-  (void)rules_of(level, &count);
+  for (size_t i = 0; i < table_size(level); i++) {
+    count += table_rule(level, i) != NULL;
+  }
   return count;
 }
 
 const GPDF_CheckRule * gpdf_check_rule(GPDF_CheckLevel level, size_t index) {
-  size_t count = 0;
-  const GPDF_CheckRule * rules = rules_of(level, &count);
-  return index < count ? &rules[index] : NULL;
+  for (size_t i = 0; i < table_size(level); i++) {
+    const GPDF_CheckRule * rule = table_rule(level, i);
+    if (rule && !index--) {
+      return rule;
+    }
+  }
+  return NULL;
+}
+
+GPDF_CheckLevel gpdf_check_report_level(const GPDF_CheckReport * report) {
+  return report->level;
 }
 
 GPDF_CheckReport * gpdf_check_report_new(
     const GPDF_Allocator * allocator, GPDF_CheckLevel level) {
   GPDF_CheckReport * report = allocator->calloc_fn(
-      allocator->ctx, 1, sizeof *report + gpdf_check_rule_count(level));
+      allocator->ctx, 1, sizeof *report + table_size(level));
   if (report) {
     report->allocator = *allocator;
     report->level = level;
@@ -109,12 +154,14 @@ GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
   if (!report || !clause) {
     return GPDF_ERR_INVALID;
   }
-  size_t count = 0;
-  const GPDF_CheckRule * rules = rules_of(report->level, &count);
+  const size_t count = table_size(report->level);
+  const GPDF_CheckRule * asked = NULL;
   size_t rule = 0;
-  while (rule < count &&
-      (rules[rule].test != test || strcmp(rules[rule].clause, clause))) {
-    rule++;
+  for (; rule < count; rule++) {
+    asked = table_rule(report->level, rule);
+    if (asked && asked->test == test && !strcmp(asked->clause, clause)) {
+      break;
+    }
   }
   if (rule == count) {
     return GPDF_ERR_INVALID;
@@ -124,7 +171,7 @@ GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
   }
   for (size_t i = 0; i < report->count; i++) {
     const GPDF_CheckFinding * had = &report->findings[i];
-    if (had->rule == &rules[rule] && had->object.number == object.number &&
+    if (had->rule == asked && had->object.number == object.number &&
         had->object.generation == object.generation && had->page == page) {
       return GPDF_OK;
     }
@@ -141,7 +188,7 @@ GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
     report->capacity = capacity;
   }
   GPDF_CheckFinding * finding = &report->findings[report->count++];
-  finding->rule = &rules[rule];
+  finding->rule = asked;
   finding->object = object;
   finding->page = page;
   report->each[rule]++;
@@ -150,7 +197,9 @@ GPDF_Result gpdf_check_report_add(GPDF_CheckReport * report,
 
 bool gpdf_pdfa_found(GPDF_CheckReport * report, const char * clause, int test,
     GPDF_Ref object, size_t page) {
-  return gpdf_check_report_add(report, clause, test, object, page) == GPDF_OK;
+  /* A rule the level does not ask is dropped. */
+  return gpdf_check_report_add(report, clause, test, object, page) !=
+      GPDF_ERR_OOM;
 }
 
 GPDF_Result gpdf_check(

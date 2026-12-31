@@ -27,6 +27,27 @@
 #include <ghoti.io/pdf/check.h>
 #include <ghoti.io/pdf/macros.h>
 
+/* A rule of PDF/A and the levels that ask it, a bit for each. */
+typedef struct {
+  GPDF_CheckRule rule;
+  unsigned levels;
+} gpdf_LevelRule;
+
+#define GPDF_AT(level) (1u << GPDF_CHECK_PDFA_##level)
+#define LEVELS_2 (GPDF_AT(2B) | GPDF_AT(2U))
+#define LEVELS_3 (GPDF_AT(3A) | GPDF_AT(3B) | GPDF_AT(3U))
+#define LEVELS_23 (LEVELS_2 | LEVELS_3)
+#define LEVELS_A (GPDF_AT(3A))
+#define LEVELS_U (GPDF_AT(2U) | GPDF_AT(3A) | GPDF_AT(3U))
+
+/* A level of PDF/A's part, 1 to 4, and its conformance: 'A', 'B', 'U', 'E',
+ * 'F' or 0 for none. */
+int gpdf_pdfa_part(GPDF_CheckLevel level);
+char gpdf_pdfa_conformance(GPDF_CheckLevel level);
+
+/* The level a report is of. */
+GPDF_CheckLevel gpdf_check_report_level(const GPDF_CheckReport * report);
+
 /* An empty report of `level`'s standard; NULL when memory has run out. */
 GPDF_CheckReport * gpdf_check_report_new(
     const GPDF_Allocator * allocator, GPDF_CheckLevel level);

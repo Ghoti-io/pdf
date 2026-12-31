@@ -7,11 +7,12 @@
  */
 
 /*
- * PDF/A-2: the rules asked of every object the trailer reaches (filters,
+ * PDF/A-2 and PDF/A-3: the rules asked of every object the trailer reaches (filters,
  * numbers, embedded files) and of the signatures.
  */
 
 #include "pdfa_internal.h"
+#include "shared.h"
 #include <ghoti.io/certificate/cms.h>
 #include <ghoti.io/pdf/filter.h>
 #include <ghoti.io/pdf/metadata.h>
@@ -23,6 +24,7 @@
 typedef struct {
   const GPDF_Object * object;
   GPDF_Ref at;
+  bool direct; /* Written inside the object `at`. */
 } Item;
 
 typedef struct {
@@ -30,6 +32,8 @@ typedef struct {
   GPDF_CheckReport * report;
   GPDF_Result result;
   unsigned nesting;
+  int part;
+  const uint8_t * associated; /* By object number, below `limit`. */
   Item * items;
   size_t count;
   size_t room;
@@ -50,7 +54,8 @@ static bool stopped(Walk * w, GPDF_Result result) {
   return result != GPDF_OK;
 }
 
-static void push(Walk * w, const GPDF_Object * object, GPDF_Ref at) {
+static void push(
+    Walk * w, const GPDF_Object * object, GPDF_Ref at, bool direct) {
   if (!object || w->result != GPDF_OK) {
     return;
   }
@@ -66,7 +71,8 @@ static void push(Walk * w, const GPDF_Object * object, GPDF_Ref at) {
     w->room = room;
   }
   w->items[w->count].object = object;
-  w->items[w->count++].at = at;
+  w->items[w->count].at = at;
+  w->items[w->count++].direct = direct;
 }
 
 static const GPDF_Object * entry(const GPDF_Object * object, const char * key) {
@@ -179,6 +185,59 @@ static bool conforming(Walk * w, const void * data, size_t length) {
   return good;
 }
 
+/* Whether a name is a MIME type: two tokens and a solidus between them. */
+static bool mime(const GPDF_Object * name) {
+  const uint8_t * bytes = NULL;
+  size_t length = 0;
+  size_t slash = 0;
+  if (gpdf_object_name(name, &bytes, &length) != GPDF_OK) {
+    return false;
+  }
+  for (size_t i = 0; i < length; i++) {
+    const uint8_t c = bytes[i];
+    if (c == '/' && !slash && i && i + 1 < length) {
+      slash = i;
+    }
+    else if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                 (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                 c == '+' || c == '.')) {
+      return false;
+    }
+  }
+  return slash != 0;
+}
+
+/* The MIME types of the streams an EF dictionary names. */
+static void mime_types(Walk * w, const GPDF_Object * files, GPDF_Ref at) {
+  static const char * const keys[] = {"F", "UF", "Unix", "DOS", "Mac"};
+  for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+    const GPDF_Object * stream = get(w, files, keys[i]);
+    if (gpdf_object_type(stream) == GPDF_OBJECT_STREAM &&
+        !mime(get(w, gpdf_stream_dictionary(stream), "Subtype"))) {
+      found(w, "6.8", 1, at);
+    }
+  }
+}
+
+/* PDF/A-3's rules about a file specification: it states its relationship and
+ * an AF entry names it.  One written inside another object cannot be named. */
+static void specified(Walk * w, const GPDF_Object * specification,
+    GPDF_Ref at, bool direct) {
+  if (gpdf_object_type(get(w, specification, "AFRelationship")) !=
+      GPDF_OBJECT_NAME) {
+    found(w, "6.8", 3, at);
+  }
+  if (direct || at.number >= w->limit || !w->associated[at.number]) {
+    found(w, "6.8", 4, at);
+  }
+}
+
+/* A dictionary that says it is a file specification. */
+static bool is_specification(Walk * w, const GPDF_Object * object) {
+  return gpdf_object_type(object) == GPDF_OBJECT_DICTIONARY &&
+      is_name(get(w, object, "Type"), "Filespec");
+}
+
 /* 6.8: a file specification with an embedded file. */
 static void embedded(Walk * w, const GPDF_Object * specification,
     GPDF_Ref at) {
@@ -188,6 +247,11 @@ static void embedded(Walk * w, const GPDF_Object * specification,
   }
   if (!entry(specification, "F") || !entry(specification, "UF")) {
     found(w, "6.8", 2, at);
+  }
+  mime_types(w, files, at);
+  /* Only PDF/A-2 asks what an embedded file is. */
+  if (w->part != 2) {
+    return;
   }
   const GPDF_Object * stream = get(w, files, "UF");
   if (!stream) {
@@ -218,7 +282,7 @@ static void visit(Walk * w, Item item) {
     }
     w->seen[ref.number] = 1;
     if (!stopped(w, gpdf_doc_get(w->doc, object, &target))) {
-      push(w, target, ref);
+      push(w, target, ref, false);
     }
     return;
   }
@@ -236,7 +300,7 @@ static void visit(Walk * w, Item item) {
   }
   else if (type == GPDF_OBJECT_ARRAY) {
     for (size_t i = 0; i < gpdf_array_count(object); i++) {
-      push(w, gpdf_array_get(object, i), item.at);
+      push(w, gpdf_array_get(object, i), item.at, true);
     }
   }
   else if (type == GPDF_OBJECT_DICTIONARY || type == GPDF_OBJECT_STREAM) {
@@ -244,8 +308,12 @@ static void visit(Walk * w, Item item) {
       filters(w, object, item.at);
     }
     embedded(w, object, item.at);
+    /* Those with objects of their own are all looked at, reached or not. */
+    if (item.direct && is_specification(w, object)) {
+      specified(w, object, item.at, true);
+    }
     for (size_t i = 0; i < gpdf_dictionary_count(object); i++) {
-      push(w, gpdf_dictionary_value(object, i), item.at);
+      push(w, gpdf_dictionary_value(object, i), item.at, true);
     }
   }
 }
@@ -324,22 +392,71 @@ static void signatures(Walk * w) {
   }
 }
 
+/* A value of the name tree of embedded files. */
+static GPDF_Result named_file(GPDF_Doc * doc, void * context,
+    const GPDF_Object * key, const GPDF_Object * value) {
+  Walk * w = context;
+  GPDF_Ref ref = {0, 0};
+  const GPDF_Object * specification = NULL;
+  (void)doc;
+  (void)key;
+  if (gpdf_object_reference(value, &ref) == GPDF_OK &&
+      !stopped(w, gpdf_doc_get(w->doc, value, &specification)) &&
+      gpdf_object_type(specification) == GPDF_OBJECT_DICTIONARY) {
+    specified(w, specification, ref, false);
+  }
+  return w->result;
+}
+
+/* The file specifications of PDF/A-3: those the name tree of embedded files
+ * holds, and every object that says it is one, whether or not anything refers
+ * to it. */
+static void specifications(Walk * w) {
+  const GPDF_Object * catalog = NULL;
+  const GPDF_Object * root =
+      gpdf_dictionary_find(gpdf_doc_trailer(w->doc), "Root");
+  if (root && !stopped(w, gpdf_doc_get(w->doc, root, &catalog))) {
+    const GPDF_Object * tree = get(w, get(w, catalog, "Names"),
+        "EmbeddedFiles");
+    if (tree) {
+      (void)stopped(
+          w, gpdf_doc_tree(w->doc, tree, "Names", named_file, w));
+    }
+  }
+  for (size_t i = 0; i < w->doc->slot_count && w->result == GPDF_OK; i++) {
+    const GPDF_Ref ref = {
+        w->doc->slots[i].number, w->doc->slots[i].generation};
+    const GPDF_Object * object = NULL;
+    GPDF_Entry held;
+    if (gpdf_doc_entry(w->doc, ref.number, &held) == GPDF_OK &&
+        held.kind != GPDF_ENTRY_FREE &&
+        !stopped(w, gpdf_doc_resolve(w->doc, ref, &object)) &&
+        is_specification(w, object)) {
+      specified(w, object, ref, false);
+    }
+  }
+}
+
 GPDF_Result gpdf_pdfa_check_objects(GPDF_Doc * doc, GPDF_CheckReport * report,
-    unsigned nesting) {
+    unsigned nesting, const uint8_t * associated, uint32_t limit) {
   const GPDF_Allocator * a = gpdf_doc_allocator(doc);
-  Walk w = {doc, report, GPDF_OK, nesting, NULL, 0, 0, NULL,
-      gpdf_doc_object_limit(doc)};
+  Walk w = {doc, report, GPDF_OK, nesting,
+      gpdf_pdfa_part(gpdf_check_report_level(report)), associated, NULL, 0, 0,
+      NULL, limit};
   const GPDF_Ref none = {0, 0};
   w.seen = a->calloc_fn(a->ctx, w.limit ? w.limit : 1, 1);
   if (!w.seen) {
     return GPDF_ERR_OOM;
   }
-  push(&w, gpdf_doc_trailer(doc), none);
+  push(&w, gpdf_doc_trailer(doc), none, false);
   while (w.count && w.result == GPDF_OK) {
     visit(&w, w.items[--w.count]);
   }
   if (w.result == GPDF_OK) {
     signatures(&w);
+  }
+  if (w.result == GPDF_OK && w.part >= 3) {
+    specifications(&w);
   }
   a->free_fn(a->ctx, w.items);
   a->free_fn(a->ctx, w.seen);

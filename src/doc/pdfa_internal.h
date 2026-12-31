@@ -49,9 +49,20 @@ GPDF_Result gpdf_pdfa_xmp_ua(
     GPDF_Doc * doc, const GPDF_Object * stream, gpdf_XmpUa * out);
 
 /* The rules asked of every object the trailer reaches, of the signatures and
- * of embedded files. */
-GPDF_Result gpdf_pdfa_check_objects(
-    GPDF_Doc * doc, GPDF_CheckReport * report, unsigned nesting);
+ * of embedded files.  `associated` marks, by object number below `limit`, the
+ * file specifications some AF entry names. */
+GPDF_Result gpdf_pdfa_check_objects(GPDF_Doc * doc, GPDF_CheckReport * report,
+    unsigned nesting, const uint8_t * associated, uint32_t limit);
+
+/* Mark in `associated` the file specifications the array `files`, an AF
+ * entry, refers to. */
+void gpdf_pdfa_associate(
+    const GPDF_Object * files, uint8_t * associated, uint32_t limit);
+
+/* What the structure tree says: level A's rules about it (6.7), and the
+ * associated files of its elements. */
+GPDF_Result gpdf_pdfa_check_tree(GPDF_Doc * doc, GPDF_CheckReport * report,
+    uint8_t * associated, uint32_t limit);
 
 /* The rules about how the file is written (6.1). */
 GPDF_Result gpdf_pdfa_check_file(GPDF_Doc * doc, GPDF_CheckReport * report);

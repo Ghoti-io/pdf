@@ -19,7 +19,7 @@
  */
 
 /*
- * PDF/A-2's rules about metadata (6.6): every metadata stream an object
+ * PDF/A-2's and PDF/A-3's rules about metadata (6.6): every metadata stream an object
  * reached from the trailer names is read as XMP, and its properties are held
  * to the predefined schemas and to the schemas the packet, or the catalog's,
  * describes.  What is accepted was established from veraPDF's verdicts.
@@ -1249,25 +1249,27 @@ static void identification(
     return;
   }
   /* The part is a number, so "02" is 2. */
-  bool two = false;
+  bool right = false;
   if (part && part->value->kind == SIMPLE && is_integer(part->value->text)) {
     const char * digit = part->value->text;
     digit += *digit == '+';
     while (*digit == '0') {
       digit++;
     }
-    two = !strcmp(digit, "2");
+    right = digit[0] == '0' + gpdf_pdfa_part(level) && !digit[1];
   }
-  if (!two) {
+  if (!right) {
     found(p, "6.6.4", 2);
   }
-  /* A higher level claims this one too. */
+  /* A higher level claims this one too: A does U and B, U does B. */
   const char * claimed = conformance && conformance->value->kind == SIMPLE
       ? conformance->value->text
       : NULL;
-  if (!claimed ||
-      (strcmp(claimed, "A") && strcmp(claimed, "U") &&
-          (level == GPDF_CHECK_PDFA_2U || strcmp(claimed, "B")))) {
+  const char asked = gpdf_pdfa_conformance(level);
+  const bool enough = claimed &&
+      (!strcmp(claimed, "A") || (asked != 'A' && !strcmp(claimed, "U")) ||
+          (asked == 'B' && !strcmp(claimed, "B")));
+  if (!enough) {
     found(p, "6.6.4", 3);
   }
   if (part && strcmp(part->prefix, "pdfaid")) {
