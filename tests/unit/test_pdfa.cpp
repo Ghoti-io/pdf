@@ -77,7 +77,8 @@ string with_binary(string bytes) {
       at = bytes.find(" 00000 n ", at + 1)) {
     char moved[16];
     snprintf(moved, sizeof moved, "%010zu",
-        std::stoul(bytes.substr(at - 10, 10)) + BINARY.size());
+        static_cast<size_t>(std::stoul(bytes.substr(at - 10, 10))) +
+            BINARY.size());
     bytes.replace(at - 10, 10, moved);
   }
   const size_t start = bytes.rfind("startxref\n") + 10;
