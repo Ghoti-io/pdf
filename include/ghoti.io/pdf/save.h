@@ -119,6 +119,11 @@ typedef struct GPDF_SaveOptions {
   /** Compress with Flate each stream that has no filter, where that is smaller.
    * Metadata streams are left readable. */
   bool compress_streams;
+  /** The Deflate level of every stream the save compresses, its object and
+   * cross-reference streams among them: 0 for the default, which is 6, or 1,
+   * the quickest, to 9, the smallest.  A stream kept as it was read is not
+   * compressed again.  Any other value is ::GPDF_ERR_INVALID. */
+  int compression_level;
   /** Rewrite a signed document, whose signatures will no longer verify. */
   bool break_signatures;
   /** The second string of `/ID`, and the first of a file that has none; NULL to

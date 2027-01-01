@@ -167,6 +167,38 @@ void kept(const string & source, const GPDF_SaveOptions & options,
 
 /* ---- The full rewrite --------------------------------------------------- */
 
+TEST(Save, TheCompressionLevelIsTaken) {
+  /* Words in an order that repeats late, which more searching packs tighter. */
+  string data;
+  uint32_t x = 1;
+  const char * words[] = {"page ", "font ", "stream ", "object ", "the ", "of "};
+  for (int i = 0; i < 8000; i++) {
+    x = x * 1103515245u + 12345u;
+    data += words[(x >> 16) % 6];
+  }
+  const string source = file({"<</Type /Catalog /Pages 2 0 R /A 3 0 R>>",
+      PAGES, stream(data)});
+  Loaded l(source);
+  for (GPDF_Structure structure :
+      {GPDF_STRUCTURE_TABLE, GPDF_STRUCTURE_STREAMS}) {
+    GPDF_SaveOptions options = with(structure, true);
+    const string usual = saved(l, &options);
+    options.compression_level = 6;
+    EXPECT_EQ(saved(l, &options), usual);
+    options.compression_level = 1;
+    const string quick = saved(l, &options);
+    EXPECT_GT(quick.size(), usual.size() + 50);
+    options.compression_level = 9;
+    EXPECT_LE(saved(l, &options).size(), usual.size());
+    Loaded back(quick, true);
+    EXPECT_EQ(back.result, GPDF_OK);
+    for (int bad : {-1, 10}) {
+      options.compression_level = bad;
+      EXPECT_EQ(saved(l, &options), refused(GPDF_ERR_INVALID)) << bad;
+    }
+  }
+}
+
 TEST(Save, KeepsTheGraphInEveryForm) {
   for (GPDF_Structure structure :
       {GPDF_STRUCTURE_AUTO, GPDF_STRUCTURE_TABLE, GPDF_STRUCTURE_STREAMS}) {

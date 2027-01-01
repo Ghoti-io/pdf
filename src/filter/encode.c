@@ -53,8 +53,8 @@ static GPDF_Result from_compress(gcomp_status_t status) {
   }
 }
 
-static GPDF_Result flate(const GPDF_Allocator * allocator,
-    const uint8_t * data, size_t length, uint8_t ** out, size_t * out_length) {
+GPDF_Result gpdf_flate(const GPDF_Allocator * allocator, const uint8_t * data,
+    size_t length, int level, uint8_t ** out, size_t * out_length) {
   gcomp_registry_t * registry = NULL;
   gcomp_options_t * options = NULL;
   uint8_t * bytes = NULL;
@@ -71,6 +71,9 @@ static GPDF_Result flate(const GPDF_Allocator * allocator,
   }
   if (status == GCOMP_OK) {
     status = gcomp_options_create_with_allocator(allocator, &options);
+  }
+  if (status == GCOMP_OK && level) {
+    status = gcomp_options_set_int64(options, "deflate.level", level);
   }
   if (status == GCOMP_OK) {
     status =
@@ -177,8 +180,8 @@ GPDF_Result gpdf_encode(const GPDF_Allocator * allocator,
   }
   switch (encoding) {
   case GPDF_ENCODE_FLATE:
-    return flate(allocator, data ? data : (const void *)"", length, out,
-        out_length);
+    return gpdf_flate(allocator, data ? data : (const void *)"", length, 0,
+        out, out_length);
   case GPDF_ENCODE_ASCII_HEX:
     return ascii_hex(allocator, data, length, out, out_length);
   case GPDF_ENCODE_ASCII85:

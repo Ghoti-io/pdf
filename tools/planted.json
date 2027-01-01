@@ -3319,5 +3319,7 @@
  },
   {"id": "header-version-not-set", "file": "doc/edit.c", "find": "  doc->minor = minor;\n", "replace": "", "tests": ["testAssemble"]},
   {"id": "metadata-pdfua-not-described", "file": "doc/metadata.c", "find": "      result = describe_pdfua(doc->allocator, xml, root);\n", "replace": "", "tests": ["testMetadata"]},
-  {"id": "metadata-pdfua-described-twice", "file": "doc/metadata.c", "find": "!strcmp(space, PDFUAID)) {", "replace": "!strcmp(space, PDFAID)) {", "tests": ["testMetadata"]}
+  {"id": "metadata-pdfua-described-twice", "file": "doc/metadata.c", "find": "!strcmp(space, PDFUAID)) {", "replace": "!strcmp(space, PDFAID)) {", "tests": ["testMetadata"]},
+  {"id": "save-level-ignored", "file": "doc/save.c", "find": "s->options.compression_level, &compressed, &smaller);", "replace": "0, &compressed, &smaller);", "tests": ["testSave"]},
+  {"id": "save-level-unchecked", "file": "doc/save.c", "find": "options->compression_level > 9 ||", "replace": "options->compression_level > 99 ||", "tests": ["testSave"]}
 ]

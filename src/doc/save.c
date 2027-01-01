@@ -266,8 +266,8 @@ static GPDF_Result put_stream(
       unfiltered(s, dictionary) &&
       length >= WORTH_COMPRESSING) {
     size_t smaller = 0;
-    result = gpdf_encode(s->allocator, GPDF_ENCODE_FLATE, data, length,
-        &compressed, &smaller);
+    result = gpdf_flate(s->allocator, data, length,
+        s->options.compression_level, &compressed, &smaller);
     /* The `/Filter` added is some twenty bytes. */
     if (result == GPDF_OK && smaller + 20 < length) {
       data = compressed;
@@ -460,8 +460,8 @@ static GPDF_Result finish_packed(
   uint8_t * hidden = NULL;
   const uint8_t * stored = NULL;
   size_t size = 0;
-  GPDF_Result result = gpdf_encode(s->allocator, GPDF_ENCODE_FLATE, data,
-      length, &compressed, &size);
+  GPDF_Result result = gpdf_flate(s->allocator, data, length,
+      s->options.compression_level, &compressed, &size);
   stored = compressed;
   if (result == GPDF_OK && s->hide) {
     result =
@@ -1350,6 +1350,8 @@ GPDF_Result gpdf_doc_save(GPDF_Doc * doc, const GPDF_SaveOptions * options,
               options->mode >= GPDF_SAVE_MODE_COUNT ||
               options->structure < GPDF_STRUCTURE_AUTO ||
               options->structure >= GPDF_STRUCTURE_COUNT ||
+              options->compression_level < 0 ||
+              options->compression_level > 9 ||
               (options->id && !options->id_length) ||
               (options->linearize &&
                   (options->mode == GPDF_SAVE_APPEND ||
