@@ -1105,15 +1105,24 @@ coverage: ## Build instrumented, run the tests, and report line coverage
 # needs clang. The first function that reads a file brings its own harness.
 FUZZ_INPUTS = $(shell find tests/fuzz/corpus/core -type f 2>/dev/null | sort)
 REPLAY := $(APP_DIR)/fuzz/replay_core$(EXE_EXTENSION)
+# The checker's target starts from its own seeds and the loader's.
+CHECK_INPUTS = $(shell find tests/fuzz/corpus/check tests/fuzz/corpus/core -type f 2>/dev/null | sort)
+CHECK_REPLAY := $(APP_DIR)/fuzz/replay_check$(EXE_EXTENSION)
+
+$(CHECK_REPLAY): tests/fuzz/fuzz_check.c tests/fuzz/replay_main.c $(APP_DIR)/$(STATIC_TARGET) \
+		$(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDE) -o $@ tests/fuzz/fuzz_check.c tests/fuzz/replay_main.c $(LDFLAGS) $(SELF_LIBRARY) $(DEP_LIBS)
 
 $(REPLAY): tests/fuzz/fuzz_core.c tests/fuzz/replay_main.c tools/rewrite/change.h tools/rewrite/same.h $(APP_DIR)/$(STATIC_TARGET) \
 		$(FLAGS_STAMP) | $(APP_DIR)/$(TARGET) $(LIBVER_GEN)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INCLUDE) -o $@ tests/fuzz/fuzz_core.c tests/fuzz/replay_main.c $(LDFLAGS) $(SELF_LIBRARY) $(DEP_LIBS)
 
-fuzz-replay: $(REPLAY) ## Feed every corpus file once through the fuzz entry point
+fuzz-replay: $(REPLAY) $(CHECK_REPLAY) ## Feed every corpus file once through the fuzz entry points
 	@if [ -z "$(strip $(FUZZ_INPUTS))" ]; then printf 'fuzz-replay: the corpus is empty; this measures nothing\n' >&2; exit 1; fi
 	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(REPLAY) $(FUZZ_INPUTS)
+	@LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(CHECK_REPLAY) $(CHECK_INPUTS)
 
 # libFuzzer needs clang.  The sets below name -ffp-contract=off, which check-fp-contract reads.  The whole library is
 # compiled into the fuzzer, instrumented.
@@ -1129,6 +1138,9 @@ fuzz: | $(LIBVER_GEN) ## Build the libFuzzer target and run it for FUZZ_TIME sec
 	@mkdir -p $(BUILD_DIR)/fuzz $(BUILD_DIR)/fuzz-corpus-core
 	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDE) -o $(BUILD_DIR)/fuzz/fuzz_core tests/fuzz/fuzz_core.c $(SOURCES) $(LDFLAGS) $(DEP_LIBS)
 	LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(BUILD_DIR)/fuzz/fuzz_core -max_total_time=$(FUZZ_TIME) $(BUILD_DIR)/fuzz-corpus-core tests/fuzz/corpus/core
+	@mkdir -p $(BUILD_DIR)/fuzz-corpus-check
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDE) -o $(BUILD_DIR)/fuzz/fuzz_check tests/fuzz/fuzz_check.c $(SOURCES) $(LDFLAGS) $(DEP_LIBS)
+	LD_LIBRARY_PATH="$(TEST_LD_PATH)" $(BUILD_DIR)/fuzz/fuzz_check -max_total_time=$(FUZZ_TIME) $(BUILD_DIR)/fuzz-corpus-check tests/fuzz/corpus/check tests/fuzz/corpus/core
 
 fuzz-clean: ## Remove the fuzz build
 	-@rm -rf $(BUILD_DIR)/fuzz
